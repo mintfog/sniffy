@@ -1062,7 +1062,6 @@
     "title": "重写规则",
     "untitled": "未命名规则",
     "edit": "编辑规则",
-    "list": "全部规则",
     "more": "更多规则操作",
     "priorityOrder": "按优先级排列",
     "enabled": "已启用",
@@ -1074,7 +1073,16 @@
       "error": "保存失败",
       "draft": "尚未保存",
       "retry": "重试"
-    }
+    },
+    "source": {
+      "label": "规则来源",
+      "all": "全部规则",
+      "user": "我创建的",
+      "mcp": "MCP 创建的",
+      "badge": "MCP",
+      "by": "由 {{client}} 经 MCP 创建"
+    },
+    "expires": "{{time}} 到期后自动删除"
   },
   "settings": {
     "about": {
@@ -1254,7 +1262,8 @@
       "mcpHttpHint": "供只支持 HTTP 的客户端连接",
       "mcpConfigs": "客户端配置",
       "mcpConfigsHint": "复制到各客户端的 MCP 配置里",
-      "mcpOnline": "在线的客户端"
+      "mcpOnline": "在线的客户端",
+      "mcpActivity": "MCP 活动"
     },
     "tun": {
       "note": "在「代理」菜单中开启；没有管理员权限时，开启需要授权。开启期间全机 TCP 流量经虚拟网卡进入 Sniffy，ping 外网不通（暂不支持 ICMP）。",
@@ -1408,7 +1417,19 @@
       "noClients": "没有在线的客户端",
       "unnamed": "未报名称的客户端",
       "unknownProgram": "未知程序",
-      "clientLine": "{{program}} · 进程 {{pid}} · 最近活动 {{active}}"
+      "clientLine": "{{program}} · 进程 {{pid}} · 最近活动 {{active}}",
+      "manageAll": "允许管理全部规则与插件",
+      "manageAllHint": "默认 AI 助手只能改动、删除它自己创建的规则与插件，你创建的对它只读；开启后不再区分",
+      "activity": "MCP 活动",
+      "activityHint": "AI 助手最近的修改，保留最近 500 条，同样写进日志",
+      "noActivity": "还没有修改记录",
+      "activityLine": "{{client}} · {{transport}} · 对象 {{objects}}",
+      "pid": "进程 {{pid}}",
+      "activityResult": {
+        "ok": "成功",
+        "error": "失败",
+        "declined": "已拒绝"
+      }
     }
   },
   "standalone": {

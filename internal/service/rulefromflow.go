@@ -61,6 +61,15 @@ var mockDroppedHeaders = map[string]bool{
 // CreateRuleFromFlow 按会话请求的「方法 + 主机 + 路径」精确匹配新建规则，排在所有规则之前，
 // 复现契约见 flow/ruleinput.go。进行中的会话仍由转发 goroutine 改写，只读并发安全的字段，也不能生成 mock。
 func (s *Service) CreateRuleFromFlow(id, kind, name string) (*InterceptRule, error) {
+	rule, err := s.ruleFromFlow(id, kind, name)
+	if err != nil {
+		return nil, err
+	}
+	return s.rules.createFirst(rule), nil
+}
+
+// ruleFromFlow 按会话生成规则，不写入存储。
+func (s *Service) ruleFromFlow(id, kind, name string) (*InterceptRule, error) {
 	f, snapshot, pending, ok := s.sessions.stableView(id)
 	if !ok {
 		return nil, ErrFlowNotFound
@@ -101,10 +110,10 @@ func (s *Service) CreateRuleFromFlow(id, kind, name string) (*InterceptRule, err
 	default:
 		return nil, ErrUnknownFlowRule
 	}
-	return s.createFlowRule(name, target, actions)
+	return flowRule(name, target, actions)
 }
 
-func (s *Service) createFlowRule(name string, t *flow.RequestTarget, actions []InterceptAction) (*InterceptRule, error) {
+func flowRule(name string, t *flow.RequestTarget, actions []InterceptAction) (*InterceptRule, error) {
 	// 条件值以 JSON 字符串落盘，非 UTF-8 字节重载后变成 U+FFFD，规则不再命中。
 	if !utf8.ValidString(t.Method) || !utf8.ValidString(t.Host) || !utf8.ValidString(t.Path) {
 		return nil, ErrFlowTargetBinary
@@ -126,7 +135,7 @@ func (s *Service) createFlowRule(name string, t *flow.RequestTarget, actions []I
 		},
 		Actions: actions,
 	}
-	return s.rules.createFirst(rule), nil
+	return rule, nil
 }
 
 func mockActionFromFlow(f *flow.Flow) (InterceptAction, error) {

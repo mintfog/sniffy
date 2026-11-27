@@ -22,11 +22,13 @@ func TestMCPApplier(t *testing.T) {
 	svc.UpdateConfig(map[string]any{"port": float64(9090)})
 	svc.UpdateConfig(map[string]any{"mcpAllowModify": true})
 	svc.UpdateConfig(map[string]any{"mcpEnabled": false, "mcpRevealSecrets": "yes"})
+	svc.UpdateConfig(map[string]any{"mcpManageAll": true})
 	want := []MCPState{
 		{Enabled: true, AllowModify: true, AllowNetwork: true},
 		{AllowModify: true, AllowNetwork: true},
+		{AllowModify: true, AllowNetwork: true, ManageAll: true},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("下发 %+v，应为 %+v", got, want)
 	}
 }

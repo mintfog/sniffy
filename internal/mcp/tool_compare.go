@@ -32,9 +32,9 @@ var compareSessionsTool = &sdk.Tool{
 	Annotations: readOnly(),
 }
 
-func (s *Server) compareSessions(ctx context.Context, _ *sdk.CallToolRequest, in compareInput) (*sdk.CallToolResult, any, error) {
-	if err := s.checkReveal(in.Reveal); err != nil {
-		return nil, nil, err
+func (s *Server) compareSessions(ctx context.Context, req *sdk.CallToolRequest, in compareInput) (*sdk.CallToolResult, any, error) {
+	if ask, err := s.checkReveal(req, "compare_sessions", in.Reveal); ask != nil || err != nil {
+		return ask, nil, err
 	}
 	release, err := s.acquireHeavy(ctx)
 	if err != nil {

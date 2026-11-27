@@ -185,9 +185,9 @@ var testPluginTool = &sdk.Tool{
 	Annotations: readOnly(),
 }
 
-func (s *Server) testPlugin(ctx context.Context, _ *sdk.CallToolRequest, in testPluginInput) (*sdk.CallToolResult, any, error) {
-	if err := s.checkReveal(in.Reveal); err != nil {
-		return nil, nil, err
+func (s *Server) testPlugin(ctx context.Context, req *sdk.CallToolRequest, in testPluginInput) (*sdk.CallToolResult, any, error) {
+	if ask, err := s.checkReveal(req, "test_plugin", in.Reveal); ask != nil || err != nil {
+		return ask, nil, err
 	}
 	source, settings, err := s.pluginUnderTest(in)
 	if err != nil {

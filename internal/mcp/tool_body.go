@@ -54,9 +54,9 @@ func bodyInputSchema() *jsonschema.Schema {
 	return sch
 }
 
-func (s *Server) readBody(ctx context.Context, _ *sdk.CallToolRequest, in bodyInput) (*sdk.CallToolResult, any, error) {
-	if err := s.checkReveal(in.Reveal); err != nil {
-		return nil, nil, err
+func (s *Server) readBody(ctx context.Context, req *sdk.CallToolRequest, in bodyInput) (*sdk.CallToolResult, any, error) {
+	if ask, err := s.checkReveal(req, "read_body", in.Reveal); ask != nil || err != nil {
+		return ask, nil, err
 	}
 	release, err := s.acquireHeavy(ctx)
 	if err != nil {

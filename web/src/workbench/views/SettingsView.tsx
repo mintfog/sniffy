@@ -31,7 +31,7 @@ import { ServerCerts, type ServerCertForm } from './settings/ServerCerts'
 import { CustomPaletteEditor, PaletteChooser } from './settings/PalettePicker'
 import { BizStatusRules } from './settings/BizStatusRules'
 import { TunSettings } from './settings/TunSettings'
-import { McpAccess, McpClientConfigs, McpHttp, McpOnlineClients, McpRelay } from './settings/McpSettings'
+import { McpAccess, McpActivity, McpClientConfigs, McpHttp, McpOnlineClients, McpRelay } from './settings/McpSettings'
 
 // 失焦保存与关闭认证必须串行下发，避免保存请求后到达而重新开启认证。
 let proxyAuthTail: Promise<unknown> = Promise.resolve()
@@ -712,6 +712,8 @@ export function SettingsView() {
         'mcp.enabledHint',
         'mcp.allowModify',
         'mcp.allowModifyHint',
+        'mcp.manageAll',
+        'mcp.manageAllHint',
         'mcp.allowNetwork',
         'mcp.allowNetworkHint',
         'mcp.reveal',
@@ -755,6 +757,13 @@ export function SettingsView() {
       title: t('settings.sections.mcpOnline'),
       searchKeys: ['mcp.online', 'mcp.onlineHint', 'mcp.disconnectAll'],
       content: <McpOnlineClients />,
+    },
+    {
+      id: 'mcpActivity',
+      category: 'mcp',
+      title: t('settings.sections.mcpActivity'),
+      searchKeys: ['mcp.activity', 'mcp.activityHint'],
+      content: <McpActivity />,
     },
     {
       id: 'appearance',

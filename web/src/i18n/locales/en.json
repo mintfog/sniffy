@@ -1062,7 +1062,6 @@
     "title": "Rewrite Rules",
     "untitled": "Untitled rule",
     "edit": "Edit rule",
-    "list": "All rules",
     "more": "More rule actions",
     "priorityOrder": "Ordered by priority",
     "enabled": "Enabled",
@@ -1074,7 +1073,16 @@
       "error": "Save failed",
       "draft": "Not saved",
       "retry": "Retry"
-    }
+    },
+    "source": {
+      "label": "Rule source",
+      "all": "All rules",
+      "user": "Created by me",
+      "mcp": "Created via MCP",
+      "badge": "MCP",
+      "by": "Created by {{client}} via MCP"
+    },
+    "expires": "Deleted automatically at {{time}}"
   },
   "settings": {
     "about": {
@@ -1255,7 +1263,8 @@
       "mcpHttpHint": "For clients that only support HTTP",
       "mcpConfigs": "Client configuration",
       "mcpConfigsHint": "Copy into each client's MCP configuration",
-      "mcpOnline": "Connected clients"
+      "mcpOnline": "Connected clients",
+      "mcpActivity": "MCP activity"
     },
     "tun": {
       "note": "Turn it on from the Proxy menu; without administrator privileges, turning it on requires authorization. While it is on, all TCP traffic flows into Sniffy through a virtual adapter, and ping to the internet fails (ICMP is not supported yet).",
@@ -1409,7 +1418,19 @@
       "noClients": "No clients connected",
       "unnamed": "Unnamed client",
       "unknownProgram": "Unknown program",
-      "clientLine": "{{program}} · PID {{pid}} · last active {{active}}"
+      "clientLine": "{{program}} · PID {{pid}} · last active {{active}}",
+      "manageAll": "Allow managing all rules and plugins",
+      "manageAllHint": "By default the AI assistant can change or delete only the rules and plugins it created, and yours are read-only to it; turn on to lift this",
+      "activity": "MCP activity",
+      "activityHint": "Recent changes made by the AI assistant, last 500 kept and also written to the log",
+      "noActivity": "No changes yet",
+      "activityLine": "{{client}} · {{transport}} · objects {{objects}}",
+      "pid": "PID {{pid}}",
+      "activityResult": {
+        "ok": "OK",
+        "error": "Failed",
+        "declined": "Declined"
+      }
     }
   },
   "standalone": {

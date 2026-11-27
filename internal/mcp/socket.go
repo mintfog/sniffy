@@ -226,6 +226,7 @@ func (l *SocketListener) admit(c *net.UnixConn) {
 	l.nextID++
 	sess := &socketSession{id: l.nextID, conn: conn, pid: pid, since: time.Now()}
 	l.sessions[ss] = sess
+	l.srv.peers.Store(ss, pid)
 	l.wg.Add(1)
 	go l.track(ss, sess)
 }
@@ -244,6 +245,7 @@ func (l *SocketListener) track(ss *sdk.ServerSession, sess *socketSession) {
 	l.mu.Lock()
 	delete(l.sessions, ss)
 	l.mu.Unlock()
+	l.srv.peers.Delete(ss)
 	log.Printf("MCP 客户端已断开（%s，进程 %d）", orUnknown(program), sess.pid)
 	l.onChange()
 }

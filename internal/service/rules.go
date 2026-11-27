@@ -27,7 +27,28 @@ type InterceptRule struct {
 	LogicOperator string               `json:"logicOperator"`
 	Tags          []string             `json:"tags,omitempty"`
 	CreatedAt     string               `json:"createdAt"`
-	UpdatedAt     string               `json:"updatedAt"`
+	// UpdatedAt 精确到纳秒，界面用它判断后端的版本是否变了，同一秒内的两次改动也要分得开。
+	UpdatedAt string `json:"updatedAt"`
+	// CreatedBy 是规则的来源，MCP 创建的形如 mcp:Claude Code，界面与 REST 创建的为空。
+	CreatedBy string `json:"createdBy,omitempty"`
+	// ExpiresAt 是到期时刻（RFC 3339），到期后规则自动删除；为空表示不到期。
+	ExpiresAt string `json:"expiresAt,omitempty"`
+
+	// expires 是解析后的 ExpiresAt，判断到期时不必每次解析。
+	expires time.Time
+}
+
+// expired 判断规则在 now 时是否已经到期。
+func (r *InterceptRule) expired(now time.Time) bool {
+	return !r.expires.IsZero() && !now.Before(r.expires)
+}
+
+// setExpiry 按 ExpiresAt 设置 expires，写不对的到期时刻当作不到期，不让手工编辑的文件删掉规则。
+func (r *InterceptRule) setExpiry() {
+	r.expires = time.Time{}
+	if t, err := time.Parse(time.RFC3339, r.ExpiresAt); err == nil {
+		r.expires = t
+	}
 }
 
 // InterceptCondition 匹配条件。
@@ -54,12 +75,86 @@ type ruleStore struct {
 	order []string
 	items map[string]*InterceptRule
 	path  string // 持久化文件;为空则仅内存
+
+	// onChange 在规则增删改之后调用，在锁外执行。
+	onChange func()
+	// expiry 在最早到期的规则到期时清理，随每次改动重新安排；nextExpiry 是它的触发时刻，没有会到期的规则时为零。
+	expiry     *time.Timer
+	nextExpiry time.Time
 }
 
 func newRuleStore(path string) *ruleStore {
 	rs := &ruleStore{items: make(map[string]*InterceptRule), path: path}
 	rs.load()
+	rs.mu.Lock()
+	rs.removeExpiredLocked(time.Now())
+	rs.scheduleExpiryLocked()
+	rs.mu.Unlock()
 	return rs
+}
+
+func (rs *ruleStore) setOnChange(fn func()) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.onChange = fn
+}
+
+// changed 通知规则有变化。
+func (rs *ruleStore) changed() {
+	rs.mu.RLock()
+	fn := rs.onChange
+	rs.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// removeExpiredLocked 删除已到期的规则并落盘，返回是否删了规则。调用方持有 rs.mu。
+func (rs *ruleStore) removeExpiredLocked(now time.Time) bool {
+	kept := rs.order[:0]
+	removed := false
+	for _, id := range rs.order {
+		if r, ok := rs.items[id]; ok && r.expired(now) {
+			delete(rs.items, id)
+			removed = true
+			continue
+		}
+		kept = append(kept, id)
+	}
+	rs.order = kept
+	if removed {
+		rs.save()
+	}
+	return removed
+}
+
+// scheduleExpiryLocked 按最早的到期时刻安排清理。调用方持有 rs.mu。
+func (rs *ruleStore) scheduleExpiryLocked() {
+	var next time.Time
+	for _, r := range rs.items {
+		if !r.expires.IsZero() && (next.IsZero() || r.expires.Before(next)) {
+			next = r.expires
+		}
+	}
+	if rs.expiry != nil {
+		rs.expiry.Stop()
+		rs.expiry = nil
+	}
+	rs.nextExpiry = next
+	if !next.IsZero() {
+		rs.expiry = time.AfterFunc(time.Until(next), rs.sweep)
+	}
+}
+
+// sweep 删除到期的规则，再安排下一次清理。
+func (rs *ruleStore) sweep() {
+	rs.mu.Lock()
+	removed := rs.removeExpiredLocked(time.Now())
+	rs.scheduleExpiryLocked()
+	rs.mu.Unlock()
+	if removed {
+		rs.changed()
+	}
 }
 
 func (rs *ruleStore) load() {
@@ -78,6 +173,7 @@ func (rs *ruleStore) load() {
 		return
 	}
 	for _, r := range rules {
+		r.setExpiry()
 		rs.items[r.ID] = r
 		rs.order = append(rs.order, r.ID)
 	}
@@ -98,12 +194,18 @@ func (rs *ruleStore) save() {
 	}
 }
 
+// list 返回未到期的规则：清理的定时器晚一点触发时，到期的规则也不再生效。它在每个请求的热路径上，
+// 没有会到期的规则时不取时间。
 func (rs *ruleStore) list() []*InterceptRule {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
+	var now time.Time
+	if !rs.nextExpiry.IsZero() {
+		now = time.Now()
+	}
 	out := make([]*InterceptRule, 0, len(rs.order))
 	for _, id := range rs.order {
-		if r, ok := rs.items[id]; ok {
+		if r, ok := rs.items[id]; ok && !r.expired(now) {
 			out = append(out, r)
 		}
 	}
@@ -114,12 +216,16 @@ func (rs *ruleStore) get(id string) (*InterceptRule, bool) {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
 	r, ok := rs.items[id]
-	return r, ok
+	if !ok || r.expired(time.Now()) {
+		return nil, false
+	}
+	return r, true
 }
 
 // createFirst 新建规则并排在现有规则之前（优先级为当前最小值 - 10，无规则时为 10）；
 // 取最小值与写入在同一临界区，并发创建不会撞号。
 func (rs *ruleStore) createFirst(r *InterceptRule) *InterceptRule {
+	defer rs.changed()
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	r.Priority = 20
@@ -131,6 +237,7 @@ func (rs *ruleStore) createFirst(r *InterceptRule) *InterceptRule {
 }
 
 func (rs *ruleStore) create(r *InterceptRule) *InterceptRule {
+	defer rs.changed()
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	return rs.createLocked(r)
@@ -138,58 +245,97 @@ func (rs *ruleStore) create(r *InterceptRule) *InterceptRule {
 
 // createLocked 生成 id 与时间戳并写入，调用方需持有 rs.mu。
 func (rs *ruleStore) createLocked(r *InterceptRule) *InterceptRule {
-	now := time.Now().Format(time.RFC3339)
+	now := time.Now().Format(time.RFC3339Nano)
 	r.ID = "rule-" + flow.NewID()
 	r.CreatedAt = now
 	r.UpdatedAt = now
 	if r.LogicOperator == "" {
 		r.LogicOperator = "AND"
 	}
+	r.setExpiry()
 	rs.items[r.ID] = r
 	rs.order = append(rs.order, r.ID)
 	rs.save()
+	rs.scheduleExpiryLocked()
 	return r
 }
 
+// update 整条替换规则。来源与到期时刻是规则的属性，不随界面或 REST 的编辑改变。
 func (rs *ruleStore) update(id string, updated *InterceptRule) (*InterceptRule, bool) {
+	r, err := rs.modify(id, func(existing *InterceptRule) (*InterceptRule, error) {
+		updated.CreatedBy, updated.ExpiresAt = existing.CreatedBy, existing.ExpiresAt
+		return updated, nil
+	})
+	return r, err == nil
+}
+
+// modify 在锁内用 edit 的结果替换规则，edit 拿到的是存储里的规则，不能改动它。
+// edit 返回错误时不做改动；规则不存在时返回 ErrRuleNotFound。
+func (rs *ruleStore) modify(id string, edit func(existing *InterceptRule) (*InterceptRule, error)) (*InterceptRule, error) {
 	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	existing, ok := rs.items[id]
-	if !ok {
-		return nil, false
+	if !ok || existing.expired(time.Now()) {
+		rs.mu.Unlock()
+		return nil, ErrRuleNotFound
+	}
+	updated, err := edit(existing)
+	if err != nil {
+		rs.mu.Unlock()
+		return nil, err
 	}
 	updated.ID = id
 	updated.CreatedAt = existing.CreatedAt
-	updated.UpdatedAt = time.Now().Format(time.RFC3339)
+	updated.UpdatedAt = time.Now().Format(time.RFC3339Nano)
+	updated.setExpiry()
 	rs.items[id] = updated
 	rs.save()
-	return updated, true
+	rs.scheduleExpiryLocked()
+	rs.mu.Unlock()
+	rs.changed()
+	return updated, nil
 }
 
 func (rs *ruleStore) toggle(id string, enabled bool) (*InterceptRule, bool) {
 	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	r, ok := rs.items[id]
-	if !ok {
+	if !ok || r.expired(time.Now()) {
+		rs.mu.Unlock()
 		return nil, false
 	}
 	r.Enabled = enabled
-	r.UpdatedAt = time.Now().Format(time.RFC3339)
+	r.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 	rs.save()
+	rs.mu.Unlock()
+	rs.changed()
 	return r, true
 }
 
 func (rs *ruleStore) delete(id string) {
+	rs.remove(id, func(*InterceptRule) error { return nil })
+}
+
+// remove 在 check 通过后删除规则，返回删掉的规则；规则不存在时返回 ErrRuleNotFound。
+func (rs *ruleStore) remove(id string, check func(*InterceptRule) error) (*InterceptRule, error) {
 	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if _, ok := rs.items[id]; ok {
-		delete(rs.items, id)
-		for i, oid := range rs.order {
-			if oid == id {
-				rs.order = append(rs.order[:i], rs.order[i+1:]...)
-				break
-			}
-		}
-		rs.save()
+	r, ok := rs.items[id]
+	if !ok || r.expired(time.Now()) {
+		rs.mu.Unlock()
+		return nil, ErrRuleNotFound
 	}
+	if err := check(r); err != nil {
+		rs.mu.Unlock()
+		return nil, err
+	}
+	delete(rs.items, id)
+	for i, oid := range rs.order {
+		if oid == id {
+			rs.order = append(rs.order[:i], rs.order[i+1:]...)
+			break
+		}
+	}
+	rs.save()
+	rs.scheduleExpiryLocked()
+	rs.mu.Unlock()
+	rs.changed()
+	return r, nil
 }

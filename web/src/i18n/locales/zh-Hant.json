@@ -1062,7 +1062,6 @@
     "title": "重寫規則",
     "untitled": "未命名規則",
     "edit": "編輯規則",
-    "list": "全部規則",
     "more": "更多規則操作",
     "priorityOrder": "按優先順序排列",
     "enabled": "已啟用",
@@ -1074,7 +1073,16 @@
       "error": "儲存失敗",
       "draft": "尚未儲存",
       "retry": "重試"
-    }
+    },
+    "source": {
+      "label": "規則來源",
+      "all": "全部規則",
+      "user": "我建立的",
+      "mcp": "MCP 建立的",
+      "badge": "MCP",
+      "by": "由 {{client}} 經 MCP 建立"
+    },
+    "expires": "{{time}} 到期後自動刪除"
   },
   "settings": {
     "about": {
@@ -1254,7 +1262,8 @@
       "mcpHttpHint": "供只支援 HTTP 的用戶端連線",
       "mcpConfigs": "用戶端設定",
       "mcpConfigsHint": "複製到各用戶端的 MCP 設定裡",
-      "mcpOnline": "線上的用戶端"
+      "mcpOnline": "線上的用戶端",
+      "mcpActivity": "MCP 活動"
     },
     "tun": {
       "note": "在「代理」選單中啟用；沒有管理員權限時，啟用需要授權。啟用期間全機 TCP 流量經虛擬網卡進入 Sniffy，ping 外網不通（暫不支援 ICMP）。",
@@ -1408,7 +1417,19 @@
       "noClients": "沒有線上的用戶端",
       "unnamed": "未回報名稱的用戶端",
       "unknownProgram": "未知程式",
-      "clientLine": "{{program}} · 處理程序 {{pid}} · 最近活動 {{active}}"
+      "clientLine": "{{program}} · 處理程序 {{pid}} · 最近活動 {{active}}",
+      "manageAll": "允許管理全部規則與外掛",
+      "manageAllHint": "預設 AI 助手只能修改、刪除它自己建立的規則與外掛，你建立的對它唯讀；開啟後不再區分",
+      "activity": "MCP 活動",
+      "activityHint": "AI 助手最近的修改，保留最近 500 筆，同樣寫入記錄",
+      "noActivity": "還沒有修改紀錄",
+      "activityLine": "{{client}} · {{transport}} · 物件 {{objects}}",
+      "pid": "處理程序 {{pid}}",
+      "activityResult": {
+        "ok": "成功",
+        "error": "失敗",
+        "declined": "已拒絕"
+      }
     }
   },
   "standalone": {

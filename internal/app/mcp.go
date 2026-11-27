@@ -14,7 +14,7 @@ import (
 
 // MCPAccess 是配置给 MCP 开放的档位。
 func MCPAccess(c service.AppConfig) mcp.Access {
-	return mcp.Access{Modify: c.MCPAllowModify, Network: c.MCPAllowNetwork, Reveal: c.MCPRevealSecrets}
+	return mcp.Access{Modify: c.MCPAllowModify, Network: c.MCPAllowNetwork, Reveal: c.MCPRevealSecrets, ManageAll: c.MCPManageAll}
 }
 
 // NewMCP 构造 headless 与桌面共用的 MCP 服务。根证书经 PublicCAFile 导出到缓存区，
@@ -25,7 +25,7 @@ func (a *App) NewMCP(access mcp.Access) *mcp.Server {
 
 // ApplyMCPState 把设置用到运行中的 MCP 上。本机 HTTP 端点先于总开关配置，开启 MCP 时端点直接按新设置监听。
 func ApplyMCPState(h *mcp.Host, st service.MCPState) {
-	h.Server().SetAccess(mcp.Access{Modify: st.AllowModify, Network: st.AllowNetwork, Reveal: st.RevealSecrets})
+	h.Server().SetAccess(mcp.Access{Modify: st.AllowModify, Network: st.AllowNetwork, Reveal: st.RevealSecrets, ManageAll: st.ManageAll})
 	h.SetHTTP(st.HTTPEnabled, st.HTTPPort)
 	h.SetEnabled(st.Enabled)
 }
@@ -35,7 +35,7 @@ func (a *App) StartDesktopMCP() *mcp.Host {
 	c := a.Service.Config()
 	st := service.MCPState{
 		Enabled: c.MCPEnabled, AllowModify: c.MCPAllowModify, AllowNetwork: c.MCPAllowNetwork,
-		RevealSecrets: c.MCPRevealSecrets, HTTPEnabled: c.MCPHTTPEnabled, HTTPPort: c.MCPHTTPPort,
+		RevealSecrets: c.MCPRevealSecrets, ManageAll: c.MCPManageAll, HTTPEnabled: c.MCPHTTPEnabled, HTTPPort: c.MCPHTTPPort,
 	}
 	path, err := socketpath.Path()
 	host := mcp.NewHost(a.NewMCP(MCPAccess(c)), mcp.HostOptions{

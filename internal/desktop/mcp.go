@@ -101,3 +101,6 @@ func (b *Bridge) GetMCPToken() (string, error) {
 	}
 	return app.MCPToken()
 }
+
+// GetMCPActivity 返回最近的 MCP 修改记录，最新的在前；有新记录时 mcp_state 的修订号递增。
+func (b *Bridge) GetMCPActivity() []mcp.AuditEntry { return b.mcp.Server().Activity() }

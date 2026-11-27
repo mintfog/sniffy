@@ -56,9 +56,9 @@ func messagesInputSchema() *jsonschema.Schema {
 	return sch
 }
 
-func (s *Server) getMessages(_ context.Context, _ *sdk.CallToolRequest, in messagesInput) (*sdk.CallToolResult, any, error) {
-	if err := s.checkReveal(in.Reveal); err != nil {
-		return nil, nil, err
+func (s *Server) getMessages(_ context.Context, req *sdk.CallToolRequest, in messagesInput) (*sdk.CallToolResult, any, error) {
+	if ask, err := s.checkReveal(req, "get_messages", in.Reveal); ask != nil || err != nil {
+		return ask, nil, err
 	}
 	if in.Assemble != "" && in.Assemble != "auto" && in.Assemble != "none" {
 		return nil, nil, fmt.Errorf("unknown assemble %q; use auto or none", in.Assemble)

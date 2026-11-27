@@ -77,11 +77,16 @@ func inline(text string) string {
 
 var errRevealDisabled = errors.New("reveal is not allowed. The user can allow MCP to read credentials in Sniffy's settings, or start headless Sniffy with -mcp-reveal-secrets")
 
-func (s *Server) checkReveal(reveal bool) error {
-	if reveal && !s.Access().Reveal {
-		return errRevealDisabled
+// checkReveal 放行 reveal：用户在设置里允许后，每次调用还要在客户端的确认对话框里再答应一次。
+// ask 非空时原样返回给客户端，等用户答复后重新调用。
+func (s *Server) checkReveal(req *sdk.CallToolRequest, tool string, reveal bool) (ask *sdk.CallToolResult, err error) {
+	if !reveal {
+		return nil, nil
 	}
-	return nil
+	if !s.Access().Reveal {
+		return nil, errRevealDisabled
+	}
+	return confirm(req, fmt.Sprintf("Show credentials captured by Sniffy unredacted to the AI client (%s)?", tool))
 }
 
 // fitText 把超过 limit 字节的文本截在字符边界上，末尾说明如何继续读。截断点落在抓到的内容里时

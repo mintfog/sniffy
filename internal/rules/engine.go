@@ -12,6 +12,7 @@ import (
 	"context"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,10 +114,8 @@ func (e *Engine) OnRequest(_ context.Context, f *flow.Flow) flow.Decision {
 					f.Modified = true
 					// 设置 Host 头时需同步到 Request.Host:net/http 从 req.Host 取 Host 行,
 					// 忽略 Header["Host"],否则覆盖 Host 会静默失效。
-					if strings.EqualFold(getStr(a.Parameters, "name"), "Host") {
-						if v := getStr(a.Parameters, "value"); v != "" {
-							f.Request.Host = v
-						}
+					if v := hostSet(a.Parameters); v != "" {
+						f.Request.Host = v
 					}
 				}
 			case "modify_body":
@@ -494,6 +493,24 @@ func applyHeaderOps(h map[string][]string, params map[string]any, structKey stri
 	return changed
 }
 
+// hostSet 返回头操作最终给 Host 设的值，没有设 Host 时为空。结构化的写法在扁平写法之后应用，同样以它为准。
+func hostSet(params map[string]any) string {
+	host := ""
+	if strings.EqualFold(getStr(params, "name"), "Host") {
+		host = getStr(params, "value")
+	}
+	hops, _ := params["headers"].(map[string]any)
+	for _, key := range []string{"add", "modify"} {
+		m, _ := hops[key].(map[string]any)
+		for k, v := range m {
+			if strings.EqualFold(k, "Host") {
+				host = stringify(v)
+			}
+		}
+	}
+	return host
+}
+
 func applyBodyReplace(body *[]byte, pattern, replacement string) bool {
 	if pattern == "" || body == nil {
 		return false
@@ -657,4 +674,37 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// WouldApply 判断规则在一条录下的会话上会不会生效：请求阶段按请求进入规则引擎时的方法、主机与路径匹配、要有请求类动作，
+// 响应阶段按完整的会话匹配、要有响应类动作。只看这一条规则，不考虑排在前面的规则先拦下了请求。
+func WouldApply(r *service.InterceptRule, f *flow.Flow) (onRequest, onResponse bool) {
+	if f.Request == nil {
+		return false, false
+	}
+	var reqActions, respActions bool
+	for _, a := range r.Actions {
+		reqActions = reqActions || slices.Contains(service.RuleRequestActions, a.Type)
+		respActions = respActions || slices.Contains(service.RuleResponseActions, a.Type)
+	}
+	e := &Engine{}
+	if reqActions {
+		onRequest = e.matches(r, &flow.Flow{Request: requestAsReceived(f)}, flow.PhaseRequest)
+	}
+	if respActions && f.Response != nil {
+		onResponse = e.matches(r, f, flow.PhaseResponse)
+	}
+	return onRequest, onResponse
+}
+
+// requestAsReceived 是会话的请求在进入规则引擎时的样子：会话里存的是钩子改写后的请求，
+// 方法、主机与路径换回进入时记下的值；其余字段没有记录，沿用最终的值。
+func requestAsReceived(f *flow.Flow) *flow.Request {
+	t := f.RuleInput()
+	if t == nil {
+		return f.Request
+	}
+	req := *f.Request
+	req.Method, req.Host, req.Path = t.Method, t.Host, t.Path
+	return &req
 }

@@ -43,9 +43,9 @@ func sessionInputSchema() *jsonschema.Schema {
 	return sch
 }
 
-func (s *Server) getSession(_ context.Context, _ *sdk.CallToolRequest, in sessionInput) (*sdk.CallToolResult, any, error) {
-	if err := s.checkReveal(in.Reveal); err != nil {
-		return nil, nil, err
+func (s *Server) getSession(_ context.Context, req *sdk.CallToolRequest, in sessionInput) (*sdk.CallToolResult, any, error) {
+	if ask, err := s.checkReveal(req, "get_session", in.Reveal); ask != nil || err != nil {
+		return ask, nil, err
 	}
 	d, err := s.svc.AgentSession(in.ID, service.AgentDetailOptions{BodyMaxBytes: in.BodyMaxBytes, Reveal: in.Reveal})
 	if err != nil {

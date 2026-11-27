@@ -795,3 +795,36 @@ test('键盘执行菜单项后返回触发按钮，删除当前规则后聚焦�
   expect(screen.getByRole('button', { name: '新建规则' })).toHaveFocus()
   expect(wails.call).toHaveBeenCalledWith(bridgeName('DeleteRule'), 'first')
 })
+
+test('规则在别处增删改或到期后按 rules_changed 刷新，不覆盖正在编辑的规则', async () => {
+  const user = userEvent.setup()
+  const updates = recordRuleUpdates()
+  render(<RulesView />)
+  const name = await screen.findByDisplayValue('首个规则')
+  const mcpRule: InterceptRule = {
+    ...rules[1],
+    id: 'mcp',
+    name: '模型建的规则',
+    priority: -10,
+    createdBy: 'mcp:Claude Code',
+    expiresAt: '2030-01-01T00:00:00Z',
+    updatedAt: 't1',
+  }
+  wails.handlers.set('GetRules', () => [{ ...rules[0], name: '后端改名', updatedAt: 't9' }, mcpRule])
+  fireEvent.change(name, { target: { value: '本地编辑' } })
+  await act(async () => {
+    await wails.emit('rules_changed', null)
+  })
+  expect(await screen.findByText('模型建的规则')).toBeVisible()
+  expect(screen.getByDisplayValue('本地编辑')).toBeVisible()
+  expect(screen.queryByText('目标规则')).not.toBeInTheDocument()
+  expect(screen.getByTitle('由 Claude Code 经 MCP 创建')).toHaveTextContent('MCP')
+
+  await user.click(screen.getByText('模型建的规则'))
+  expect(screen.getByText(/由 Claude Code 经 MCP 创建 · .* 到期后自动删除/)).toBeVisible()
+  await user.click(screen.getByRole('combobox', { name: '规则来源' }))
+  await user.click(screen.getByRole('option', { name: '我创建的' }))
+  expect(screen.queryByText('模型建的规则')).not.toBeInTheDocument()
+  await waitFor(() => expect(updates.at(-1)?.name).toBe('本地编辑'))
+  expect(updates.at(-1)?.createdBy).toBeUndefined()
+})

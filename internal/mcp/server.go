@@ -26,7 +26,9 @@ Credentials are redacted as [REDACTED len=N #fingerprint]. The same value has th
 
 Typical flow: get_status shows the proxy address and how to route a command through Sniffy; search_sessions finds sessions; get_session shows one session with body previews; read_body reads large bodies in chunks, by JSON Pointer, as a structure outline (shape), by regex (grep), as hex or as an image. get_reference documents the plugin API, rule fields, search fields and capture setup.
 
-To see what a command or app sends, call wait_for_sessions, then run it. summarize_traffic maps endpoints and finds slow or failing ones; compare_sessions shows why one request works and another fails; get_messages reads WebSocket and stream messages and rebuilds LLM responses from SSE; list_rules and get_plugins show what is rewriting traffic; test_plugin tries plugin code on a captured session without touching live traffic.`
+To see what a command or app sends, call wait_for_sessions, then run it. summarize_traffic maps endpoints and finds slow or failing ones; compare_sessions shows why one request works and another fails; get_messages reads WebSocket and stream messages and rebuilds LLM responses from SSE; list_rules and get_plugins show what is rewriting traffic; test_plugin tries plugin code on a captured session without touching live traffic.
+
+When the user has allowed changes, create_rule, update_rule and delete_rule manage intercept rules that take effect on live traffic at once. Try a rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. Rules the user made in Sniffy stay read-only unless the user allowed otherwise.`
 
 // Access 是用户授予 MCP 的权限。读取档随 MCP 开启，修改档与发请求档另开；
 // 只能在 Sniffy 的设置或启动参数里改，不经 MCP 改。
@@ -35,6 +37,8 @@ type Access struct {
 	Network bool
 	// Reveal 允许读取类工具按 reveal 参数输出凭据原文。
 	Reveal bool
+	// ManageAll 允许修改档改动、删除不是 MCP 创建的规则与插件；否则用户自建的对 MCP 只读。
+	ManageAll bool
 }
 
 type tier int
@@ -79,6 +83,10 @@ type Server struct {
 	// pluginRun 让插件试跑同时只有一个，它另外占一个 heavy 名额。
 	pluginRun chan struct{}
 
+	// audit 是修改档与发请求档的调用记录；peers 是经 socket 连上的会话的对端进程，审计据此记传输与 PID。
+	audit auditLog
+	peers sync.Map // *sdk.ServerSession → int
+
 	mu         sync.Mutex
 	access     Access
 	registered map[string]bool
@@ -112,7 +120,7 @@ func New(opts Options) *Server {
 	s.sdk = sdk.NewServer(&sdk.Implementation{Name: "sniffy", Title: "Sniffy", Version: opts.Version}, &sdk.ServerOptions{
 		Instructions: instructions,
 	})
-	s.tools = s.readTools()
+	s.tools = append(s.readTools(), s.modifyTools()...)
 	s.SetAccess(opts.Access)
 	return s
 }
@@ -187,5 +195,14 @@ func (s *Server) readTools() []toolDef {
 		defineTool(tierRead, listRulesTool, s.listRules),
 		defineTool(tierRead, getPluginsTool, s.getPlugins),
 		defineTool(tierRead, testPluginTool, s.testPlugin),
+	}
+}
+
+// modifyTools 是修改档的工具，用户另外开启后才注册。每次调用都记审计。
+func (s *Server) modifyTools() []toolDef {
+	return []toolDef{
+		defineAudited(s, tierModify, createRuleTool, s.createRule),
+		defineAudited(s, tierModify, updateRuleTool, s.updateRule),
+		defineAudited(s, tierModify, deleteRuleTool, s.deleteRule),
 	}
 }

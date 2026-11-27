@@ -205,6 +205,7 @@ func TestConfigStoreUpdateValidation(t *testing.T) {
 		{"MCP 修改档直写", map[string]any{"mcpAllowModify": true}, func(c AppConfig) any { return c.MCPAllowModify }, true},
 		{"MCP 发请求档直写", map[string]any{"mcpAllowNetwork": true}, func(c AppConfig) any { return c.MCPAllowNetwork }, true},
 		{"MCP 读取原文直写", map[string]any{"mcpRevealSecrets": true}, func(c AppConfig) any { return c.MCPRevealSecrets }, true},
+		{"MCP 管理全部直写", map[string]any{"mcpManageAll": true}, func(c AppConfig) any { return c.MCPManageAll }, true},
 		{"MCP 开关类型不符被拒", map[string]any{"mcpEnabled": "true"}, func(c AppConfig) any { return c.MCPEnabled }, false},
 		{"绕过列表规范化", map[string]any{"tunBypass": []any{" 10.1.2.3/8 ", "", "192.168.1.5", "10.0.0.0/8", "2001:DB8::/32", "fe80::1"}},
 			func(c AppConfig) any { return c.TunBypass }, []string{"10.0.0.0/8", "192.168.1.5/32", "2001:db8::/32", "fe80::1/128"}},
@@ -1283,11 +1284,11 @@ func TestTunAppsApplier(t *testing.T) {
 
 // TestPublicConfigCarriesMCPSettings 设置页按对外视图显示 MCP 的开关。
 func TestPublicConfigCarriesMCPSettings(t *testing.T) {
-	view := PublicConfig(AppConfig{MCPEnabled: true, MCPAllowModify: true, MCPAllowNetwork: true, MCPRevealSecrets: true})
-	if !view.MCPEnabled || !view.MCPAllowModify || !view.MCPAllowNetwork || !view.MCPRevealSecrets {
+	view := PublicConfig(AppConfig{MCPEnabled: true, MCPAllowModify: true, MCPAllowNetwork: true, MCPRevealSecrets: true, MCPManageAll: true})
+	if !view.MCPEnabled || !view.MCPAllowModify || !view.MCPAllowNetwork || !view.MCPRevealSecrets || !view.MCPManageAll {
 		t.Errorf("对外视图丢了 MCP 开关: %+v", view)
 	}
-	if def := defaultAppConfig(); def.MCPEnabled || def.MCPAllowModify || def.MCPAllowNetwork || def.MCPRevealSecrets {
+	if def := defaultAppConfig(); def.MCPEnabled || def.MCPAllowModify || def.MCPAllowNetwork || def.MCPRevealSecrets || def.MCPManageAll {
 		t.Errorf("MCP 默认应全部关闭: %+v", def)
 	}
 }

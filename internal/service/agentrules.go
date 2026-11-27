@@ -20,16 +20,21 @@ func (s *Service) AgentRules(fields []string, reveal bool) []InterceptRule {
 	rules := s.rules.list()
 	out := make([]InterceptRule, 0, len(rules))
 	for _, rule := range rules {
-		c := copyRule(rule)
-		for i := range c.Conditions {
-			redactCondition(&c.Conditions[i], r)
-		}
-		for i := range c.Actions {
-			redactAction(&c.Actions[i], r)
-		}
-		out = append(out, c)
+		out = append(out, r.Rule(rule))
 	}
 	return out
+}
+
+// Rule 返回脱敏后的规则副本，脱敏方式同 AgentRules。
+func (r *AgentRedactor) Rule(rule *InterceptRule) InterceptRule {
+	c := copyRule(rule)
+	for i := range c.Conditions {
+		redactCondition(&c.Conditions[i], r)
+	}
+	for i := range c.Actions {
+		redactAction(&c.Actions[i], r)
+	}
+	return c
 }
 
 // copyRule 经 JSON 深拷贝规则，与规则落盘的形态一致，脱敏时不会改到存储里的规则。

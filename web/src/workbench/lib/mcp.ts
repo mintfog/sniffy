@@ -9,7 +9,13 @@ export const MCP_SYNC_MS = 5000
 
 export type McpConfig = Pick<
   AppConfig,
-  'mcpEnabled' | 'mcpAllowModify' | 'mcpAllowNetwork' | 'mcpRevealSecrets' | 'mcpHttpEnabled' | 'mcpHttpPort'
+  | 'mcpEnabled'
+  | 'mcpAllowModify'
+  | 'mcpAllowNetwork'
+  | 'mcpRevealSecrets'
+  | 'mcpManageAll'
+  | 'mcpHttpEnabled'
+  | 'mcpHttpPort'
 >
 
 interface McpState {
@@ -49,6 +55,7 @@ function startSync(): () => void {
           mcpAllowModify: c.mcpAllowModify,
           mcpAllowNetwork: c.mcpAllowNetwork,
           mcpRevealSecrets: c.mcpRevealSecrets,
+          mcpManageAll: c.mcpManageAll,
           mcpHttpEnabled: c.mcpHttpEnabled,
           mcpHttpPort: c.mcpHttpPort,
         },

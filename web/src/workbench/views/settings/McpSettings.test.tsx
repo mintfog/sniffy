@@ -2,10 +2,10 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test } from 'vitest'
 import { bridgeName, resetWails, wails } from '@/test/wails'
-import type { MCPStatus } from '@/lib/bridge'
+import type { MCPActivityEntry, MCPStatus } from '@/lib/bridge'
 import { useMcp } from '../../lib/mcp'
 import { SettingsView } from '../SettingsView'
-import { McpAccess, McpClientConfigs, McpHttp, McpOnlineClients, McpRelay } from './McpSettings'
+import { McpAccess, McpActivity, McpClientConfigs, McpHttp, McpOnlineClients, McpRelay } from './McpSettings'
 
 const RELAY = '/home/kia/.sniffy/bin/sniffy-mcp'
 
@@ -182,4 +182,43 @@ test('同时挂着的分节只订阅一份 mcp_state，全部卸载后取消', a
   expect(wails.listeners.get('mcp_state')?.size).toBe(1)
   unmount()
   expect(wails.listeners.get('mcp_state')?.size).toBe(0)
+})
+
+test('「允许管理全部规则与插件」即时写入配置', async () => {
+  const user = userEvent.setup()
+  config = { ...config, mcpManageAll: true }
+  render(<McpAccess />)
+  const toggle = await screen.findByRole('switch', { name: '允许管理全部规则与插件' })
+  await waitFor(() => expect(toggle).toBeChecked())
+  await user.click(toggle)
+  expect(calls('UpdateConfig').map(([, patch]) => patch)).toEqual([{ mcpManageAll: false }])
+})
+
+test('MCP 活动列出最近的修改，修订号变了才重新查询', async () => {
+  const entry = (patch: Partial<MCPActivityEntry>): MCPActivityEntry => ({
+    time: new Date().toISOString(),
+    client: 'claude-code',
+    clientVersion: '2.1.0',
+    transport: 'socket',
+    pid: 4242,
+    tool: 'create_rule',
+    args: '{"name":"mock"}',
+    result: 'ok',
+    objects: ['rule-1'],
+    ...patch,
+  })
+  let activity: MCPActivityEntry[] = []
+  wails.handlers.set('GetMCPActivity', () => activity)
+  status = mcpStatus({ revision: 2 })
+  render(<McpActivity />)
+  expect(await screen.findByText('还没有修改记录')).toBeVisible()
+  activity = [entry({ tool: 'delete_rule', result: 'declined', objects: undefined, transport: 'http', pid: undefined }), entry({})]
+  emitMcpState(2)
+  expect(calls('GetMCPActivity')).toHaveLength(1)
+  status = mcpStatus({ revision: 3 })
+  emitMcpState(3)
+  expect(await screen.findByText('delete_rule')).toBeVisible()
+  expect(screen.getByText('已拒绝')).toBeVisible()
+  expect(screen.getByText('claude-code 2.1.0 · http · 对象 —')).toBeVisible()
+  expect(screen.getByText('claude-code 2.1.0 · socket · 进程 4242 · 对象 rule-1')).toBeVisible()
 })

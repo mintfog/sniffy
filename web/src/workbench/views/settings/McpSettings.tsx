@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Copy, Download, Unplug } from 'lucide-react'
-import { Bridge, type MCPStatus } from '@/lib/bridge'
+import { Bridge, type MCPActivityEntry, type MCPStatus } from '@/lib/bridge'
 import { copyText } from '../../lib/clipboard'
 import { formatRelative } from '../../lib/format'
 import { acceptMcpStatus, updateMcpConfig, useMcp, useMcpSync, type McpConfig } from '../../lib/mcp'
@@ -62,6 +62,7 @@ export function McpAccess() {
       <ConfigToggle name="mcpEnabled" label={t('settings.mcp.enabled')} hint={t('settings.mcp.enabledHint')} />
       {status?.enabled && <SocketNotice socket={status.socket} />}
       <ConfigToggle name="mcpAllowModify" label={t('settings.mcp.allowModify')} hint={t('settings.mcp.allowModifyHint')} />
+      <ConfigToggle name="mcpManageAll" label={t('settings.mcp.manageAll')} hint={t('settings.mcp.manageAllHint')} />
       <ConfigToggle name="mcpAllowNetwork" label={t('settings.mcp.allowNetwork')} hint={t('settings.mcp.allowNetworkHint')} />
       <ConfigToggle name="mcpRevealSecrets" label={t('settings.mcp.reveal')} hint={t('settings.mcp.revealHint')} />
     </>
@@ -257,6 +258,55 @@ export function McpOnlineClients() {
         </ul>
       ) : (
         <div className="mt-2.5 text-[12px] text-fg-faint">{t('settings.mcp.noClients')}</div>
+      )}
+    </div>
+  )
+}
+
+/** 最近的 MCP 修改记录，最新的在前。记录不单独推送，mcp_state 的修订号变了才重新查询。 */
+export function McpActivity() {
+  const { t } = useTranslation()
+  useMcpSync()
+  const revision = useMcp((s) => s.status?.revision)
+  const [entries, setEntries] = useState<MCPActivityEntry[]>([])
+  useEffect(() => {
+    if (revision === undefined) return
+    let alive = true
+    Bridge.getMCPActivity()
+      .then((list) => alive && setEntries(list ?? []))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [revision])
+  return (
+    <div className="settings-host-list">
+      <div className="settings-field-label">{t('settings.mcp.activity')}</div>
+      <div className="settings-field-hint">{t('settings.mcp.activityHint')}</div>
+      {entries.length > 0 ? (
+        <ul aria-label={t('settings.mcp.activity')} className="mt-2.5 max-h-72 divide-y divide-line overflow-y-auto border-y border-line">
+          {entries.map((e, i) => (
+            <li key={`${e.time}-${i}`} className="py-2">
+              <div className="flex items-baseline gap-2 text-[13px] text-fg">
+                <span className="truncate font-mono">{e.tool}</span>
+                <span className={e.result === 'ok' ? 'text-2xs text-fg-faint' : 'text-2xs text-warn'}>
+                  {t(`settings.mcp.activityResult.${e.result}`)}
+                </span>
+                <span className="ml-auto shrink-0 text-2xs text-fg-faint">{formatRelative(Date.parse(e.time))}</span>
+              </div>
+              <div className="truncate text-2xs text-fg-faint" title={e.args}>
+                {t('settings.mcp.activityLine', {
+                  client: `${e.client}${e.clientVersion ? ` ${e.clientVersion}` : ''}`,
+                  transport: e.pid ? `${e.transport} · ${t('settings.mcp.pid', { pid: e.pid })}` : e.transport,
+                  objects: e.objects?.join(', ') || '—',
+                })}
+              </div>
+              {e.error && <div className="truncate text-2xs text-warn" title={e.error}>{e.error}</div>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="mt-2.5 text-[12px] text-fg-faint">{t('settings.mcp.noActivity')}</div>
       )}
     </div>
   )

@@ -124,6 +124,7 @@ func New(c ca.CA, bus *core.EventBus, configDir, certDir string) *Service {
 		bus:         bus,
 		startTime:   time.Now(),
 	}
+	svc.rules.setOnChange(func() { svc.emit(core.EventRulesChanged, nil) })
 	svc.recording.Store(cfg.Recording)
 	svc.biz.Store(newBizMatcher(cfg.BizStatusRules))
 	svc.tun = tunStore{
@@ -499,7 +500,10 @@ func (s *Service) Statistics() StatisticsDTO { return s.stats.snapshot() }
 
 func (s *Service) Rules() []*InterceptRule               { return s.rules.list() }
 func (s *Service) Rule(id string) (*InterceptRule, bool) { return s.rules.get(id) }
+
+// CreateRule 新建界面或 REST 的规则：来源与到期时刻只由 MCP 设置，这里清空。
 func (s *Service) CreateRule(r *InterceptRule) *InterceptRule {
+	r.CreatedBy, r.ExpiresAt = "", ""
 	return s.rules.create(r)
 }
 func (s *Service) UpdateRule(id string, r *InterceptRule) (*InterceptRule, bool) {

@@ -99,6 +99,14 @@ func TestRuleUpdateRejections(t *testing.T) {
 		}
 	})
 
+	t.Run("失效或危害流量的规则回 400 且不改动", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/intercept/rules/"+ids[0],
+			`{"name":"bad","actions":[{"type":"modify_headers","parameters":{"name":"X","value":"a\r\nInjected: 1"}}]}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(decodeEnvelope(t, rec).Message, "CR or LF") {
+			t.Errorf("状态码 = %d,响应 %s", rec.Code, rec.Body.String())
+		}
+	})
+
 	got, found := s.svc.Rule(ids[0])
 	if !found || got.Name != "r1" || !got.Enabled {
 		t.Errorf("被拒的请求改动了规则: %+v", got)
@@ -274,5 +282,25 @@ func TestRuleToggleIgnoresBodyDecodeErrors(t *testing.T) {
 				t.Error("store 里的 enabled 应为 false")
 			}
 		})
+	}
+}
+
+// TestRuleCreateValidates POST 挡下编译不了的正则；来源与到期时刻只由 MCP 设置，请求体里的被忽略。
+func TestRuleCreateValidates(t *testing.T) {
+	t.Parallel()
+	s, mux := newTestServer(t)
+	rec := do(t, mux, http.MethodPost, "/api/intercept/rules",
+		`{"name":"bad","conditions":[{"type":"url","operator":"regex","value":"("}]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(decodeEnvelope(t, rec).Message, "invalid regex") {
+		t.Errorf("状态码 = %d,响应 %s", rec.Code, rec.Body.String())
+	}
+	if n := len(s.svc.Rules()); n != 0 {
+		t.Errorf("规则总数 = %d,期望 0", n)
+	}
+	rec = do(t, mux, http.MethodPost, "/api/intercept/rules", `{"name":"ok","createdBy":"mcp:forged","expiresAt":"2000-01-01T00:00:00Z"}`)
+	var created service.InterceptRule
+	decodeEnvelope(t, rec).into(t, &created)
+	if rec.Code != http.StatusOK || created.CreatedBy != "" || created.ExpiresAt != "" {
+		t.Errorf("状态码 = %d,规则 %+v", rec.Code, created)
 	}
 }

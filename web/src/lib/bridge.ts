@@ -149,6 +149,8 @@ export interface AppConfig {
   mcpAllowNetwork?: boolean
   /** 允许 AI 助手读取凭据原文。 */
   mcpRevealSecrets?: boolean
+  /** 允许 MCP 改动、删除用户自建的规则与插件；否则它们对 MCP 只读。 */
+  mcpManageAll?: boolean
   /** 桌面版在 127.0.0.1:mcpHttpPort 上的 /mcp。 */
   mcpHttpEnabled?: boolean
   mcpHttpPort?: number
@@ -315,6 +317,24 @@ export interface MCPClient {
   lastActive: string
 }
 
+/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），设置页的「MCP 活动」列出最近 500 条。 */
+export interface MCPActivityEntry {
+  /** RFC 3339。 */
+  time: string
+  client: string
+  clientVersion?: string
+  transport: 'socket' | 'http'
+  /** 经 socket 连接时的对端进程。 */
+  pid?: number
+  tool: string
+  /** 脱敏后的参数摘要。 */
+  args: string
+  result: 'ok' | 'error' | 'declined'
+  error?: string
+  /** 创建或改动的对象，例如规则 ID。 */
+  objects?: string[]
+}
+
 /** 设置页「AI 助手（MCP）」的状态（对应 Go 侧 desktop.MCPStatus），状态变化经 mcp_state 事件通知。 */
 export interface MCPStatus {
   /** 每次状态变化时递增，用于丢弃迟到的旧快照。 */
@@ -460,6 +480,7 @@ export const Bridge = {
   disconnectMCPClients: () => call<MCPStatus>('DisconnectMCPClients'),
   /** 本机 /mcp 校验的 token，与 headless 的管理 API 共用。 */
   getMCPToken: () => call<string>('GetMCPToken'),
+  getMCPActivity: () => call<MCPActivityEntry[]>('GetMCPActivity'),
 
   // 录制
   startRecording: () => call<void>('StartRecording'),
