@@ -82,9 +82,11 @@ export function toggleBreak(rules: BreakRule[], target: BreakTarget, phase: Brea
         return next.onRequest || next.onResponse ? { kind: 'update', rule: next } : { kind: 'delete', id: r.id }
       })
   }
-  const enabled = same.find((r) => r.enabled)
+  // AI 助手加的临时断点到期或命中一次就没了，打开断点时不沿用它，另建一条。
+  const lasting = same.filter((r) => !r.ephemeral)
+  const enabled = lasting.find((r) => r.enabled)
   if (enabled) return [{ kind: 'update', rule: { ...enabled, [key]: true } }]
-  const disabled = same[0]
+  const disabled = lasting[0]
   if (disabled) {
     return [{ kind: 'update', rule: { ...disabled, enabled: true, onRequest: false, onResponse: false, [key]: true } }]
   }

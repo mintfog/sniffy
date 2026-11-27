@@ -383,6 +383,14 @@ export interface BreakRule {
   onRequest: boolean
   onResponse: boolean
   enabled: boolean
+  /** 命中一次就停用。 */
+  once?: boolean
+  /** 只在内存里，重启后不在；AI 助手加的临时断点都是这样。 */
+  ephemeral?: boolean
+  /** 来源，经 MCP 建的形如 mcp:Claude Code。 */
+  createdBy?: string
+  /** 到期时刻（RFC 3339），到点后删除。 */
+  expiresAt?: string
 }
 
 /** 桥接 API:每个方法对应 Go 侧 Bridge 的一个导出方法。 */
