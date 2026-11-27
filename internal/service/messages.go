@@ -169,15 +169,23 @@ func streamMessages(ss *flow.StreamSession) []rawMessage {
 
 // messageText 返回消息脱敏后的文本。二进制消息返回 binary=true，看起来是 JSON 却没法解析的文本扣下不给。
 func messageText(m rawMessage, r *AgentRedactor) (text string, binary bool, withheld string) {
-	if m.isWS && m.typ == "binary" || len(m.data) > 0 && (flow.IsBinary(m.data) || !utf8.Valid(m.data)) {
+	data := m.data
+	if m.retentionTruncated {
+		data = trimIncompleteRune(data)
+	}
+	// 像 JSON 的消息先于二进制判断：归为二进制的话，十六进制预览会原样给出其中的凭据，
+	// 例如二进制帧里的 JSON、夹着非法字节的 JSON。只保留了前一段的 JSON 没法解析，同样扣下。
+	if r.z != nil && looksLikeJSON(string(data)) {
+		out, ok := r.WSText(string(data))
+		if !ok {
+			return "", false, "looks like JSON but can't be parsed for redaction, so it is withheld"
+		}
+		return out, false, ""
+	}
+	if m.isWS && m.typ == "binary" || len(data) > 0 && (flow.IsBinary(data) || !utf8.Valid(data)) {
 		return "", true, ""
 	}
-	// 只保留了前一段的 JSON 没法解析，同样扣下。
-	out, ok := r.WSText(string(m.data))
-	if !ok {
-		return "", false, "looks like JSON but can't be parsed for redaction, so it is withheld"
-	}
-	return out, false, ""
+	return string(data), false, ""
 }
 
 func agentMessage(i int, m rawMessage, text string, binary bool, withheld string, maxBytes int) AgentStreamMessage {

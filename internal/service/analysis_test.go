@@ -7,6 +7,7 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -492,4 +493,39 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestAgentMessagesNoHexOfJSON 截在半个字符处的文本、二进制帧里的 JSON 不按二进制给出十六进制，凭据不会原样出现。
+func TestAgentMessagesNoHexOfJSON(t *testing.T) {
+	s := newTestService(t)
+	cut := []byte(`{"token":"cut-secret","note":"é`)
+	cut = cut[:len(cut)-1] // 留在 é 的第一个字节上
+	ws := &flow.WSSession{ID: "w", URL: "wss://api.example.com/socket", Status: "closed", Messages: []flow.WSMessage{
+		{Direction: flow.WSClientToServer, Type: "text", Data: cut, Size: int64(len(cut)) + 100},
+		{Direction: flow.WSClientToServer, Type: "binary", Data: []byte(`{"token":"bin-secret"}`)},
+		{Direction: flow.WSClientToServer, Type: "text", Data: []byte("plain é")[:7], Size: 50},
+	}}
+	ws.MessageCount = len(ws.Messages)
+	s.ws.put(ws)
+	res, err := s.AgentMessages(MessagesQuery{ID: "w"})
+	if err != nil || len(res.Messages) != 3 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	got := res.Messages
+	for _, secret := range []string{"cut-secret", "bin-secret"} {
+		for _, m := range got {
+			if strings.Contains(m.Data, secret) || strings.Contains(m.Data, hex.EncodeToString([]byte(secret))[:8]) {
+				t.Errorf("凭据出现在消息里: %+v", m)
+			}
+		}
+	}
+	if got[0].Binary || got[0].Withheld == "" {
+		t.Errorf("截断的 JSON 应扣下: %+v", got[0])
+	}
+	if got[1].Binary || !strings.Contains(got[1].Data, "REDACTED") {
+		t.Errorf("二进制帧里的 JSON 应脱敏后给出: %+v", got[1])
+	}
+	if got[2].Binary || got[2].Data != "plain " {
+		t.Errorf("截在半个字符处的文本应去掉半个字符后给出: %+v", got[2])
+	}
 }
