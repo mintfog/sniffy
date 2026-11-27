@@ -315,6 +315,9 @@ func TestAgentRulesRedacts(t *testing.T) {
 			{Type: "url", Operator: "equals", Value: "https://u:userinfo-secret@api.example.com/x"},
 			{Type: "url", Operator: "contains", Value: "https://api.example.com/x?sig=full-secret"},
 			{Type: "url", Operator: "contains", Value: "?token=lead-secret"},
+			{Type: "url", Operator: "contains", Value: "/cb/token=hash-secret#x"},
+			{Type: "url", Operator: "contains", Value: "/cb/token=mixed-secret?x=1"},
+			{Type: "url", Operator: "contains", Value: "https://h/cb#access_token=frag-secret"},
 		},
 		Actions: []InterceptAction{
 			{Type: "modify_headers", Parameters: map[string]any{"headers": map[string]any{"add": map[string]any{"Authorization": "Bearer action-secret"}}}},
@@ -326,7 +329,7 @@ func TestAgentRulesRedacts(t *testing.T) {
 	if v, _ := out[0].Conditions[6].Value.(string); !regexp.MustCompile(`^\?token=\[REDACTED len=11 #[0-9a-f]+\]$`).MatchString(v) {
 		t.Errorf("带 ? 的值只脱敏一次: %s", v)
 	}
-	for _, secret := range []string{"cond-secret", "query-secret", "bare-secret", "path-secret", "userinfo-secret", "full-secret", "lead-secret", "action-secret", "body-secret"} {
+	for _, secret := range []string{"cond-secret", "query-secret", "bare-secret", "path-secret", "userinfo-secret", "full-secret", "lead-secret", "hash-secret", "mixed-secret", "frag-secret", "action-secret", "body-secret"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("规则输出含 %s: %s", secret, text)
 		}

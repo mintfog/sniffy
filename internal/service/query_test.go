@@ -1120,3 +1120,96 @@ func TestQueryMatchesRedactedView(t *testing.T) {
 		t.Errorf("WebSocket 路径应命中：%+v %v", res.Rows, err)
 	}
 }
+
+// 被阻断或出错的会话没有响应，按请求正文搜索不能因此出错。
+func TestQueryRequestBodyWithoutResponse(t *testing.T) {
+	s := newTestService(t)
+	f := newFlow("blocked", func(f *flow.Flow) {
+		f.Request.Header = map[string][]string{"Content-Type": {"application/json"}}
+		f.Request.Body = []byte(`{"a":1}`)
+	})
+	f.State = flow.StateBlocked
+	f.Timing.RequestAt = time.Now()
+	s.sessions.put(f)
+	for _, c := range []QueryCondition{
+		{Field: "reqBody", Op: "contains", Value: `"a"`},
+		{Field: "reqBody", Op: "regex", Value: `"a":1`},
+	} {
+		if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{c}}); len(got) != 1 {
+			t.Errorf("%s %q 应命中：%v", c.Op, c.Value, got)
+		}
+	}
+	if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "resBody", Op: "contains", Value: "a"}}}); len(got) != 0 {
+		t.Errorf("没有响应的会话不应按响应正文命中：%v", got)
+	}
+}
+
+// 结构化正文原文不命中时可以省去脱敏解析，但只能用在不可能只在脱敏文本里命中的条件上。
+func TestQueryBodyMatchesOnlyRedactedText(t *testing.T) {
+	s := newTestService(t)
+	put := func(id, contentType, body string) {
+		putCompleted(s, id, time.Now(), func(f *flow.Flow) {
+			f.Request.Header = map[string][]string{"Content-Type": {contentType}}
+			f.Request.Body = []byte(body)
+		})
+	}
+	put("json", "application/json", `{"password":true,"user":"ann"}`)
+	put("form", "application/x-www-form-urlencoded", "token=abc&x=1")
+	put("bom", "application/json", byteOrderMark+`{"password":"s"}`)
+	put("latin1", "application/json; charset=iso-8859-1", `{"password":"s","name":"é"}`)
+	put("long", "application/json", `{"password":"`+strings.Repeat("x", 300<<10)+`","tail":"zz-marker"}`)
+	cases := []struct {
+		id string
+		c  QueryCondition
+	}{
+		{"json", QueryCondition{Field: "reqBody", Op: "contains", Value: `password":"`}},
+		{"json", QueryCondition{Field: "reqBody", Op: "contains", Value: "redacted len=4"}},
+		{"json", QueryCondition{Field: "reqBody", Op: "contains", Value: "[REDACTED"}},
+		{"form", QueryCondition{Field: "reqBody", Op: "contains", Value: "]&x"}},
+		{"form", QueryCondition{Field: "reqBody", Op: "contains", Value: "token=["}},
+		{"bom", QueryCondition{Field: "reqBody", Op: "startsWith", Value: "{"}},
+		{"latin1", QueryCondition{Field: "reqBody", Op: "contains", Value: "Ã©"}},
+		{"long", QueryCondition{Field: "reqBody", Op: "contains", Value: "zz-marker"}},
+	}
+	for _, tc := range cases {
+		got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{tc.c}})
+		if !slices.Contains(got, tc.id) {
+			t.Errorf("%s %q 应命中 %s：%v", tc.c.Op, tc.c.Value, tc.id, got)
+		}
+	}
+	// 只看前段时，截断处的结尾不在原文里。
+	s = newTestService(t)
+	put("cut", "application/json", `{"password":"s","q":"xyz"}`)
+	q := SessionQuery{Conditions: []QueryCondition{{Field: "reqBody", Op: "endsWith", Value: "q"}}, Budget: ScanBudget{BodyBytesPerBody: 41}}
+	if got := queryIDs(t, s, q); len(got) != 1 {
+		t.Errorf("截取后的脱敏文本以 q 结尾，应命中：%v", got)
+	}
+}
+
+// 不需要脱敏的 JSON 直接看原文；转义的键名、冒号前的空白、解析不了的正文与按表单脱敏的正文都不能这样走。
+func TestQueryBodyUnchangedByRedaction(t *testing.T) {
+	s := newTestService(t)
+	put := func(id, contentType, body string) {
+		putCompleted(s, id, time.Now(), func(f *flow.Flow) {
+			f.Request.Header = map[string][]string{"Content-Type": {contentType}}
+			f.Request.Body = []byte(body)
+		})
+	}
+	put("escaped", "application/json", `{"pass\u0077ord":"SECRETX"}`)
+	put("spaced", "application/json", `{"password" : "SECRETX"}`)
+	put("newline", "application/json", "{\"password\"\n:\"SECRETX\"}")
+	put("lines", "application/json", "{\"a\":1}\n{\"password\":\"SECRETX\"}")
+	put("form", "application/x-www-form-urlencoded", `{"a":"&password=SECRETX"}`)
+	put("broken", "application/json", `{"a":"SECRETX"`)
+	put("plain", "application/json", `{"user":"ann","n":[1,2]}`)
+	put("bom", "application/json", byteOrderMark+`{"user":"bob"}`)
+	put("latin1", "application/json; charset=iso-8859-1", `{"name":"é"}`)
+	if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "reqBody", Op: "regex", Value: "SECRETX"}}}); len(got) != 0 {
+		t.Errorf("凭据与扣下的正文不应命中：%v", got)
+	}
+	for id, re := range map[string]string{"plain": `"user":"ann"`, "bom": `^\{"user"`, "latin1": "Ã©"} {
+		if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "reqBody", Op: "regex", Value: re}}}); !slices.Contains(got, id) {
+			t.Errorf("正则 %q 应命中 %s：%v", re, id, got)
+		}
+	}
+}

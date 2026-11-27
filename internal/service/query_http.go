@@ -6,6 +6,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/url"
 	"regexp"
@@ -60,7 +61,7 @@ type httpView struct {
 	// 以下按需计算，同一条会话被多个条件引用时只算一次。
 	path, shownURL     lazy[string]
 	reqLines, resLines lazy[[]string]
-	reqText, resText   lazy[[]byte]
+	reqView, resView   bodyView
 }
 
 // lazy 缓存一次计算的结果。
@@ -185,44 +186,157 @@ func (v *httpView) responseLines() []string {
 	return v.resLines.get(func() []string { return headerLines(v.resHeader, v.red) })
 }
 
-func (v *httpView) requestText(st *scanState) []byte {
-	return v.reqText.get(func() []byte { return v.shownBody(v.reqBody, BodySideRequest, st) })
+// bodyView 是一侧正文参与匹配所需的状态，同一条会话被多个条件引用时只准备一次。
+type bodyView struct {
+	prepared bool
+	// text 是 searchableBody 取的前段；nil 表示正文不参与匹配。
+	text []byte
+	// full 表示 text 就是完整的原始正文。
+	full bool
+	// body 与 info 只有结构化正文有，匹配时换成 Agent 读到的脱敏文本。
+	body  *agentBody
+	info  bodyInfo
+	shown lazy[[]byte]
 }
 
-func (v *httpView) responseText(st *scanState) []byte {
-	return v.resText.get(func() []byte { return v.shownBody(v.resBody, BodySideResponse, st) })
+func (v *httpView) bodySide(side string, st *scanState) *bodyView {
+	bv, raw := &v.resView, v.resBody
+	if side == BodySideRequest {
+		bv, raw = &v.reqView, v.reqBody
+	}
+	if !bv.prepared {
+		bv.prepared = true
+		v.prepareBody(bv, raw, side, st)
+	}
+	return bv
 }
 
-// shownBody 是参与匹配的正文：searchableBody 取的前段，结构化正文换成 Agent 读到的脱敏文本。
-// 结构化正文要整段解析，未计入的部分也记进扫描预算；无法脱敏而扣下的正文不参与匹配。
-func (v *httpView) shownBody(raw []byte, side string, st *scanState) []byte {
+func (v *httpView) prepareBody(bv *bodyView, raw []byte, side string, st *scanState) {
 	text := searchableBody(raw, st)
 	if text == nil || v.f == nil {
-		return nil
+		return
 	}
-	b := responseBody(v.f.Response)
-	if side == BodySideRequest {
+	var b *agentBody
+	switch {
+	case side == BodySideRequest:
 		b = requestBody(v.f)
+	case v.f.Response != nil:
+		b = responseBody(v.f.Response)
+	default:
+		return
 	}
 	b.cacheTexts(v.texts, v.f, side)
 	info, err := classifyBody(b)
 	if err != nil {
-		return nil
+		return
 	}
-	if info.class != bodyStructured {
-		return text
+	bv.text = text
+	bv.full = len(text) == len(raw) && int64(len(raw)) == b.size
+	if info.class == bodyStructured {
+		bv.body, bv.info = b, info
 	}
-	src, err := b.openText(info, v.red)
-	if err != nil {
-		return nil
+}
+
+// bodyHit 判断一侧正文是否命中。结构化正文要整段解析才能脱敏，原文不命中且能断定脱敏后也不命中时省去解析。
+func (v *httpView) bodyHit(side string, m *textMatcher, st *scanState) bool {
+	bv := v.bodySide(side, st)
+	if bv.text == nil {
+		return false
 	}
-	defer src.close()
-	st.bodyBytes += max(src.size-int64(len(text)), 0)
-	shown, _, _, err := src.readChunk(0, st.budget.BodyBytesPerBody)
-	if err != nil {
-		return nil
+	if bv.body != nil && !bv.shown.done && bv.rawMissDecides(m) && !m.matchBytes(bv.text) {
+		return false
 	}
-	return []byte(shown)
+	return hitBody(v.shownText(bv, st), m)
+}
+
+// rawMissDecides 报告原始正文不命中时能否断定脱敏后的文本也不命中。
+// 脱敏只把敏感值整段换成占位值（JSON 里是 "[REDACTED len=N #hex]"，表单里不带引号），其余字节原样保留；
+// 不含引号与方括号、又含占位值以外字符的字面量，既跨不进占位值，也不会整个落在占位值里，只能出现在原样保留的部分。
+// 匹配的是截取后的前段，截断处可能造出等于与结尾于的命中，所以只用于包含与开头于；
+// 只取了前段、要转码或带 BOM 的正文与原文不再逐段对应，也不用。
+func (bv *bodyView) rawMissDecides(m *textMatcher) bool {
+	if m.op != "contains" && m.op != "startsWith" {
+		return false
+	}
+	if !bv.full || bv.info.enc != nil || bytes.HasPrefix(bv.text, []byte(byteOrderMark)) {
+		return false
+	}
+	if bytes.ContainsAny(m.lower, `"[]`) {
+		return false
+	}
+	return bytes.IndexFunc(m.lower, func(r rune) bool { return !strings.ContainsRune(placeholderChars, r) }) >= 0
+}
+
+// unchangedByRedaction 报告整段 JSON 正文脱敏后是否与原文相同：合法、不含转义、没有一个键需要脱敏。
+// 这时不必按记号逐个解析，正则等任何条件都可以直接看原文。没有反斜杠时引号只出现在字符串两端，
+// 后面跟冒号的字符串就是键，字面就是解码后的键名。多段 JSON、带 BOM 的（json.Valid 不认）、要转码或只取了前段的正文仍走完整脱敏。
+func (bv *bodyView) unchangedByRedaction(r *AgentRedactor) bool {
+	if r.z == nil || !bv.info.json || !bv.full || bv.info.enc != nil {
+		return false
+	}
+	text := bv.text
+	if bytes.IndexByte(text, '\\') >= 0 || !json.Valid(text) {
+		return false
+	}
+	// 同一个键名在数组里反复出现，判过的不再判。
+	checked := map[string]struct{}{}
+	for i := 0; i < len(text); i++ {
+		if text[i] != '"' {
+			continue
+		}
+		end := i + 1 + bytes.IndexByte(text[i+1:], '"')
+		key := text[i+1 : end]
+		i = end
+		if !followedByColon(text[end+1:]) {
+			continue
+		}
+		if _, ok := checked[string(key)]; ok {
+			continue
+		}
+		if r.z.classify(string(key)) != notSensitive {
+			return false
+		}
+		checked[string(key)] = struct{}{}
+	}
+	return true
+}
+
+func followedByColon(rest []byte) bool {
+	for _, c := range rest {
+		switch c {
+		case ' ', '\t', '\r', '\n':
+		default:
+			return c == ':'
+		}
+	}
+	return false
+}
+
+// placeholderChars 是小写后的占位值 [REDACTED len=N #hex] 里可能出现的字符。
+const placeholderChars = "[]redactln= #0123456789abcdef"
+
+// shownText 是参与匹配的正文：结构化正文换成 Agent 读到的脱敏文本，其余是 searchableBody 取的前段。
+// 结构化正文要整段解析，未计入的部分也记进扫描预算；无法脱敏而扣下的正文不参与匹配。
+func (v *httpView) shownText(bv *bodyView, st *scanState) []byte {
+	if bv.body == nil {
+		return bv.text
+	}
+	return bv.shown.get(func() []byte {
+		if bv.unchangedByRedaction(v.red) {
+			return bv.text
+		}
+		src, err := bv.body.openText(bv.info, v.red)
+		if err != nil {
+			return nil
+		}
+		defer src.close()
+		st.bodyBytes += max(src.size-int64(len(bv.text)), 0)
+		shown, _, _, err := src.readChunk(0, st.budget.BodyBytesPerBody)
+		if err != nil {
+			return nil
+		}
+		return []byte(shown)
+	})
 }
 
 func (v *httpView) rowPath() string { return v.path.get(v.computePath) }
@@ -288,8 +402,8 @@ var httpFields = map[string]fieldMatcher[*httpView]{
 	"resType":   func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.resContentType(), m) },
 	"reqHeader": func(v *httpView, m *textMatcher, _ *scanState) bool { return hitAnyText(v.requestLines(), m) },
 	"resHeader": func(v *httpView, m *textMatcher, _ *scanState) bool { return hitAnyText(v.responseLines(), m) },
-	"reqBody":   func(v *httpView, m *textMatcher, st *scanState) bool { return hitBody(v.requestText(st), m) },
-	"resBody":   func(v *httpView, m *textMatcher, st *scanState) bool { return hitBody(v.responseText(st), m) },
+	"reqBody":   func(v *httpView, m *textMatcher, st *scanState) bool { return v.bodyHit(BodySideRequest, m, st) },
+	"resBody":   func(v *httpView, m *textMatcher, st *scanState) bool { return v.bodyHit(BodySideResponse, m, st) },
 	"process":   func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.process, m) },
 	"clientIP":  func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.clientIP, m) },
 	"execution": func(v *httpView, m *textMatcher, _ *scanState) bool {
