@@ -310,6 +310,11 @@ func TestAgentRulesRedacts(t *testing.T) {
 		Conditions: []InterceptCondition{
 			{Type: "request_header", HeaderName: "Authorization", Operator: "equals", Value: "Bearer cond-secret"},
 			{Type: "url_query", Operator: "contains", Value: "api_key=query-secret&page=1"},
+			{Type: "url", Operator: "contains", Value: "access_token=bare-secret&page=1"},
+			{Type: "url", Operator: "contains", Value: "/cb/token=path-secret"},
+			{Type: "url", Operator: "equals", Value: "https://u:userinfo-secret@api.example.com/x"},
+			{Type: "url", Operator: "contains", Value: "https://api.example.com/x?sig=full-secret"},
+			{Type: "url", Operator: "contains", Value: "?token=lead-secret"},
 		},
 		Actions: []InterceptAction{
 			{Type: "modify_headers", Parameters: map[string]any{"headers": map[string]any{"add": map[string]any{"Authorization": "Bearer action-secret"}}}},
@@ -318,12 +323,15 @@ func TestAgentRulesRedacts(t *testing.T) {
 	})
 	out := s.AgentRules(nil, false)
 	text := mustJSON(t, out)
-	for _, secret := range []string{"cond-secret", "query-secret", "action-secret", "body-secret"} {
+	if v, _ := out[0].Conditions[6].Value.(string); !regexp.MustCompile(`^\?token=\[REDACTED len=11 #[0-9a-f]+\]$`).MatchString(v) {
+		t.Errorf("带 ? 的值只脱敏一次: %s", v)
+	}
+	for _, secret := range []string{"cond-secret", "query-secret", "bare-secret", "path-secret", "userinfo-secret", "full-secret", "lead-secret", "action-secret", "body-secret"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("规则输出含 %s: %s", secret, text)
 		}
 	}
-	if !strings.Contains(text, "page=1") || !strings.Contains(text, `"status":200`) {
+	if !strings.Contains(text, "page=1") || !strings.Contains(text, "/cb/token=[REDACTED") || !strings.Contains(text, `"status":200`) {
 		t.Errorf("非凭据的参数应原样保留: %s", text)
 	}
 	if stored := mustJSON(t, s.Rules()); !strings.Contains(stored, "cond-secret") || !strings.Contains(stored, "body-secret") {

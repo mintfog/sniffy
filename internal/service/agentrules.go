@@ -54,13 +54,27 @@ func redactCondition(c *InterceptCondition, r *AgentRedactor) {
 		}
 		redact = func(v string) string { return r.Header(c.HeaderName, v) }
 	case "url":
-		redact = r.URL
+		redact = func(v string) string { return redactURLValue(v, r) }
 	case "url_query":
 		redact = func(v string) string { return redactQuery(v, r) }
 	default:
 		return
 	}
 	c.Value, c.Value2 = mapStrings(c.Value, redact), mapStrings(c.Value2, redact)
+}
+
+// redactURLValue 脱敏 url 条件的值。值常是 URL 的一段，例如 access_token=abc 或 /cb/token=abc，
+// 没有 ? 与 # 时 URL 的规则看不出参数，于是每段路径再按查询串处理。
+func redactURLValue(v string, r *AgentRedactor) string {
+	out := r.URL(v)
+	if strings.ContainsAny(v, "?#") {
+		return out
+	}
+	segs := strings.Split(out, "/")
+	for i, seg := range segs {
+		segs[i] = redactQuery(seg, r)
+	}
+	return strings.Join(segs, "/")
 }
 
 // redactQuery 按查询参数脱敏一段查询串（可带前导 ?）。
