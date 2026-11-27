@@ -162,6 +162,24 @@ func TestSocketStaleAndInUse(t *testing.T) {
 	dialSocket(t, path, "")
 }
 
+// TestSocketKeepsOtherFiles socket 的位置上是普通文件时报错，不删它。
+func TestSocketKeepsOtherFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil || platform.RestrictToOwner(filepath.Dir(path)) != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := newServer(t, newTestService(t), Access{}).ListenSocket(path); err == nil {
+		l.Close()
+		t.Fatal("位置上是普通文件时应报错")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "keep" {
+		t.Fatalf("普通文件不应被删: %q %v", b, err)
+	}
+}
+
 func TestSocketRepair(t *testing.T) {
 	l, path := newSocket(t)
 	cs := dialSocket(t, path, "")

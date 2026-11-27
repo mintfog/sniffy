@@ -103,12 +103,15 @@ func (s *Server) listenSocket(path string, onChange func()) (*SocketListener, er
 }
 
 // listenSocket 在 path 上监听。path 上已有 socket 时先试连：有人应答说明另一个实例在服务，不抢占；
-// 连不上的是残留，删掉重建。
+// 连不上的是残留，删掉重建。path 上是别的文件时不删，报错：路径可以经环境变量改到任意位置。
 func listenSocket(path string) (*net.UnixListener, os.FileInfo, error) {
 	if err := prepareSocketDir(filepath.Dir(path)); err != nil {
 		return nil, nil, err
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, nil, fmt.Errorf("MCP socket 的位置 %s 上已有一个不是 socket 的文件", path)
+		}
 		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
 			_ = c.Close()
 			return nil, nil, ErrSocketInUse

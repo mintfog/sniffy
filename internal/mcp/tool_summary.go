@@ -36,7 +36,7 @@ type summaryOutput struct {
 var summarizeTrafficTool = &sdk.Tool{
 	Name:  "summarize_traffic",
 	Title: "Summarize captured HTTP traffic",
-	Description: "Group matching HTTP sessions and count them, newest first. The default grouping is method + host + path template, where IDs in the path " +
+	Description: "Group matching HTTP sessions and count them, scanning from the newest; groups are sorted by count unless sort says otherwise. The default grouping is method + host + path template, where IDs in the path " +
 		"(numbers, UUIDs, long hex and long mixed-case base64) become {id} and the query string is dropped; groupBy host, status or process groups otherwise. " +
 		"Each group gives count, errors (failed, blocked or 4xx/5xx), status counts, p50/p95 duration of finished sessions in ms, average response size in bytes, " +
 		"top MIME types, first and last time and two sample session ids. Conditions and filters work as in search_sessions; HTTP sessions only. " +

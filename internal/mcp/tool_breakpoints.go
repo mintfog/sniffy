@@ -226,7 +226,7 @@ var addBreakpointTool = &sdk.Tool{
 	Title: "Pause matching traffic at a breakpoint",
 	Description: "Add a temporary breakpoint that pauses matching flows so they can be inspected and changed before they go on. " +
 		"Call wait_for_breakpoint, trigger the request, then resolve_breakpoint. By default the breakpoint stops after pausing one flow (once) " +
-		"and is deleted after 5 minutes; it is never saved, and it is deleted when this client disconnects. With phase both, a once breakpoint pauses only the request. " +
+		"and is deleted after 5 minutes; it is never saved, and when this client is connected through the relay it is also deleted when the client disconnects. With phase both, a once breakpoint pauses only the request. " +
 		"A paused flow makes the app wait, so prefer rules or plugins for changes that should happen automatically.",
 	InputSchema: addBreakpointSchema(),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)},
@@ -235,7 +235,7 @@ var addBreakpointTool = &sdk.Tool{
 var deleteBreakpointTool = &sdk.Tool{
 	Name:        "delete_breakpoint",
 	Title:       "Delete a breakpoint",
-	Description: "Delete a breakpoint that was added through MCP; flows it already paused stay paused. Breakpoints the user set in Sniffy are read-only unless the user allowed MCP to manage everything.",
+	Description: "Delete a breakpoint that was added through MCP; flows it already paused stay paused. Breakpoints the user set in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins, which covers breakpoints too.",
 	InputSchema: mustSchema[deleteBreakpointInput](),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 }
@@ -265,7 +265,7 @@ var resolveBreakpointTool = &sdk.Tool{
 	Description: "Decide what happens to a paused flow. continue sends it on, optionally edited: at the request phase the method, URL, headers and body; " +
 		"at the response phase the status, headers and body. Headers keep their wire order; setHeaders replaces values and adds new headers at the end. " +
 		"Redacted values can't be written back; leave them out to keep the original. abort fails the request, after the user confirms when the client supports it. " +
-		"extend postpones the automatic continue by another full period. Flows paused by the user's own breakpoints are read-only unless the user allowed MCP to manage everything.",
+		"extend postpones the automatic continue by another full period. Flows paused by the user's own breakpoints are read-only unless the user allowed MCP to manage all rules and plugins, which covers breakpoints too.",
 	InputSchema: resolveBreakpointSchema(),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
 }
@@ -410,7 +410,7 @@ func (s *Server) deleteBreakpoint(ctx context.Context, _ *sdk.CallToolRequest, i
 		return nil, deleteBreakpointOutput{}, fmt.Errorf("breakpoint %q not found; it may have expired, and list_breakpoints shows the current ones", in.ID)
 	}
 	if !s.Access().ManageAll && !service.IsAgentSource(rule.CreatedBy) {
-		return nil, deleteBreakpointOutput{}, fmt.Errorf("breakpoint %q was set by the user in Sniffy and is read-only to MCP", in.ID)
+		return nil, deleteBreakpointOutput{}, fmt.Errorf("breakpoint %q was set by the user in Sniffy and is read-only to MCP; the user can allow MCP to manage all rules and plugins in Sniffy's settings, which covers breakpoints too", in.ID)
 	}
 	if !bp.DeleteRule(in.ID) {
 		return nil, deleteBreakpointOutput{}, fmt.Errorf("breakpoint %q not found; it may have expired", in.ID)
@@ -591,7 +591,7 @@ func (s *Server) resolveBreakpoint(ctx context.Context, req *sdk.CallToolRequest
 	}
 	p := list[i]
 	if !s.Access().ManageAll && !s.bpOwners.owns(p.RuleID) {
-		return nil, resolveBreakpointOutput{}, fmt.Errorf("flow %q was paused by the user's own breakpoint and is read-only to MCP", in.ID)
+		return nil, resolveBreakpointOutput{}, fmt.Errorf("flow %q was paused by the user's own breakpoint and is read-only to MCP; the user can allow MCP to manage all rules and plugins in Sniffy's settings, which covers breakpoints too", in.ID)
 	}
 	if in.Action != actionContinue && (in.Request != nil || in.Response != nil) {
 		return nil, resolveBreakpointOutput{}, errors.New("edits apply only with action continue")

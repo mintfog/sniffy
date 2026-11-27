@@ -99,7 +99,7 @@ var deletePluginTool = &sdk.Tool{
 	Name:  "delete_plugin",
 	Title: "Delete a JS plugin",
 	Description: "Delete a plugin that was created through MCP, with its source, settings and stored state. The user is asked to confirm when the client supports it. " +
-		"Plugins the user installed in Sniffy are read-only unless the user allowed MCP to manage all plugins.",
+		"Plugins the user installed in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins.",
 	InputSchema: mustSchema[deletePluginInput](),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
 }
