@@ -123,6 +123,10 @@ func validateMessageFilters(q QuickFilters) error {
 }
 
 func queryMessageSessions(kind string, ids []string, load func(string) (MessageSessionRow, bool), q SessionQuery) (QueryResult[MessageSessionRow], error) {
+	q, err := q.resolveTimes()
+	if err != nil {
+		return QueryResult[MessageSessionRow]{}, err
+	}
 	if err := validateMessageFilters(q.Filters); err != nil {
 		return QueryResult[MessageSessionRow]{}, err
 	}

@@ -913,15 +913,44 @@ func TestQueryMessageSessionsEveryFieldAndOp(t *testing.T) {
 
 func TestParseQueryTime(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	got, err := ParseQueryTime("15m", now)
+	got, err := parseQueryTime("15m", now)
 	if err != nil || !got.Equal(now.Add(-15*time.Minute)) {
 		t.Fatalf("%v %v", got, err)
 	}
-	got, err = ParseQueryTime("2026-01-01T08:00:00+08:00", now)
+	got, err = parseQueryTime("2026-01-01T08:00:00+08:00", now)
 	if err != nil || !got.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("%v %v", got, err)
 	}
-	if _, err := ParseQueryTime("yesterday", now); err == nil {
+	if _, err := parseQueryTime("yesterday", now); err == nil {
+		t.Fatal("应拒绝无法解析的时间")
+	}
+}
+
+// TestQuerySessionsRelativeTimePaging 翻页时相对时长沿用首页的基准，窗口不随时间后移而漏掉会话。
+func TestQuerySessionsRelativeTimePaging(t *testing.T) {
+	s := newTestService(t)
+	base := time.Now()
+	for i := range 10 {
+		putCompleted(s, fmt.Sprintf("id%02d", i), base.Add(-time.Duration(i)*10*time.Millisecond))
+	}
+	const window = 500 * time.Millisecond
+	q := SessionQuery{Limit: 5, SinceText: window.String()}
+	first, err := s.QuerySessions(q)
+	if err != nil || len(first.Rows) != 5 || first.NextCursor == "" {
+		t.Fatalf("首页 %d 行，游标 %q，%v", len(first.Rows), first.NextCursor, err)
+	}
+	// 等到所有会话都已落在「现在往前 window」之外。
+	time.Sleep(window + 100*time.Millisecond)
+	q.Cursor = first.NextCursor
+	second, err := s.QuerySessions(q)
+	if err != nil || len(second.Rows) != 5 {
+		t.Fatalf("续页应沿用首页的时间基准给出其余 5 行，得到 %d 行，%v", len(second.Rows), err)
+	}
+	fresh, err := s.QuerySessions(SessionQuery{Limit: 5, SinceText: window.String()})
+	if err != nil || len(fresh.Rows) != 0 {
+		t.Fatalf("新的查询应按当前时间换算，得到 %d 行，%v", len(fresh.Rows), err)
+	}
+	if _, err := s.QuerySessions(SessionQuery{UntilText: "yesterday"}); err == nil {
 		t.Fatal("应拒绝无法解析的时间")
 	}
 }
@@ -997,4 +1026,50 @@ func newBenchService(b *testing.B) *Service {
 		s.sessions.put(f)
 	}
 	return s
+}
+
+// TestQueryCursorAfter 从一页中间某行之后接着查，下一页紧接着该行，与不截断时的结果一致。
+func TestQueryCursorAfter(t *testing.T) {
+	for _, sort := range []string{SortNewest, SortOldest, SortSlowest, SortLargest} {
+		t.Run(sort, func(t *testing.T) {
+			s := newTestService(t)
+			base := time.Now()
+			for i := range 12 {
+				putCompleted(s, fmt.Sprintf("a%02d", i), base.Add(time.Duration(i)*time.Second),
+					withDuration(int64(100+i*7%12)), withResponse(200, "text/plain", make([]byte, 50+i*5%12)))
+			}
+			full, err := s.QuerySessions(SessionQuery{Sort: sort, Limit: 12})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for row := range 11 {
+				next, err := s.QuerySessions(SessionQuery{Sort: sort, Limit: 12, Cursor: full.CursorAfter(row)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got, want []string
+				for _, r := range next.Rows {
+					got = append(got, r.ID)
+				}
+				for _, r := range full.Rows[row+1:] {
+					want = append(want, r.ID)
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("第 %d 行之后得到 %v，期望 %v", row, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionCounts(t *testing.T) {
+	s := newTestService(t)
+	s.sessions.setCap(7)
+	putCompleted(s, "a", time.Now())
+	putCompleted(s, "b", time.Now())
+	s.RecordWSSession(&flow.WSSession{ID: "w", URL: "wss://x/ws"}, nil)
+	want := SessionCounts{HTTP: 2, HTTPCapacity: 7, WebSocket: 1, WebSocketCapacity: 2000, StreamCapacity: 2000}
+	if got := s.SessionCounts(); got != want {
+		t.Errorf("SessionCounts() = %+v", got)
+	}
 }

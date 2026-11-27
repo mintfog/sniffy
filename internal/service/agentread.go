@@ -82,7 +82,7 @@ type BodyReadResult struct {
 func (s *Service) ReadAgentBody(id string, req BodyReadRequest) (*BodyReadResult, error) {
 	f, _, pending, ok := s.sessions.stableView(id)
 	if !ok {
-		return nil, errSessionGone
+		return nil, s.missingSession(id)
 	}
 	if pending {
 		return nil, agentErrorf("session is still in progress; read its body after it completes")
@@ -121,7 +121,7 @@ func (s *Service) ReadAgentBody(id string, req BodyReadRequest) (*BodyReadResult
 	case BodyModeHex:
 		err = readHex(res, b, info, r, req)
 	case BodyModeImage:
-		err = readImage(res, b)
+		err = readImage(res, b, info, r)
 	default:
 		err = agentErrorf("unknown mode %q; use text, json, shape, grep, hex or image", req.Mode)
 	}
@@ -205,9 +205,27 @@ func wholeText(b *agentBody, info bodyInfo, r *AgentRedactor) ([]byte, error) {
 	return bytes.TrimPrefix([]byte(text), []byte(byteOrderMark)), err
 }
 
+// rawBytesHidden 在正文按字段脱敏时拒绝给出原始字节：hex 与 image 模式绕不过脱敏。拒绝时指向能读脱敏文本的模式；
+// 没法脱敏、整段扣下的正文（multipart、解析不了的、过大的）没有这样的模式，说明它被扣下。
+func rawBytesHidden(b *agentBody, info bodyInfo, r *AgentRedactor) error {
+	if info.class != bodyStructured || r.z == nil {
+		return nil
+	}
+	src, err := b.openText(info, r)
+	if err != nil {
+		return agentErrorf("%v; hex and image modes don't show its raw bytes either", err)
+	}
+	src.close()
+	modes := "text or grep"
+	if info.json {
+		modes = "text or json"
+	}
+	return agentErrorf("body is %s, which is redacted field by field; raw bytes are not shown, use %s mode", info.mime, modes)
+}
+
 func readHex(res *BodyReadResult, b *agentBody, info bodyInfo, r *AgentRedactor, req BodyReadRequest) error {
-	if info.class == bodyStructured && r.z != nil {
-		return agentErrorf("body is %s, which is redacted field by field; raw bytes are not shown, use text or json mode", info.mime)
+	if err := rawBytesHidden(b, info, r); err != nil {
+		return err
 	}
 	if req.Offset < 0 || req.Offset > b.size {
 		return agentErrorf("offset %d is outside the body, which is %d bytes", req.Offset, b.size)
@@ -245,7 +263,10 @@ var agentImageTypes = map[string]bool{
 	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true,
 }
 
-func readImage(res *BodyReadResult, b *agentBody) error {
+func readImage(res *BodyReadResult, b *agentBody, info bodyInfo, r *AgentRedactor) error {
+	if err := rawBytesHidden(b, info, r); err != nil {
+		return err
+	}
 	if b.size > BodyImageMaxBytes {
 		return agentErrorf("body is %d bytes; image mode returns images up to %d bytes", b.size, BodyImageMaxBytes)
 	}

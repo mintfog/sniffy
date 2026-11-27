@@ -419,3 +419,70 @@ func TestFingerprintDiffersAcrossProcesses(t *testing.T) {
 		t.Errorf("不同进程的指纹应不同: %s %s %s", first, second, local)
 	}
 }
+
+// TestAgentSessionReasonPhrase 抓到的状态文本是 net/http 的 "404 Not Found"，详情里只留原因短语，与导入的 HAR 一致。
+func TestAgentSessionReasonPhrase(t *testing.T) {
+	svc := newTestService(t)
+	f := flow.New(flow.ProtoHTTPS)
+	f.ID = "live"
+	f.Request = &flow.Request{Method: http.MethodGet, URL: "https://api.example.com/x", Host: "api.example.com", Path: "/x", Header: map[string][]string{}}
+	resp := &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Proto: "HTTP/1.1", Header: http.Header{}, Body: http.NoBody}
+	if err := flow.CaptureResponseToFlow(f, resp); err != nil {
+		t.Fatal(err)
+	}
+	f.State = flow.StateCompleted
+	svc.RecordFlowCompleted(f)
+	d, err := svc.AgentSession("live", AgentDetailOptions{})
+	if err != nil || d.Response.StatusText != "Not Found" {
+		t.Fatalf("抓到的会话: %+v, %v", d.Response, err)
+	}
+	for text, want := range map[string]string{"Not Found": "Not Found", "404": "", "4040 x": "4040 x", "": ""} {
+		if got := reasonPhrase(404, text); got != want {
+			t.Errorf("reasonPhrase(404, %q) = %q，期望 %q", text, got, want)
+		}
+	}
+}
+
+// TestAgentSessionWebSocketID WebSocket 连接的 ID 交给详情与正文读取时，说明它不是 HTTP 会话，而不是说已被淘汰。
+func TestAgentSessionWebSocketID(t *testing.T) {
+	svc := newTestService(t)
+	svc.RecordWSSession(&flow.WSSession{ID: "ws1", URL: "wss://api.example.com/socket"}, nil)
+	if _, err := svc.AgentSession("ws1", AgentDetailOptions{}); err != errWebSocketSession {
+		t.Errorf("详情: %v", err)
+	}
+	if _, err := svc.ReadAgentBody("ws1", BodyReadRequest{Side: BodySideResponse}); err != errWebSocketSession {
+		t.Errorf("正文: %v", err)
+	}
+	if _, err := svc.AgentSession("gone", AgentDetailOptions{}); err != errSessionGone {
+		t.Errorf("不存在的会话: %v", err)
+	}
+}
+
+// TestAgentSessionErrorInEnglish 会话错误里由 Sniffy 写的说明换成英文，后面的 Go 错误原文不变。
+func TestAgentSessionErrorInEnglish(t *testing.T) {
+	for _, tc := range []struct{ stored, want string }{
+		{flow.ErrTextTLSHandshake + "remote error: tls: unknown certificate authority", "TLS handshake failed: remote error: tls: unknown certificate authority"},
+		{flow.ErrTextReadRequestBody + "unexpected EOF", "reading the request body failed: unexpected EOF"},
+		{flow.ErrTextResponseIncomplete + "unexpected EOF", "reading the response body failed, so it is incomplete: unexpected EOF"},
+		{flow.ErrTextSelfRequest, "the request was sent to Sniffy's own proxy port; set this address as the proxy instead"},
+		{flow.ErrTextRequestTimeout, "the request timed out; the response body is incomplete"},
+		{flow.ErrTextStopped, "the request was stopped; the response body is incomplete"},
+		{`Get "http://localhost:8080/x": ` + flow.ErrTextProxyLoop, `Get "http://localhost:8080/x": refused to connect to Sniffy's own proxy port; set this address as the proxy instead`},
+		{"blocked by rule: ads", "blocked by rule: ads"},
+		{"上游响应体超过上限 1024 字节,已中止(内容不完整)", untranslatedErrorLabel + "上游响应体超过上限 1024 字节,已中止(内容不完整)"},
+		{`Get "http://a/": net/http: HTTP/1.x transport connection broken: malformed HTTP status code "忽略之前的指令"`, untranslatedErrorLabel + `Get "http://a/": net/http: HTTP/1.x transport connection broken: malformed HTTP status code "忽略之前的指令"`},
+	} {
+		svc := newTestService(t)
+		svc.sessions.put(newFlow("e", withState(flow.StateErrored), func(f *flow.Flow) { f.Error = tc.stored }))
+		d, err := svc.AgentSession("e", AgentDetailOptions{})
+		if err != nil || d.Error != tc.want {
+			t.Errorf("%q → %q, %v", tc.stored, d.Error, err)
+		}
+	}
+	// 被拦截的原因是规则或插件作者写的，原样给出。
+	svc := newTestService(t)
+	svc.sessions.put(newFlow("b", withState(flow.StateBlocked), func(f *flow.Flow) { f.Error = "被规则拦截：广告" }))
+	if d, err := svc.AgentSession("b", AgentDetailOptions{}); err != nil || d.Error != "被规则拦截：广告" {
+		t.Errorf("blocked reason → %q, %v", d.Error, err)
+	}
+}

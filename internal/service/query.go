@@ -111,6 +111,35 @@ type SessionQuery struct {
 	Limit      int
 	Cursor     string
 	Budget     ScanBudget
+
+	// SinceText / UntilText 是时间范围两端的文本：RFC3339，或 15m、2h 这样的时长。时长相对首页的查询时间，
+	// 续页沿用游标里记下的这个时间，翻页时窗口不随时间移动。非空时取代 Filters 里的 Since / Until。
+	SinceText string
+	UntilText string
+
+	// now 是时长的基准，由 resolveTimes 填入并写进游标。
+	now time.Time
+}
+
+// resolveTimes 把 SinceText / UntilText 换算进 Filters，基准取游标里记下的时间，首页取当前时间。
+func (q SessionQuery) resolveTimes() (SessionQuery, error) {
+	q.now = time.Now()
+	// 游标不合法时由 runQuery 报错。
+	if c, _ := parseCursor(q.Cursor); c != nil && c.Now != 0 {
+		q.now = time.Unix(0, c.Now)
+	}
+	var err error
+	if q.SinceText != "" {
+		if q.Filters.Since, err = parseQueryTime(q.SinceText, q.now); err != nil {
+			return q, err
+		}
+	}
+	if q.UntilText != "" {
+		if q.Filters.Until, err = parseQueryTime(q.UntilText, q.now); err != nil {
+			return q, err
+		}
+	}
+	return q, nil
 }
 
 // QueryResult 是一页查询结果。
@@ -123,7 +152,12 @@ type QueryResult[R any] struct {
 	Incomplete bool `json:"incomplete,omitempty"`
 	// PartialBodies 是只按前段参与匹配的正文条数（超过每条正文的扫描上限）。
 	PartialBodies int `json:"partialBodies,omitempty"`
+
+	cursorAfter func(row int) string
 }
+
+// CursorAfter 返回从第 row 行之后接着查的游标，供出口受输出预算所限只给出前几行时使用。
+func (r QueryResult[R]) CursorAfter(row int) string { return r.cursorAfter(row) }
 
 // queryCursor 记下最后一行的位置：ID 仍在存储里时从它之后继续，已被淘汰时按请求时间续接；
 // 按耗时 / 大小排序时再带上排序键，新写入的会话不会让翻页重复或遗漏。
@@ -133,6 +167,8 @@ type queryCursor struct {
 	ID   string `json:"i"`
 	At   int64  `json:"t"`
 	Key  int64  `json:"k,omitempty"`
+	// Now 是首页的查询时间，续页按它换算相对时长。
+	Now int64 `json:"n,omitempty"`
 }
 
 func (c queryCursor) encode() string {
@@ -140,7 +176,7 @@ func (c queryCursor) encode() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func decodeCursor(s, kind, sort string) (*queryCursor, error) {
+func parseCursor(s string) (*queryCursor, error) {
 	if s == "" {
 		return nil, nil
 	}
@@ -152,13 +188,21 @@ func decodeCursor(s, kind, sort string) (*queryCursor, error) {
 	if err != nil || c.ID == "" {
 		return nil, queryErrorf("invalid cursor; pass nextCursor from the previous page unchanged")
 	}
+	return &c, nil
+}
+
+func decodeCursor(s, kind, sort string) (*queryCursor, error) {
+	c, err := parseCursor(s)
+	if c == nil || err != nil {
+		return nil, err
+	}
 	if c.Kind != kind {
 		return nil, queryErrorf("cursor was issued for %s sessions; pass it to the same kind of query or drop it", c.Kind)
 	}
 	if c.Sort != sort {
 		return nil, queryErrorf("cursor was issued for sort %q; repeat the query with that sort or drop the cursor", c.Sort)
 	}
-	return &c, nil
+	return c, nil
 }
 
 // scanState 是一次查询的预算账本，由匹配函数在读正文时记账。
@@ -245,7 +289,7 @@ func runQuery[T queryItem, R any](src querySource[T, R], q SessionQuery) (QueryR
 	} else {
 		items = sortedCandidates(src.ids, src.load, sort, cur)
 	}
-	pg := pager[T, R]{src: src, sort: sort, limit: limit, st: st}
+	pg := pager[T, R]{src: src, sort: sort, limit: limit, st: st, now: q.now}
 	res := pg.collect(items)
 	res.PartialBodies = st.partialBodies
 	if res.Rows == nil {
@@ -342,6 +386,7 @@ type pager[T queryItem, R any] struct {
 	sort  string
 	limit int
 	st    *scanState
+	now   time.Time
 }
 
 // collect 凑满一页或预算耗尽时停下。每页的第一条总会比较完，翻页才有进展；
@@ -349,6 +394,8 @@ type pager[T queryItem, R any] struct {
 func (p *pager[T, R]) collect(items iter.Seq[T]) QueryResult[R] {
 	var res QueryResult[R]
 	var last T
+	var hits []T
+	res.cursorAfter = func(row int) string { return p.cursorAt(hits[row]) }
 	for it := range items {
 		if len(res.Rows) == p.limit {
 			res.NextCursor = p.cursorAt(last)
@@ -368,6 +415,7 @@ func (p *pager[T, R]) collect(items iter.Seq[T]) QueryResult[R] {
 		last = it
 		if hit {
 			res.Rows = append(res.Rows, p.src.toRow(it))
+			hits = append(hits, it)
 		}
 	}
 	return res
@@ -378,15 +426,15 @@ func (p *pager[T, R]) cursorAt(it T) string {
 	if p.sort == SortSlowest || p.sort == SortLargest {
 		c.Key = it.sortKey(p.sort)
 	}
+	if !p.now.IsZero() {
+		c.Now = p.now.UnixNano()
+	}
 	return c.encode()
 }
 
-// ParseQueryTime 解析时间范围的一端：RFC3339，或 15m、2h 这样相对 now 的时长。
-func ParseQueryTime(s string, now time.Time) (time.Time, error) {
+// parseQueryTime 解析时间范围的一端：RFC3339，或 15m、2h 这样相对 now 的时长。
+func parseQueryTime(s string, now time.Time) (time.Time, error) {
 	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, nil
-	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t, nil
 	}

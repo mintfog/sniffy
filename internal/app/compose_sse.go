@@ -440,11 +440,11 @@ func (a *App) readComposeHTTPResponse(ctx context.Context, nf *flow.Flow, resp *
 	case errors.Is(cause, errComposeBodyTimeout):
 		nf.Error = fmt.Sprintf("上游在 %s 内未结束响应体,已中止(内容不完整)", composeFallbackTimeout)
 	case errors.Is(cause, context.DeadlineExceeded):
-		nf.Error = "请求超时(响应体不完整)"
+		nf.Error = flow.ErrTextRequestTimeout
 	case ctx.Err() != nil:
-		nf.Error = "已停止(响应体不完整)"
+		nf.Error = flow.ErrTextStopped
 	default:
-		nf.Error = fmt.Sprintf("响应体读取失败(内容不完整): %v", readErr)
+		nf.Error = flow.ErrTextResponseIncomplete + readErr.Error()
 	}
 	if viaPipeline {
 		if d := a.Pipeline.OnResponse(ctx, nf); d.Kind == flow.Abort {

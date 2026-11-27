@@ -296,6 +296,50 @@ func TestReadBodyImage(t *testing.T) {
 			t.Errorf("%d 字节的正文不应作为图片返回", len(body))
 		}
 	}
+	// 声明为表单、内容又能嗅探成图片的正文按字段脱敏，image 模式不能绕过脱敏给出原始字节。
+	gif := []byte("GIF89a\x01\x00\x01\x00&password=hunter2")
+	form := bodyService(t, "application/x-www-form-urlencoded", gif)
+	if res := readBody(t, form, "b", BodyReadRequest{Mode: BodyModeImage, Reveal: true}); !bytes.Equal(res.Image, gif) {
+		t.Errorf("reveal 时可以取图片: %+v", res)
+	}
+}
+
+// TestRawBytesHiddenPointsToUsableMode hex 与 image 模式拒绝按字段脱敏的正文时，提示里的模式确实读得出脱敏文本；
+// 没法脱敏、整段扣下的正文说明它被扣下，不指向其他模式。
+func TestRawBytesHiddenPointsToUsableMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, mime, body string
+		modes            []string // 提示里应给出、并能读出的模式；为空时正文整段扣下
+	}{
+		{"form", "application/x-www-form-urlencoded", "a=1&password=hunter2", []string{BodyModeText, BodyModeGrep}},
+		{"json", "application/json", `{"password":"hunter2"}`, []string{BodyModeText, BodyModeJSON}},
+		{"multipart", "multipart/form-data; boundary=x", "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nhunter2\r\n--x--\r\n", nil},
+		{"broken json", "application/json", `{"password":"hunter2",`, nil},
+	} {
+		svc := bodyService(t, tc.mime, []byte(tc.body))
+		for _, mode := range []string{BodyModeHex, BodyModeImage} {
+			_, err := svc.ReadAgentBody("b", BodyReadRequest{Side: BodySideResponse, Mode: mode})
+			if err == nil {
+				t.Fatalf("%s: %s 模式应拒绝", tc.name, mode)
+			}
+			msg := err.Error()
+			if tc.modes == nil {
+				if !strings.Contains(msg, "withheld") || strings.Contains(msg, "use ") {
+					t.Errorf("%s: %s 模式应说明正文被扣下: %s", tc.name, mode, msg)
+				}
+				continue
+			}
+			if !strings.Contains(msg, "use "+strings.Join(tc.modes, " or ")+" mode") {
+				t.Errorf("%s: %s 模式的提示 %q 应指向 %v", tc.name, mode, msg, tc.modes)
+			}
+		}
+		for _, mode := range tc.modes {
+			req := BodyReadRequest{Side: BodySideResponse, Mode: mode, Pattern: "a"}
+			if _, err := svc.ReadAgentBody("b", req); err != nil {
+				t.Errorf("%s: 提示里的 %s 模式读不出: %v", tc.name, mode, err)
+			}
+		}
+	}
 }
 
 func TestReadBodyErrors(t *testing.T) {

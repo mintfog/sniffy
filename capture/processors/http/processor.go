@@ -375,7 +375,7 @@ func (p *Processor) guardRequestBody(server types.Server, request *http.Request)
 	return b
 }
 
-const selfRequestReason = "请求目标是 Sniffy 的代理监听端口，请将此地址配置为代理服务器"
+const selfRequestReason = flow.ErrTextSelfRequest
 
 // clientRoutesDirectly 只确认直连路由；目标中的回环地址也可能属于上游主机。
 func clientRoutesDirectly(client *http.Client, request *http.Request) bool {
@@ -710,7 +710,7 @@ func (p *Processor) recordTLSFailure(host string, cause error) {
 	}
 	f := flow.New(flow.ProtoHTTPS)
 	f.State = flow.StateErrored
-	f.Error = "TLS 握手失败: " + cause.Error()
+	f.Error = flow.ErrTextTLSHandshake + cause.Error()
 	f.Request = &flow.Request{
 		Method: http.MethodConnect,
 		URL:    "https://" + hostname,

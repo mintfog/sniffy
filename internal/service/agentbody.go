@@ -36,6 +36,17 @@ func agentErrorf(format string, args ...any) error {
 // errSessionGone 对应会话已被淘汰、清空或删除。
 var errSessionGone = agentErrorf("session not found; it may have been evicted or cleared, search again for a current id")
 
+// errWebSocketSession 对应把 WebSocket 连接的 ID 当成 HTTP 会话：流式会话与它的 HTTP 会话同 ID，WebSocket 连接另有 ID。
+var errWebSocketSession = agentErrorf("this id is a WebSocket connection, not an HTTP session; only HTTP sessions have a request, response and bodies to read")
+
+// missingSession 说明 id 为什么不是一个 HTTP 会话。
+func (s *Service) missingSession(id string) error {
+	if _, ok := s.ws.get(id); ok {
+		return errWebSocketSession
+	}
+	return errSessionGone
+}
+
 // errBodyNotKept 对应只转发、没留副本的正文：带压缩编码的透传响应、写缓存失败，或只带大小的 HAR 导入。
 var errBodyNotKept = agentErrorf("this body was forwarded without keeping a copy (compressed passthrough, a body cache failure or an imported size-only entry); only its size is known")
 

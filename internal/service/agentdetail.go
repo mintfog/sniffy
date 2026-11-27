@@ -13,7 +13,10 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mintfog/sniffy/internal/flow"
@@ -112,7 +115,7 @@ type AgentBody struct {
 func (s *Service) AgentSession(id string, opts AgentDetailOptions) (*AgentSession, error) {
 	f, snap, pending, ok := s.sessions.stableView(id)
 	if !ok {
-		return nil, errSessionGone
+		return nil, s.missingSession(id)
 	}
 	r := NewAgentRedactor(opts.Fields, opts.Reveal)
 	var out *AgentSession
@@ -146,7 +149,7 @@ func (s *Service) agentSessionFromFlow(f *flow.Flow, r *AgentRedactor, limit int
 	if res := f.Response; res != nil {
 		out.Response = &AgentResponse{
 			Status:     res.Status,
-			StatusText: res.StatusText,
+			StatusText: reasonPhrase(res.Status, res.StatusText),
 			Proto:      res.Proto,
 			AgentMessage: AgentMessage{
 				Headers: redactHeaders(flow.OrderedResponseHeaders(res), r),
@@ -156,6 +159,15 @@ func (s *Service) agentSessionFromFlow(f *flow.Flow, r *AgentRedactor, limit int
 		}
 	}
 	return out
+}
+
+// reasonPhrase 返回状态行里状态码之后的原因短语：抓到的状态文本取自 net/http，形如 "404 Not Found"，
+// 导入的 HAR 只有 "Not Found"。
+func reasonPhrase(status int, text string) string {
+	if rest, ok := strings.CutPrefix(text, strconv.Itoa(status)); ok && (rest == "" || rest[0] == ' ') {
+		return strings.TrimSpace(rest)
+	}
+	return text
 }
 
 // agentSessionFromSnapshot 只用已发布快照：转发 goroutine 仍在改写 Flow 的头部与正文。
@@ -169,7 +181,7 @@ func agentSessionFromSnapshot(f *flow.Flow, d HTTPSessionDTO, r *AgentRedactor) 
 	if res := d.Response; res != nil {
 		out.Response = &AgentResponse{
 			Status:     res.Status,
-			StatusText: res.StatusText,
+			StatusText: reasonPhrase(res.Status, res.StatusText),
 			Proto:      res.HTTPVersion,
 			AgentMessage: AgentMessage{
 				Headers:               redactHeaders(snapshotHeaders(res.Headers, res.HeadersB64), r),
@@ -195,8 +207,42 @@ func agentSessionHead(v *httpView, r *AgentRedactor) *AgentSession {
 		Flags:      v.flags(),
 		Executions: append([]flow.Execution(nil), v.executions...),
 		Biz:        v.biz,
-		Error:      r.ErrorText(v.errText, v.rawURL),
+		Error:      r.ErrorText(agentErrorText(v.errText, v.blocked), v.rawURL),
 	}
+}
+
+// agentErrorTexts 是 Flow.Error 里由 Sniffy 写的说明对应的英文。
+var agentErrorTexts = [][2]string{
+	{flow.ErrTextReadRequestBody, "reading the request body failed: "},
+	{flow.ErrTextResponseIncomplete, "reading the response body failed, so it is incomplete: "},
+	{flow.ErrTextTLSHandshake, "TLS handshake failed: "},
+	{flow.ErrTextSelfRequest, "the request was sent to Sniffy's own proxy port; set this address as the proxy instead"},
+	{flow.ErrTextRequestTimeout, "the request timed out; the response body is incomplete"},
+	{flow.ErrTextStopped, "the request was stopped; the response body is incomplete"},
+}
+
+// agentErrorReasons 换掉 Go 错误中间包着的说明。
+var agentErrorReasons = strings.NewReplacer(flow.ErrTextProxyLoop,
+	"refused to connect to Sniffy's own proxy port; set this address as the proxy instead")
+
+// untranslatedErrorLabel 是没有翻译的中文错误前面的说明。
+const untranslatedErrorLabel = "untranslated error text, which may quote the server, the OS or an imported file: "
+
+// agentErrorText 把 Sniffy 写的常见说明换成英文，Go 错误原文不变。出错的会话里剩下的中文可能是 Sniffy 写的少见说明，
+// 也可能引用了上游的响应、本地化的系统错误或导入文件，只标明它没有翻译、不替它认定来源；
+// 被拦截的会话的原因由规则或插件的作者写，原样给出。
+func agentErrorText(text string, blocked bool) string {
+	for _, t := range agentErrorTexts {
+		if rest, ok := strings.CutPrefix(text, t[0]); ok {
+			text = t[1] + rest
+			break
+		}
+	}
+	text = agentErrorReasons.Replace(text)
+	if !blocked && strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		text = untranslatedErrorLabel + text
+	}
+	return text
 }
 
 func redactHeaders(pairs [][2]string, r *AgentRedactor) []AgentHeader {

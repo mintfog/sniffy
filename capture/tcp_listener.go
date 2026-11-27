@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/flow"
 	"github.com/mintfog/sniffy/internal/netbind"
 	"github.com/mintfog/sniffy/pkg/process"
 )
@@ -27,7 +28,7 @@ import (
 const shutdownGrace = 2 * time.Second
 
 // ErrProxyLoop 标识实际拨号结果指向当前代理监听器。
-var ErrProxyLoop = errors.New("拒绝连接代理自身的监听端口")
+var ErrProxyLoop = errors.New(flow.ErrTextProxyLoop)
 
 const outboundDialTimeout = 30 * time.Second
 

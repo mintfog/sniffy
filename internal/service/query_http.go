@@ -531,6 +531,10 @@ func (v *httpView) row() SessionRow {
 
 // QuerySessions 按条件、快捷筛选与排序查询 HTTP 会话，游标翻页。
 func (s *Service) QuerySessions(q SessionQuery) (QueryResult[SessionRow], error) {
+	q, err := q.resolveTimes()
+	if err != nil {
+		return QueryResult[SessionRow]{}, err
+	}
 	if err := validateHTTPFilters(q.Filters); err != nil {
 		return QueryResult[SessionRow]{}, err
 	}

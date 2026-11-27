@@ -269,6 +269,28 @@ func (s *Service) SessionWithBodyPreviews(id string, includeRequestBody, include
 // SessionIDs 返回调用时刻的会话 ID 快照，顺序与 Sessions 一致（最新优先）。
 func (s *Service) SessionIDs() []string { return s.sessions.ids() }
 
+// SessionCounts 是各类会话的条数与容量；容量是最多保留的条数，超出时淘汰最旧的。
+type SessionCounts struct {
+	HTTP              int `json:"http"`
+	HTTPCapacity      int `json:"httpCapacity"`
+	WebSocket         int `json:"webSocket"`
+	WebSocketCapacity int `json:"webSocketCapacity"`
+	Stream            int `json:"stream"`
+	StreamCapacity    int `json:"streamCapacity"`
+}
+
+// SessionCounts 返回调用时刻的条数。
+func (s *Service) SessionCounts() SessionCounts {
+	_, httpN := s.sessions.list(1, 0)
+	_, wsN := s.ws.list(1, 0)
+	_, streamN := s.stream.list(1, 0)
+	return SessionCounts{
+		HTTP: httpN, HTTPCapacity: s.sessions.capacity(),
+		WebSocket: wsN, WebSocketCapacity: s.ws.cap,
+		Stream: streamN, StreamCapacity: s.stream.cap,
+	}
+}
+
 // RawFlow 返回底层 Flow(供断点编辑等)。
 func (s *Service) RawFlow(id string) (*flow.Flow, bool) {
 	return s.sessions.get(id)

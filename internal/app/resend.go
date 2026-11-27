@@ -325,7 +325,7 @@ func (a *App) runResend(nf *flow.Flow, viaPipeline bool) {
 		nf.Error = msg
 	default:
 		nf.State = flow.StateErrored
-		nf.Error = fmt.Sprintf("响应体读取失败(内容不完整): %v", readErr)
+		nf.Error = flow.ErrTextResponseIncomplete + readErr.Error()
 	}
 	// 响应阶段管道。
 	if viaPipeline {
