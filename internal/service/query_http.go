@@ -531,16 +531,25 @@ func (v *httpView) row() SessionRow {
 
 // QuerySessions 按条件、快捷筛选与排序查询 HTTP 会话，游标翻页。
 func (s *Service) QuerySessions(q SessionQuery) (QueryResult[SessionRow], error) {
-	q, err := q.resolveTimes()
+	src, q, err := s.httpQuery(q)
 	if err != nil {
 		return QueryResult[SessionRow]{}, err
 	}
+	return runQuery(src, q)
+}
+
+// httpQuery 校验查询并给出 HTTP 会话的查询入口，q 里的相对时间已换算。
+func (s *Service) httpQuery(q SessionQuery) (querySource[*httpView, SessionRow], SessionQuery, error) {
+	q, err := q.resolveTimes()
+	if err != nil {
+		return querySource[*httpView, SessionRow]{}, q, err
+	}
 	if err := validateHTTPFilters(q.Filters); err != nil {
-		return QueryResult[SessionRow]{}, err
+		return querySource[*httpView, SessionRow]{}, q, err
 	}
 	pred, err := compileConditions(q.Conditions, q.Or, httpFields)
 	if err != nil {
-		return QueryResult[SessionRow]{}, err
+		return querySource[*httpView, SessionRow]{}, q, err
 	}
 	load := func(id string) (*httpView, bool) {
 		f, snap, pending, ok := s.sessions.stableView(id)
@@ -555,5 +564,5 @@ func (s *Service) QuerySessions(q SessionQuery) (QueryResult[SessionRow], error)
 	match := func(v *httpView, st *scanState) bool {
 		return v.passFilters(q.Filters) && (pred == nil || pred(v, st))
 	}
-	return runQuery(querySource[*httpView, SessionRow]{kind: QueryKindHTTP, ids: s.sessions.ids(), load: load, match: match, toRow: (*httpView).row}, q)
+	return querySource[*httpView, SessionRow]{kind: QueryKindHTTP, ids: s.sessions.ids(), load: load, match: match, toRow: (*httpView).row}, q, nil
 }

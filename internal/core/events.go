@@ -95,3 +95,10 @@ func (b *EventBus) Publish(e Event) {
 func (b *EventBus) Emit(t EventType, payload any) {
 	b.Publish(Event{Type: t, Payload: payload})
 }
+
+// Subscribers 返回当前的订阅者数，供测试确认订阅何时开始、何时退订。
+func (b *EventBus) Subscribers() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.subscribers)
+}

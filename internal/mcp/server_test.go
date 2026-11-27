@@ -123,7 +123,10 @@ func mustCall(t *testing.T, cs *sdk.ClientSession, name string, args map[string]
 	return text
 }
 
-var readToolNames = []string{"get_reference", "get_session", "get_status", "read_body", "search_sessions"}
+var readToolNames = []string{
+	"compare_sessions", "get_messages", "get_plugins", "get_reference", "get_session", "get_status", "list_rules",
+	"read_body", "search_sessions", "summarize_traffic", "test_plugin", "wait_for_sessions",
+}
 
 func toolNames(t *testing.T, cs *sdk.ClientSession) []string {
 	t.Helper()
@@ -776,11 +779,11 @@ func TestToolsTakeHeavySlots(t *testing.T) {
 		t.Error("read_body 应等待名额")
 	}
 	bodyCond := []service.QueryCondition{{Field: "resBody", Op: "contains", Value: "hello"}}
-	if _, _, err := s.searchSessions(ctx, nil, searchInput{Conditions: bodyCond}); err == nil {
+	if _, _, err := s.searchSessions(ctx, nil, searchInput{filterInput: filterInput{Conditions: bodyCond}}); err == nil {
 		t.Error("带正文条件的搜索应等待名额")
 	}
 	hostCond := []service.QueryCondition{{Field: "host", Op: "contains", Value: "example"}}
-	if _, out, err := s.searchSessions(ctx, nil, searchInput{Conditions: hostCond}); err != nil || len(out.Sessions) != 1 {
+	if _, out, err := s.searchSessions(ctx, nil, searchInput{filterInput: filterInput{Conditions: hostCond}}); err != nil || len(out.Sessions) != 1 {
 		t.Errorf("不读正文的搜索不占名额: %v %+v", err, out)
 	}
 }

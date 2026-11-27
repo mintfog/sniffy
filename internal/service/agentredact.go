@@ -10,6 +10,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,12 +64,29 @@ func (r *AgentRedactor) URL(raw string) string {
 	return out
 }
 
+// wireURL 与 URL 相同，但占位文本经查询转义，结果仍是能照常解析的 URL：
+// 占位文本里的空格与 # 会让解析器把后面的参数当成片段。给插件试跑的副本用。
+func (r *AgentRedactor) wireURL(raw string) string {
+	return maskPattern.ReplaceAllStringFunc(r.URL(raw), url.QueryEscape)
+}
+
+// maskPattern 匹配 fingerprintMask 生成的占位文本。
+var maskPattern = regexp.MustCompile(`\[REDACTED len=\d+ #[0-9a-f]+\]`)
+
 // Header 按头名替换值：认证头保留方案，Cookie 逐个替换值，URL 类的头按 URL 处理。
 func (r *AgentRedactor) Header(name, value string) string {
 	if r.z == nil {
 		return value
 	}
 	return r.z.header(name, value)
+}
+
+// queryValue 按参数名替换一个解码后的查询参数值，指纹与 URL 里同一个值的一致。
+func (r *AgentRedactor) queryValue(name, value string) string {
+	if r.z == nil || value == "" || !r.z.sensitive(name) {
+		return value
+	}
+	return r.z.mask(value)
 }
 
 // ErrorText 替换错误信息里内嵌的 URL；requestURL 是会话的原始请求 URL。

@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mintfog/sniffy/internal/plugin"
 	"github.com/mintfog/sniffy/internal/service"
 )
 
@@ -23,7 +24,9 @@ Sniffy is a local HTTP(S) debugging proxy. It records traffic that passes throug
 
 Credentials are redacted as [REDACTED len=N #fingerprint]. The same value has the same fingerprint for as long as Sniffy keeps running, so fingerprints tell whether two requests used the same token.
 
-Typical flow: get_status shows the proxy address and how to route a command through Sniffy; search_sessions finds sessions; get_session shows one session with body previews; read_body reads large bodies in chunks, by JSON Pointer, as a structure outline (shape), by regex (grep), as hex or as an image. get_reference documents the plugin API, rule fields, search fields and capture setup.`
+Typical flow: get_status shows the proxy address and how to route a command through Sniffy; search_sessions finds sessions; get_session shows one session with body previews; read_body reads large bodies in chunks, by JSON Pointer, as a structure outline (shape), by regex (grep), as hex or as an image. get_reference documents the plugin API, rule fields, search fields and capture setup.
+
+To see what a command or app sends, call wait_for_sessions, then run it. summarize_traffic maps endpoints and finds slow or failing ones; compare_sessions shows why one request works and another fails; get_messages reads WebSocket and stream messages and rebuilds LLM responses from SSE; list_rules and get_plugins show what is rewriting traffic; test_plugin tries plugin code on a captured session without touching live traffic.`
 
 // Access 是用户授予 MCP 的权限。读取档随 MCP 开启，修改档与发请求档另开；
 // 只能在 Sniffy 的设置或启动参数里改，不经 MCP 改。
@@ -59,6 +62,8 @@ type Options struct {
 	Access  Access
 	// CAFile 导出不含私钥的根证书文件并返回路径，Agent 让命令信任 Sniffy 时引用它。
 	CAFile func() (string, error)
+	// Plugins 为空时插件类工具返回错误。
+	Plugins *plugin.Manager
 }
 
 // Server 是 Sniffy 的 MCP 服务，socket 与 HTTP 两种接入共用一个实例。
@@ -67,9 +72,12 @@ type Server struct {
 	svc     *service.Service
 	version string
 	caFile  func() (string, error)
+	plugins *plugin.Manager
 	tools   []toolDef
-	// heavy 限制同时运行的重型操作（正文搜索、整段读取正文），占满时后来的调用排队。
+	// heavy 限制同时运行的重型操作（正文搜索、整段读取正文、聚合、插件试跑），占满时后来的调用排队。
 	heavy chan struct{}
+	// pluginRun 让插件试跑同时只有一个，它另外占一个 heavy 名额。
+	pluginRun chan struct{}
 
 	mu         sync.Mutex
 	access     Access
@@ -96,7 +104,9 @@ func New(opts Options) *Server {
 		svc:        opts.Service,
 		version:    opts.Version,
 		caFile:     opts.CAFile,
+		plugins:    opts.Plugins,
 		heavy:      make(chan struct{}, heavySlots),
+		pluginRun:  make(chan struct{}, 1),
 		registered: map[string]bool{},
 	}
 	s.sdk = sdk.NewServer(&sdk.Implementation{Name: "sniffy", Title: "Sniffy", Version: opts.Version}, &sdk.ServerOptions{
@@ -147,6 +157,21 @@ func (s *Server) acquireHeavy(ctx context.Context) (release func(), err error) {
 	}
 }
 
+// acquirePluginRun 先排插件试跑的唯一名额，再占一个 heavy 名额。
+func (s *Server) acquirePluginRun(ctx context.Context) (release func(), err error) {
+	select {
+	case s.pluginRun <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	releaseHeavy, err := s.acquireHeavy(ctx)
+	if err != nil {
+		<-s.pluginRun
+		return nil, err
+	}
+	return func() { releaseHeavy(); <-s.pluginRun }, nil
+}
+
 // readTools 是读取档的工具，随 MCP 开启。
 func (s *Server) readTools() []toolDef {
 	return []toolDef{
@@ -155,5 +180,12 @@ func (s *Server) readTools() []toolDef {
 		defineTool(tierRead, getSessionTool, s.getSession),
 		defineTool(tierRead, readBodyTool, s.readBody),
 		defineTool(tierRead, getReferenceTool, s.getReference),
+		defineTool(tierRead, summarizeTrafficTool, s.summarizeTraffic),
+		defineTool(tierRead, compareSessionsTool, s.compareSessions),
+		defineTool(tierRead, getMessagesTool, s.getMessages),
+		defineTool(tierRead, waitForSessionsTool, s.waitForSessions),
+		defineTool(tierRead, listRulesTool, s.listRules),
+		defineTool(tierRead, getPluginsTool, s.getPlugins),
+		defineTool(tierRead, testPluginTool, s.testPlugin),
 	}
 }

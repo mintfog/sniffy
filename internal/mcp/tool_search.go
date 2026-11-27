@@ -17,7 +17,8 @@ import (
 	"github.com/mintfog/sniffy/internal/service"
 )
 
-type searchInput struct {
+// filterInput 是搜索、汇总与等待共用的条件与快捷筛选。
+type filterInput struct {
 	Kind       string                   `json:"kind,omitempty" jsonschema:"http (default), websocket or stream"`
 	Conditions []service.QueryCondition `json:"conditions,omitempty" jsonschema:"case-insensitive conditions; regex uses RE2 syntax"`
 	Logic      string                   `json:"logic,omitempty" jsonschema:"how conditions combine: and (default) or or"`
@@ -34,7 +35,10 @@ type searchInput struct {
 	Blocked     bool   `json:"blocked,omitempty"`
 	Mocked      bool   `json:"mocked,omitempty"`
 	Pending     bool   `json:"pending,omitempty" jsonschema:"only sessions still in progress"`
+}
 
+type searchInput struct {
+	filterInput
 	Sort   string `json:"sort,omitempty" jsonschema:"newest (default), oldest, slowest or largest; slowest and largest skip unfinished sessions"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"rows per page, default 20, at most 200"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"nextCursor from the previous page; keep the other arguments unchanged"`
@@ -66,25 +70,34 @@ var searchSessionsTool = &sdk.Tool{
 
 func searchInputSchema() *jsonschema.Schema {
 	sch := mustSchema[searchInput]()
+	setFilterSchema(sch)
+	setEnum(sch, "sort", service.SortNewest, service.SortOldest, service.SortSlowest, service.SortLargest)
+	sch.Properties["limit"].Minimum = new(0.0)
+	sch.Properties["limit"].Maximum = new(200.0)
+	return sch
+}
+
+// setFilterSchema 补上 filterInput 各字段的取值范围。
+func setFilterSchema(sch *jsonschema.Schema) {
 	setEnum(sch, "kind", service.QueryKindHTTP, service.QueryKindWebSocket, service.QueryKindStream)
 	setEnum(sch, "logic", "and", "or")
 	setEnum(sch, "protocol", service.ProtocolFilters...)
 	setEnum(sch, "httpVersion", service.VersionFilters...)
 	setEnum(sch, "content", service.ContentFilters...)
 	setEnum(sch, "status", service.StatusFilters...)
-	setEnum(sch, "sort", service.SortNewest, service.SortOldest, service.SortSlowest, service.SortLargest)
 	cond := sch.Properties["conditions"].Items
 	cond.Required = []string{"field", "op", "value"}
 	setEnum(cond, "field", service.SearchFields...)
 	setEnum(cond, "op", service.SearchOps...)
 	cond.Properties["field"].Description = "all covers URL, host, method, status, business code and message, process, content types and headers, but not bodies"
-	sch.Properties["limit"].Minimum = new(0.0)
-	sch.Properties["limit"].Maximum = new(200.0)
-	return sch
 }
 
 // bodyFields 是要读正文的条件字段，带这类条件的查询算重型操作。
 var bodyFields = []string{"reqBody", "resBody"}
+
+func searchesBodies(q service.SessionQuery) bool {
+	return slices.ContainsFunc(q.Conditions, func(c service.QueryCondition) bool { return slices.Contains(bodyFields, c.Field) })
+}
 
 // pageOverhead 是一页输出里行以外部分的预留长度。
 const pageOverhead = 1024
@@ -97,7 +110,7 @@ func (s *Server) searchSessions(ctx context.Context, _ *sdk.CallToolRequest, in 
 	if err != nil {
 		return nil, searchOutput{}, err
 	}
-	if slices.ContainsFunc(q.Conditions, func(c service.QueryCondition) bool { return slices.Contains(bodyFields, c.Field) }) {
+	if searchesBodies(q) {
 		release, err := s.acquireHeavy(ctx)
 		if err != nil {
 			return nil, searchOutput{}, err
@@ -151,7 +164,7 @@ func clipMessageRow(row *service.MessageSessionRow, r *service.AgentRedactor) {
 }
 
 // resolveWS 把与界面芯片同名的 protocol=ws 换成 kind=websocket：WebSocket 连接不在 HTTP 会话里，要按 kind 查询。
-func (in *searchInput) resolveWS() error {
+func (in *filterInput) resolveWS() error {
 	if in.Protocol != "ws" {
 		return nil
 	}
@@ -163,6 +176,12 @@ func (in *searchInput) resolveWS() error {
 }
 
 func (in searchInput) query() (service.SessionQuery, error) {
+	q, err := in.filterInput.query()
+	q.Sort, q.Limit, q.Cursor = in.Sort, in.Limit, in.Cursor
+	return q, err
+}
+
+func (in filterInput) query() (service.SessionQuery, error) {
 	if in.Logic != "" && in.Logic != "and" && in.Logic != "or" {
 		return service.SessionQuery{}, fmt.Errorf("unknown logic %q; use and or or", in.Logic)
 	}
@@ -174,9 +193,6 @@ func (in searchInput) query() (service.SessionQuery, error) {
 			Process:  in.Process,
 			Modified: in.Modified, Blocked: in.Blocked, Mocked: in.Mocked, Pending: in.Pending,
 		},
-		Sort:      in.Sort,
-		Limit:     in.Limit,
-		Cursor:    in.Cursor,
 		SinceText: in.Since, UntilText: in.Until,
 	}, nil
 }

@@ -123,16 +123,25 @@ func validateMessageFilters(q QuickFilters) error {
 }
 
 func queryMessageSessions(kind string, ids []string, load func(string) (MessageSessionRow, bool), q SessionQuery) (QueryResult[MessageSessionRow], error) {
-	q, err := q.resolveTimes()
+	src, q, err := messageQuery(kind, ids, load, q)
 	if err != nil {
 		return QueryResult[MessageSessionRow]{}, err
 	}
+	return runQuery(src, q)
+}
+
+// messageQuery 校验查询并给出 WebSocket 或流式会话的查询入口，q 里的相对时间已换算。
+func messageQuery(kind string, ids []string, load func(string) (MessageSessionRow, bool), q SessionQuery) (querySource[*messageView, MessageSessionRow], SessionQuery, error) {
+	q, err := q.resolveTimes()
+	if err != nil {
+		return querySource[*messageView, MessageSessionRow]{}, q, err
+	}
 	if err := validateMessageFilters(q.Filters); err != nil {
-		return QueryResult[MessageSessionRow]{}, err
+		return querySource[*messageView, MessageSessionRow]{}, q, err
 	}
 	pred, err := compileConditions(q.Conditions, q.Or, messageFields)
 	if err != nil {
-		return QueryResult[MessageSessionRow]{}, err
+		return querySource[*messageView, MessageSessionRow]{}, q, err
 	}
 	loadView := func(id string) (*messageView, bool) {
 		r, ok := load(id)
@@ -149,27 +158,31 @@ func queryMessageSessions(kind string, ids []string, load func(string) (MessageS
 		return pred == nil || pred(v, st)
 	}
 	toRow := func(v *messageView) MessageSessionRow { return v.row }
-	return runQuery(querySource[*messageView, MessageSessionRow]{kind: kind, ids: ids, load: loadView, match: match, toRow: toRow}, q)
+	return querySource[*messageView, MessageSessionRow]{kind: kind, ids: ids, load: loadView, match: match, toRow: toRow}, q, nil
 }
 
 // QueryWSSessions 查询 WebSocket 会话，条件只支持 URL、主机、路径、方法与进程类字段。
 func (s *Service) QueryWSSessions(q SessionQuery) (QueryResult[MessageSessionRow], error) {
-	return queryMessageSessions(QueryKindWebSocket, s.ws.ids(), func(id string) (MessageSessionRow, bool) {
-		ws, ok := s.ws.get(id)
-		if !ok {
-			return MessageSessionRow{}, false
-		}
-		return wsRow(ws), true
-	}, q)
+	return queryMessageSessions(QueryKindWebSocket, s.ws.ids(), s.wsRowByID, q)
 }
 
 // QueryStreamSessions 查询流式会话（SSE / gRPC / 分块流）。
 func (s *Service) QueryStreamSessions(q SessionQuery) (QueryResult[MessageSessionRow], error) {
-	return queryMessageSessions(QueryKindStream, s.stream.ids(), func(id string) (MessageSessionRow, bool) {
-		ss, ok := s.stream.get(id)
-		if !ok {
-			return MessageSessionRow{}, false
-		}
-		return streamRow(ss), true
-	}, q)
+	return queryMessageSessions(QueryKindStream, s.stream.ids(), s.streamRowByID, q)
+}
+
+func (s *Service) wsRowByID(id string) (MessageSessionRow, bool) {
+	ws, ok := s.ws.get(id)
+	if !ok {
+		return MessageSessionRow{}, false
+	}
+	return wsRow(ws), true
+}
+
+func (s *Service) streamRowByID(id string) (MessageSessionRow, bool) {
+	ss, ok := s.stream.get(id)
+	if !ok {
+		return MessageSessionRow{}, false
+	}
+	return streamRow(ss), true
 }
