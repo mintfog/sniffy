@@ -73,6 +73,9 @@ func (r *AgentRedactor) wireURL(raw string) string {
 // maskPattern 匹配 fingerprintMask 生成的占位文本。
 var maskPattern = regexp.MustCompile(`\[REDACTED len=\d+ #[0-9a-f]+\]`)
 
+// HasRedactedValue 判断文本里有没有脱敏占位：Agent 把读到的占位写回请求，发出去的就是占位文本。
+func HasRedactedValue(s string) bool { return maskPattern.MatchString(s) }
+
 // Header 按头名替换值：认证头保留方案，Cookie 逐个替换值，URL 类的头按 URL 处理。
 func (r *AgentRedactor) Header(name, value string) string {
 	if r.z == nil {

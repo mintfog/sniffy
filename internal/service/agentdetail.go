@@ -124,10 +124,20 @@ func (s *Service) AgentSession(id string, opts AgentDetailOptions) (*AgentSessio
 	} else {
 		out = s.agentSessionFromFlow(f, r, clampBodyBytes(opts.BodyMaxBytes))
 	}
+	return withAgentProcess(out, f), nil
+}
+
+// AgentFlow 是不在存储里的 flow 的会话详情，例如断点暂停中的快照；脱敏与正文预览同 AgentSession。
+func (s *Service) AgentFlow(f *flow.Flow, opts AgentDetailOptions) *AgentSession {
+	out := s.agentSessionFromFlow(f, NewAgentRedactor(opts.Fields, opts.Reveal), clampBodyBytes(opts.BodyMaxBytes))
+	return withAgentProcess(out, f)
+}
+
+func withAgentProcess(out *AgentSession, f *flow.Flow) *AgentSession {
 	if p := f.Process(); p != nil {
 		out.Process = &AgentProcess{Name: p.Name, PID: p.PID, Path: p.Path}
 	}
-	return out, nil
+	return out
 }
 
 func clampBodyBytes(n int) int {

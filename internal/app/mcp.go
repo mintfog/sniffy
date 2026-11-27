@@ -20,7 +20,11 @@ func MCPAccess(c service.AppConfig) mcp.Access {
 // NewMCP 构造 headless 与桌面共用的 MCP 服务。根证书经 PublicCAFile 导出到缓存区，
 // 不让 Agent 接触存放私钥的证书目录。
 func (a *App) NewMCP(access mcp.Access) *mcp.Server {
-	return mcp.New(mcp.Options{Service: a.Service, Version: version.Get(), Access: access, CAFile: a.PublicCAFile, Plugins: a.Plugins})
+	opts := mcp.Options{Service: a.Service, Version: version.Get(), Access: access, CAFile: a.PublicCAFile, Plugins: a.Plugins}
+	if a.Pipeline != nil {
+		opts.Breakpoints = a.Pipeline.Breakpoints()
+	}
+	return mcp.New(opts)
 }
 
 // ApplyMCPState 把设置用到运行中的 MCP 上。本机 HTTP 端点先于总开关配置，开启 MCP 时端点直接按新设置监听。

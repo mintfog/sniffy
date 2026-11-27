@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/plugin"
 	"github.com/mintfog/sniffy/internal/service"
 )
@@ -28,7 +29,9 @@ Typical flow: get_status shows the proxy address and how to route a command thro
 
 To see what a command or app sends, call wait_for_sessions, then run it. summarize_traffic maps endpoints and finds slow or failing ones; compare_sessions shows why one request works and another fails; get_messages reads WebSocket and stream messages and rebuilds LLM responses from SSE; list_rules and get_plugins show what is rewriting traffic; test_plugin tries plugin code on a captured session without touching live traffic.
 
-When the user has allowed changes, create_rule, update_rule and delete_rule manage intercept rules that take effect on live traffic at once. Try a rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. create_plugin, update_plugin and delete_plugin manage JS plugins the same way; try the source with test_plugin first. New plugins start disabled. Rules and plugins the user made in Sniffy stay read-only unless the user allowed otherwise.`
+When the user has allowed changes, create_rule, update_rule and delete_rule manage intercept rules that take effect on live traffic at once. Try a rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. create_plugin, update_plugin and delete_plugin manage JS plugins the same way; try the source with test_plugin first. New plugins start disabled. Rules and plugins the user made in Sniffy stay read-only unless the user allowed otherwise.
+
+add_breakpoint pauses matching requests or responses; wait_for_breakpoint shows the paused flow and resolve_breakpoint continues it, edited or not, aborts it or extends the pause. The app waits while a flow is paused and may time out on its own, so resolve paused flows promptly; extend only postpones Sniffy's own automatic continue.`
 
 // Access 是用户授予 MCP 的权限。读取档随 MCP 开启，修改档与发请求档另开；
 // 只能在 Sniffy 的设置或启动参数里改，不经 MCP 改。
@@ -68,6 +71,8 @@ type Options struct {
 	CAFile func() (string, error)
 	// Plugins 为空时插件类工具返回错误。
 	Plugins *plugin.Manager
+	// Breakpoints 为空时断点类工具返回错误。
+	Breakpoints *pipeline.BreakpointManager
 }
 
 // Server 是 Sniffy 的 MCP 服务，socket 与 HTTP 两种接入共用一个实例。
@@ -77,6 +82,7 @@ type Server struct {
 	version string
 	caFile  func() (string, error)
 	plugins *plugin.Manager
+	bp      *pipeline.BreakpointManager
 	tools   []toolDef
 	// heavy 限制同时运行的重型操作（正文搜索、整段读取正文、聚合、插件试跑），占满时后来的调用排队。
 	heavy chan struct{}
@@ -86,6 +92,8 @@ type Server struct {
 	// audit 是修改档与发请求档的调用记录；peers 是经 socket 连上的会话的对端进程，审计据此记传输与 PID。
 	audit auditLog
 	peers sync.Map // *sdk.ServerSession → int
+	// bpOwners 是 MCP 建的断点规则。
+	bpOwners breakpointOwners
 
 	mu         sync.Mutex
 	access     Access
@@ -113,6 +121,7 @@ func New(opts Options) *Server {
 		version:    opts.Version,
 		caFile:     opts.CAFile,
 		plugins:    opts.Plugins,
+		bp:         opts.Breakpoints,
 		heavy:      make(chan struct{}, heavySlots),
 		pluginRun:  make(chan struct{}, 1),
 		registered: map[string]bool{},
@@ -195,6 +204,8 @@ func (s *Server) readTools() []toolDef {
 		defineTool(tierRead, listRulesTool, s.listRules),
 		defineTool(tierRead, getPluginsTool, s.getPlugins),
 		defineTool(tierRead, testPluginTool, s.testPlugin),
+		defineTool(tierRead, listBreakpointsTool, s.listBreakpoints),
+		defineTool(tierRead, waitForBreakpointTool, s.waitForBreakpoint),
 	}
 }
 
@@ -207,5 +218,8 @@ func (s *Server) modifyTools() []toolDef {
 		defineAudited(s, tierModify, createPluginTool, s.createPlugin),
 		defineAudited(s, tierModify, updatePluginTool, s.updatePlugin),
 		defineAudited(s, tierModify, deletePluginTool, s.deletePlugin),
+		defineAudited(s, tierModify, addBreakpointTool, s.addBreakpoint),
+		defineAudited(s, tierModify, deleteBreakpointTool, s.deleteBreakpoint),
+		defineAudited(s, tierModify, resolveBreakpointTool, s.resolveBreakpoint),
 	}
 }

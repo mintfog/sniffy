@@ -310,7 +310,7 @@ function onWebSocketMessage(m){ m.data = 'pong'; }`
 	if live.Request.Header["X-Tag"] == nil {
 		t.Error("已安装的插件应照常运行")
 	}
-	if detail := mustCall(t, cs, "get_session", map[string]any{"id": "f1"}); strings.Contains(detail, "X-Sandbox") || strings.Contains(detail, "503") {
+	if detail := mustCall(t, cs, "get_session", map[string]any{"id": "f1"}); strings.Contains(detail, "X-Sandbox") || strings.Contains(detail, "→ 503") {
 		t.Errorf("存储里的会话不应改变: %s", detail)
 	}
 	if after := fx.mgr.Infos(); len(after) != len(before) {

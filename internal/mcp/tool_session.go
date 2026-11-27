@@ -56,11 +56,19 @@ func (s *Server) getSession(_ context.Context, req *sdk.CallToolRequest, in sess
 	if in.BodyMaxBytes > service.AgentBodyDefaultBytes {
 		limit, hint = maxBodyOutputChars, "lower bodyMaxBytes or read the bodies with read_body"
 	}
-	return textResult(fitText(renderSession(d), limit, hint)), nil, nil
+	return textResult(fitText(renderSession(d, bodiesStored), limit, hint)), nil, nil
 }
 
 // renderSession 把会话详情写成紧凑的文本。抓到的头部与正文包在不可信标记里，标记外的单个字段经 inline 转义。
-func renderSession(d *service.AgentSession) string {
+// bodyAccess 说明 read_body 能不能读这条会话的正文：存储里的能读，断点暂停中的还不能。
+type bodyAccess bool
+
+const (
+	bodiesStored   bodyAccess = true
+	bodiesInFlight bodyAccess = false
+)
+
+func renderSession(d *service.AgentSession, access bodyAccess) string {
 	var b strings.Builder
 	url := inline(truncate(d.URL, maxDetailURLChars))
 	b.WriteString(joinNonEmpty(" ", field(d.Method), url, field(d.Proto)) + "\n")
@@ -77,9 +85,9 @@ func renderSession(d *service.AgentSession) string {
 	if d.Error != "" {
 		fmt.Fprintf(&b, "error: %s\n", inline(truncate(d.Error, maxErrorChars)))
 	}
-	writeMessage(&b, service.BodySideRequest, d.Request)
+	writeMessage(&b, service.BodySideRequest, d.Request, access)
 	if r := d.Response; r != nil {
-		writeMessage(&b, service.BodySideResponse, r.AgentMessage)
+		writeMessage(&b, service.BodySideResponse, r.AgentMessage, access)
 		if len(r.Trailers) > 0 {
 			b.WriteString("\n# response trailers\n")
 			writeHeaders(&b, r.Trailers)
@@ -150,7 +158,7 @@ func sessionFacts(d *service.AgentSession) string {
 	return strings.Join(parts, " · ")
 }
 
-func writeMessage(b *strings.Builder, side string, m service.AgentMessage) {
+func writeMessage(b *strings.Builder, side string, m service.AgentMessage, access bodyAccess) {
 	title := side + " headers"
 	if m.HeadersFirstValueOnly {
 		title += " (first value of each header; the session is still in progress)"
@@ -162,7 +170,7 @@ func writeMessage(b *strings.Builder, side string, m service.AgentMessage) {
 		writeHeaders(b, m.Headers)
 	}
 	if m.Body != nil {
-		writeBody(b, side, m.Body)
+		writeBody(b, side, m.Body, access)
 	}
 }
 
@@ -190,7 +198,7 @@ func field(s string) string {
 	return inline(truncate(s, maxFieldChars))
 }
 
-func writeBody(b *strings.Builder, side string, body *service.AgentBody) {
+func writeBody(b *strings.Builder, side string, body *service.AgentBody, access bodyAccess) {
 	desc := []string{body.MIME}
 	if body.Charset != "" {
 		desc = append(desc, "decoded from "+body.Charset)
@@ -206,13 +214,18 @@ func writeBody(b *strings.Builder, side string, body *service.AgentBody) {
 	switch {
 	case body.Withheld != "":
 		fmt.Fprintf(b, "not shown: %s\n", body.Withheld)
+	case body.Binary && access == bodiesInFlight:
+		b.WriteString("binary; read_body can read it after the flow finishes\n")
 	case body.Binary:
 		fmt.Fprintf(b, "binary; read it with read_body side=%s mode=hex, or mode=image for PNG, JPEG, GIF and WebP\n", side)
 	case body.Size == 0:
 		b.WriteString("empty\n")
 	default:
 		b.WriteString(captured(body.Text))
-		if body.More {
+		switch {
+		case body.More && access == bodiesInFlight:
+			b.WriteString("preview only; raise bodyMaxBytes to see more while it is paused, or read_body after the flow finishes\n")
+		case body.More:
 			fmt.Fprintf(b, "preview only; read_body side=%s offset=%d continues\n", side, body.NextOffset)
 		}
 	}

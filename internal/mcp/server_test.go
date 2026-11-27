@@ -124,8 +124,8 @@ func mustCall(t *testing.T, cs *sdk.ClientSession, name string, args map[string]
 }
 
 var readToolNames = []string{
-	"compare_sessions", "get_messages", "get_plugins", "get_reference", "get_session", "get_status", "list_rules",
-	"read_body", "search_sessions", "summarize_traffic", "test_plugin", "wait_for_sessions",
+	"compare_sessions", "get_messages", "get_plugins", "get_reference", "get_session", "get_status", "list_breakpoints", "list_rules",
+	"read_body", "search_sessions", "summarize_traffic", "test_plugin", "wait_for_breakpoint", "wait_for_sessions",
 }
 
 func toolNames(t *testing.T, cs *sdk.ClientSession) []string {
@@ -730,9 +730,18 @@ func TestGetSessionLongURL(t *testing.T) {
 // TestWriteBodyWithoutMIME 正文读取失败时没有类型，标题里不留空的一项。
 func TestWriteBodyWithoutMIME(t *testing.T) {
 	var b strings.Builder
-	writeBody(&b, service.BodySideResponse, &service.AgentBody{Size: 1024, Withheld: "the body could not be read"})
+	writeBody(&b, service.BodySideResponse, &service.AgentBody{Size: 1024, Withheld: "the body could not be read"}, bodiesStored)
 	if got := b.String(); !strings.HasPrefix(got, "\n# response body (1.0 KiB (1024 B))\n") {
 		t.Errorf("标题 %q", got)
+	}
+}
+
+// TestWriteBodyInFlight 暂停中的二进制正文不指向 read_body。
+func TestWriteBodyInFlight(t *testing.T) {
+	var b strings.Builder
+	writeBody(&b, service.BodySideRequest, &service.AgentBody{MIME: "image/png", Size: 10, Binary: true}, bodiesInFlight)
+	if got := b.String(); !strings.Contains(got, "after the flow finishes") || strings.Contains(got, "mode=hex") {
+		t.Errorf("暂停中的二进制正文 %q", got)
 	}
 }
 
