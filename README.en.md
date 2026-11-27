@@ -55,6 +55,7 @@ When debugging an HTTP endpoint, replay a failing request to reproduce a bug, or
 | **WebSocket** | Inspect messages sent between the client and server. |
 | **gRPC / SSE** | View individual gRPC messages, SSE events, and other streaming data. |
 | **Write plugins** | Write JavaScript in the built-in editor for custom logic, scope plugins to specific URLs, hot-reload on save, and view live logs. |
+| **AI assistants (MCP)** | Let Claude Code, Cursor and other AI assistants read and analyze captured traffic over MCP. With your permission they can also create rules, write plugins, set breakpoints and send requests. Credentials are redacted by default. |
 | **Export sessions** | Save HTTP and WebSocket sessions as HAR, optionally redacting credentials and sensitive fields and omitting bodies and client info. |
 
 ## Demo

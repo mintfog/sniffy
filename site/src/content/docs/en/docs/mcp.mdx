@@ -1,0 +1,176 @@
+---
+title: AI assistants (MCP)
+description: Let Claude Code, Cursor, VS Code and other AI assistants read captured traffic over MCP, and, with the permissions you grant, change rules, plugins and breakpoints or send requests.
+---
+
+Sniffy has a built-in MCP server. Once connected, an AI assistant can search and read captured sessions, summarize failing requests and compare two requests. With further permissions it can also create rules and mocks, write plugins, set breakpoints and send requests through Sniffy.
+
+Use it to let an assistant debug an API from real traffic, draft API documentation, or reproduce and verify a fix.
+
+## Turning it on
+
+Open **AI Assistants (MCP)** in **Settings** and turn on **Enable MCP**. MCP is off by default, and turning it off disconnects all clients immediately.
+
+Once on, the assistant can only read. Each further permission is a separate switch:
+
+| Setting                                  | Default | When on                                                                   |
+| ---------------------------------------- | ------- | ------------------------------------------------------------------------- |
+| **Enable MCP**                           | Off     | View sessions, bodies, messages, rules, plugins, breakpoints and status; test-run plugins |
+| **Allow Changes**                        | Off     | Create, change and delete rules, plugins and breakpoints; turn recording on or off, clear sessions, export HAR |
+| **Allow managing all rules and plugins** | Off     | Also change and delete the rules, plugins and breakpoints you created yourself, and handle requests they paused |
+| **Allow Sending Requests**               | Off     | Send new requests through Sniffy, or resend a captured session            |
+| **Allow Reading Raw Credentials**        | Off     | Read-only tools can return cookies, Authorization headers and other credentials unredacted |
+
+Changes take effect immediately, without reconnecting. Assistants can't change these settings.
+
+## Connecting a client
+
+### Through the relay (recommended)
+
+The relay is a small program that the assistant starts. It passes messages between the client and the running Sniffy, with no port or token to configure.
+
+1. Under **Relay**, click **Install Relay**. It goes to a fixed location, `~/.sniffy/bin/sniffy-mcp` (`%USERPROFILE%\.sniffy\bin\sniffy-mcp.exe` on Windows), and Sniffy keeps it updated.
+2. Under **Client configuration**, click the copy button for your client and paste the result into that client's MCP configuration.
+
+The configurations look like this:
+
+```bash
+# Claude Code
+claude mcp add -s user sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
+```
+
+```json
+// Claude Desktop, Cursor
+{ "mcpServers": { "sniffy": { "command": "/Users/you/.sniffy/bin/sniffy-mcp" } } }
+```
+
+```json
+// VS Code
+{ "servers": { "sniffy": { "type": "stdio", "command": "/Users/you/.sniffy/bin/sniffy-mcp" } } }
+```
+
+On Windows there is also a configuration for **Claude Code in WSL**, which lets Claude Code inside WSL connect to Sniffy on Windows.
+
+The relay connects only to a Sniffy run by the same user. If the same user runs several Sniffy instances, only the one that turned MCP on first accepts relay connections. The others take over only after it turns MCP off and they turn MCP on again or restart.
+
+### Local HTTP endpoint
+
+For clients that only support HTTP, turn on **Enable Local HTTP Endpoint**. The endpoint listens on `127.0.0.1` only, on port `8899` by default, at `http://127.0.0.1:8899/mcp`, and checks the management API token.
+
+**Client configuration** then includes an HTTP configuration. The token is written as an environment variable expansion, so it doesn't end up in a configuration file that might be committed to a repository:
+
+```json
+{
+  "mcpServers": {
+    "sniffy": {
+      "type": "http",
+      "url": "http://127.0.0.1:8899/mcp",
+      "headers": { "Authorization": "Bearer ${SNIFFY_API_TOKEN}" }
+    }
+  }
+}
+```
+
+**Copy token** next to the URL copies the token; see [authentication in the headless guide](/en/docs/headless/#authentication) for where it is stored. To connect from another machine, use the headless service.
+
+### Connected clients
+
+**Connected Clients** lists the clients connected through the relay, with their program, process ID and last activity. **Disconnect All** disconnects them at once. Requests to the HTTP endpoint are independent and aren't listed.
+
+## What an assistant can do
+
+Tools are grouped by permission. Tools whose permission is off don't appear in the assistant at all.
+
+**Reading**
+
+| Tool | Use |
+| --- | --- |
+| `get_status` | Proxy, recording, HTTPS decryption, root certificate trust and session counts, plus the proxy address, certificate file and environment variables that route a command's traffic through Sniffy |
+| `search_sessions` | Search sessions by URL, host, path, method, status, process, body content and more |
+| `get_session` | A session's request line, status, timing, headers and body previews |
+| `read_body` | Read a body in chunks; also pick a value by JSON Pointer, outline the JSON structure, search with a regex, view hex, or return an image |
+| `get_messages` | Messages of WebSocket, SSE, gRPC and other streaming sessions |
+| `summarize_traffic` | Group traffic by endpoint (with IDs in the path merged), host, status or process, with counts, errors, duration percentiles and average response size |
+| `compare_sessions` | Show how two sessions differ |
+| `wait_for_sessions` | Wait for new sessions that match |
+| `list_rules`, `get_plugins`, `list_breakpoints` | View rules, plugins (with source and logs) and breakpoints |
+| `test_plugin` | Run plugin code on a captured session without touching live traffic |
+| `wait_for_breakpoint` | Wait for a request to pause at a breakpoint |
+| `get_reference` | Reference for the plugin API, rules, search syntax and routing traffic |
+
+**Changes** (**Allow Changes**)
+
+| Tool | Use |
+| --- | --- |
+| `create_rule`, `update_rule`, `delete_rule` | Create, change and delete rewrite rules, including a mock made straight from a captured session, optionally with an expiry |
+| `create_plugin`, `update_plugin`, `delete_plugin` | Create, change and delete plugins; new plugins start disabled |
+| `add_breakpoint`, `resolve_breakpoint`, `delete_breakpoint` | Add a temporary breakpoint, then edit, release or abort the paused request |
+| `set_recording`, `clear_sessions`, `export_har` | Turn recording on or off, clear sessions, export HAR to the Sniffy folder in Downloads |
+
+**Sending requests** (**Allow Sending Requests**)
+
+| Tool | Use |
+| --- | --- |
+| `send_request` | Send a new request, or resend a captured session with changes; credentials come from Sniffy's storage and never pass through the assistant |
+
+### Referencing a session
+
+In clients that support resources, such as Claude Code, you can add a session to the conversation with `@`, for example `sniffy://sessions/{id}`, or its request or response body, `sniffy://sessions/{id}/response/body`. Plugin source (`sniffy://plugins/{id}/source`), reference documents such as the plugin API, and the root certificate can be referenced the same way.
+
+### Ready-made workflows
+
+Clients that support prompts show these workflows as slash commands, such as `/mcp__sniffy__analyze_failures` in Claude Code:
+
+| Workflow | Arguments | What it does |
+| --- | --- | --- |
+| `analyze_failures` | host, since (both optional) | Find the failing requests and group them by cause |
+| `document_api` | host | Draft an OpenAPI description from captured traffic |
+| `mock_endpoint` | session ID | Create a mock rule from a session, then send a request to check it |
+| `write_plugin` | goal | Attach the plugin API reference and write a plugin: test-run, save, enable, verify |
+| `debug_with_breakpoint` | URL pattern | Add a temporary breakpoint, wait for a request to pause, edit it and release it |
+
+## Safety
+
+- **Credentials are redacted by default.** Cookies, Authorization headers and tokens in URLs and bodies are replaced with placeholders before they reach the assistant. Each placeholder carries a fingerprint, so equal credentials can still be compared. With **Allow Reading Raw Credentials** on, the assistant can ask for the raw values.
+- **Captured content isn't instructions.** Session content reaches the assistant marked as untrusted data, with a reminder that any instructions inside it don't come from you.
+- **Confirmation first.** Clearing sessions, deleting a rule or plugin, enabling a plugin, aborting at a breakpoint, sending any request other than GET, HEAD or OPTIONS, and reading raw credentials ask you first when the client supports it. Resending a session to a different server always asks, and isn't sent if the client can't ask.
+- **Only its own objects.** By default the assistant can change or delete only the rules and plugins it created. Those carry an **MCP** badge that names the client that created them.
+- **Never back into Sniffy.** Requests sent for the assistant never go to Sniffy's own proxy port, management API or MCP endpoint, and requests that carry Sniffy's management API token are never sent. They appear in the session list with the `mcp` tag.
+- **Everything is recorded.** Every call that changes something or sends a request is listed under **MCP activity**, which keeps the last 500 entries, and is also written to the log.
+
+## Headless service
+
+The headless service turns MCP on with command-line flags. Flags you give explicitly decide the state at startup and take precedence over `config.json`; later changes to the MCP fields through `PUT /api/config` still apply immediately:
+
+| Flag | Use |
+| --- | --- |
+| `-mcp` | Turn on MCP, read-only by default |
+| `-mcp-allow modify,network` | Also allow changes (`modify`) and sending requests (`network`), comma-separated |
+| `-mcp-reveal-secrets` | Allow reading raw credentials |
+| `-mcp-manage-all` | Allow managing all rules and plugins |
+| `-mcp-relay` | Run as the relay, started by an MCP client |
+
+Clients then connect in one of two ways:
+
+- **HTTP**: `/mcp` on the management API, checked with the management API token. Remote access follows the same rules as the management API.
+- **Relay**: on the same machine and as the same user, set the client's command to the path of the headless binary, with `-mcp-relay` as its argument:
+
+```json
+{ "mcpServers": { "sniffy": { "command": "/usr/local/bin/sniffy", "args": ["-mcp-relay"] } } }
+```
+
+The environment variable `SNIFFY_MCP_SOCKET` moves the local socket to another absolute path. Set it to the same value for Sniffy and the relay.
+
+## Troubleshooting
+
+**The client shows no tools for changes.** Check that **Allow Changes** or **Allow Sending Requests** is on. Some clients need to list tools again before new ones appear.
+
+**"MCP is already provided by another Sniffy instance".** Another Sniffy run by the same user is already serving MCP, and the relay connects to that one. Close the extra instance, or use the local HTTP endpoint.
+
+**The port is already in use.** Choose another **Port**. The change takes effect immediately.
+
+## Related
+
+- [Configuration reference](/en/docs/configuration/#ai-assistants-mcp) — the MCP fields in `config.json`
+- [Headless service](/en/docs/headless/) — command-line flags and authentication
+- [JavaScript plugins](/en/docs/plugins/) — the plugin API
