@@ -70,20 +70,24 @@ func (s *Server) readBody(ctx context.Context, req *sdk.CallToolRequest, in body
 	if err != nil {
 		return nil, nil, err
 	}
-	head := bodyHeading(in, res)
 	if res.Image != nil {
 		return &sdk.CallToolResult{Content: []sdk.Content{
-			&sdk.TextContent{Text: head},
+			&sdk.TextContent{Text: bodyHeading(in, res)},
 			&sdk.ImageContent{Data: res.Image, MIMEType: http.DetectContentType(res.Image)},
 		}}, nil, nil
 	}
+	return textResult(bodyText(in, res)), nil, nil
+}
+
+// bodyText 是 read_body 读文本时的输出，正文资源也用它。
+func bodyText(in bodyInput, res *service.BodyReadResult) string {
 	body := res.Text
 	// grep、hex 与 shape 的输出是 Sniffy 逐行写的，最后的换行不属于正文。
 	if res.Mode == service.BodyModeGrep || res.Mode == service.BodyModeHex || res.Mode == service.BodyModeShape {
 		body = strings.TrimSuffix(body, "\n")
 	}
-	text := head + captured(body) + continuation(res)
-	return textResult(fitText(text, maxBodyOutputChars, "read a smaller limit or a narrower pointer")), nil, nil
+	text := bodyHeading(in, res) + captured(body) + continuation(res)
+	return fitText(text, maxBodyOutputChars, "read a smaller limit or a narrower pointer")
 }
 
 func bodyHeading(in bodyInput, res *service.BodyReadResult) string {

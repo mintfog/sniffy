@@ -112,6 +112,11 @@ func renderPlugin(p plugin.Info, source string) string {
 	return b.String()
 }
 
+// loadFailure 报告插件没能加载。加载错误里可能有插件自己写的文字，按抓到的字段转义，与 get_plugins 一致。
+func loadFailure(id, msg string) error {
+	return fmt.Errorf("plugin %s failed to load: %s", field(id), inline(msg))
+}
+
 // createdByText 标出经 MCP 创建的插件；没有这一项的插件是用户自己装的。
 func createdByText(by string) string {
 	if by == "" {
@@ -214,7 +219,7 @@ func (s *Server) testPlugin(ctx context.Context, req *sdk.CallToolRequest, in te
 	case errors.Is(err, js.ErrInitTimeout):
 		return nil, nil, errors.New("the plugin's top-level code ran past its time limit; move the work into the hooks")
 	case err != nil:
-		return nil, nil, fmt.Errorf("the plugin does not build: %v", err)
+		return nil, nil, fmt.Errorf("the plugin does not build: %s", inline(err.Error()))
 	}
 	defer p.Close()
 	res, err := s.svc.TestPlugin(ctx, service.PluginTestQuery{ID: in.ID, Message: in.Message, Reveal: in.Reveal}, p)
@@ -242,7 +247,7 @@ func (s *Server) pluginUnderTest(in testPluginInput) (string, map[string]any, er
 		return "", nil, pluginError(in.Plugin, err)
 	}
 	if info.Error != "" {
-		return "", nil, fmt.Errorf("plugin %s failed to load: %s", in.Plugin, info.Error)
+		return "", nil, loadFailure(in.Plugin, info.Error)
 	}
 	if settings == nil {
 		settings = info.Settings

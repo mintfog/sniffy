@@ -61,7 +61,12 @@ func (s *Server) getReference(_ context.Context, _ *sdk.CallToolRequest, in refe
 	if err != nil {
 		return nil, nil, err
 	}
-	return textResult(fitText(text, maxOutputChars, "the full page is on https://gosniffy.com/en/docs/")), nil, nil
+	return textResult(fitReference(text)), nil, nil
+}
+
+// fitReference 把参考文档限在输出上限内，get_reference 与参考文档资源共用。
+func fitReference(text string) string {
+	return fitText(text, maxOutputChars, "the full page is on https://gosniffy.com/en/docs/")
 }
 
 func referenceText(topic string) (string, error) {

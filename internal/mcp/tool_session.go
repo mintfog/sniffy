@@ -47,16 +47,25 @@ func (s *Server) getSession(_ context.Context, req *sdk.CallToolRequest, in sess
 	if ask, err := s.checkReveal(req, "get_session", in.Reveal); ask != nil || err != nil {
 		return ask, nil, err
 	}
-	d, err := s.svc.AgentSession(in.ID, service.AgentDetailOptions{BodyMaxBytes: in.BodyMaxBytes, Reveal: in.Reveal})
+	text, err := s.sessionText(in)
 	if err != nil {
 		return nil, nil, err
+	}
+	return textResult(text), nil, nil
+}
+
+// sessionText 是 get_session 的输出，会话资源也用它。
+func (s *Server) sessionText(in sessionInput) (string, error) {
+	d, err := s.svc.AgentSession(in.ID, service.AgentDetailOptions{BodyMaxBytes: in.BodyMaxBytes, Reveal: in.Reveal})
+	if err != nil {
+		return "", err
 	}
 	// 输出上限只在显式要更大的正文预览时放宽。
 	limit, hint := maxOutputChars, fmt.Sprintf("read the bodies with read_body; a bodyMaxBytes above %d raises the limit to %d", service.AgentBodyDefaultBytes, maxBodyOutputChars)
 	if in.BodyMaxBytes > service.AgentBodyDefaultBytes {
 		limit, hint = maxBodyOutputChars, "lower bodyMaxBytes or read the bodies with read_body"
 	}
-	return textResult(fitText(renderSession(d, bodiesStored), limit, hint)), nil, nil
+	return fitText(renderSession(d, bodiesStored), limit, hint), nil
 }
 
 // renderSession 把会话详情写成紧凑的文本。抓到的头部与正文包在不可信标记里，标记外的单个字段经 inline 转义。

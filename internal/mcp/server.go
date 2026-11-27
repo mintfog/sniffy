@@ -146,6 +146,8 @@ func New(opts Options) *Server {
 	})
 	s.tools = append(s.readTools(), s.modifyTools()...)
 	s.SetAccess(opts.Access)
+	s.addResources()
+	s.addPrompts()
 	return s
 }
 
