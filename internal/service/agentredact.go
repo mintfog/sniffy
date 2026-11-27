@@ -1,0 +1,106 @@
+// Copyright 2026 The mintfog Authors
+// SPDX-License-Identifier: Apache-2.0
+// Use of this source code is governed by an Apache 2.0
+// license that can be found in the LICENSE file.
+
+package service
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// fingerprintKey 是进程内的随机密钥：同一进程里相同的值指纹相同，换一个进程就对不上，
+// 拿到指纹也无法离线比对猜测的候选值。
+var fingerprintKey = sync.OnceValue(func() []byte {
+	key := make([]byte, 32)
+	rand.Read(key)
+	return key
+})
+
+// fingerprint 取 HMAC-SHA256 的前 3 字节，足够区分同一会话里出现的几个令牌。
+func fingerprint(v string) string {
+	m := hmac.New(sha256.New, fingerprintKey())
+	m.Write([]byte(v))
+	return hex.EncodeToString(m.Sum(nil)[:3])
+}
+
+// fingerprintMask 返回形如 [REDACTED len=171 #3fa2c1] 的占位文本，len 是原值的字节数。
+func fingerprintMask(v string) string {
+	return "[REDACTED len=" + strconv.Itoa(len(v)) + " #" + fingerprint(v) + "]"
+}
+
+// AgentRedactor 是面向 Agent 的出口（MCP 工具输出）共用的脱敏器。规则与 HAR 导出一致，
+// 替换值带长度与指纹。reveal 为真时各方法原样返回。不可并发使用。
+type AgentRedactor struct {
+	z *sanitizer
+	// fields 是追加的字段名拼成的串，区分按不同字段集脱敏的缓存文本。
+	fields string
+}
+
+// NewAgentRedactor 返回按 fields 追加敏感字段名的脱敏器。
+func NewAgentRedactor(fields []string, reveal bool) *AgentRedactor {
+	if reveal {
+		return &AgentRedactor{}
+	}
+	z := newSanitizer(SanitizeOptions{Redact: true, Fields: fields})
+	z.fingerprint = true
+	return &AgentRedactor{z: z, fields: strings.Join(fields, "\x00")}
+}
+
+// URL 替换内嵌凭据与查询串、片段中敏感参数的值。
+func (r *AgentRedactor) URL(raw string) string {
+	if r.z == nil {
+		return raw
+	}
+	out, _ := r.z.url(raw)
+	return out
+}
+
+// Header 按头名替换值：认证头保留方案，Cookie 逐个替换值，URL 类的头按 URL 处理。
+func (r *AgentRedactor) Header(name, value string) string {
+	if r.z == nil {
+		return value
+	}
+	return r.z.header(name, value)
+}
+
+// ErrorText 替换错误信息里内嵌的 URL；requestURL 是会话的原始请求 URL。
+func (r *AgentRedactor) ErrorText(text, requestURL string) string {
+	if r.z == nil || text == "" {
+		return text
+	}
+	return r.z.errorText(text, requestURL, r.URL(requestURL))
+}
+
+// WSText 替换看起来是 JSON 的文本消息中敏感字段的值；无法解析时 ok=false，调用方不能输出原文。
+func (r *AgentRedactor) WSText(data string) (string, bool) {
+	if r.z == nil || !looksLikeJSON(data) {
+		return data, true
+	}
+	return r.z.redactText("json", data)
+}
+
+// body 替换结构化正文（JSON、表单）中敏感字段的值。kind 为空表示按内容识别出的 JSON，
+// 解析失败时与 HAR 导出一样当作普通文本原样返回。ok=false 表示声明的格式无法解析，调用方不能输出原文。
+// 调用方须先确认正文不超过 maxSanitizeBodyBytes。
+func (r *AgentRedactor) body(kind, text string) (string, bool) {
+	if r.z == nil {
+		return text, true
+	}
+	if kind == "" {
+		if !looksLikeJSON(text) {
+			return text, true
+		}
+		if out, ok := r.z.redactText("json", text); ok {
+			return out, true
+		}
+		return text, true
+	}
+	return r.z.redactText(kind, text)
+}

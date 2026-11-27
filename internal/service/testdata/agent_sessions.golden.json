@@ -1,0 +1,302 @@
+{
+  "binary": {
+    "id": "binary",
+    "protocol": "https",
+    "method": "GET",
+    "url": "https://api.example.com/v1/ping",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {},
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "image/png"
+        }
+      ],
+      "body": {
+        "mime": "image/png",
+        "size": 72,
+        "binary": true
+      }
+    }
+  },
+  "broken-json": {
+    "id": "broken-json",
+    "protocol": "https",
+    "method": "GET",
+    "url": "https://api.example.com/v1/ping",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {},
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": {
+        "mime": "application/json",
+        "size": 18,
+        "withheld": "body is declared as application/json but can't be parsed for redaction, so it is withheld"
+      }
+    }
+  },
+  "failed": {
+    "id": "failed",
+    "protocol": "https",
+    "method": "GET",
+    "url": "https://api.example.com/x?access_token=[REDACTED len=9 #fdcea8]",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "flags": [
+      "error"
+    ],
+    "error": "Get \"https://api.example.com/x?access_token=[REDACTED len=9 #fdcea8]\": dial tcp 10.0.0.1:443: connect: connection refused",
+    "request": {}
+  },
+  "form": {
+    "id": "form",
+    "protocol": "https",
+    "method": "POST",
+    "url": "https://api.example.com/login",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/x-www-form-urlencoded"
+        }
+      ],
+      "body": {
+        "mime": "application/x-www-form-urlencoded",
+        "size": 27,
+        "text": "user=bob&password=[REDACTED len=9 #5baf39]"
+      }
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  "gbk": {
+    "id": "gbk",
+    "protocol": "https",
+    "method": "GET",
+    "url": "https://api.example.com/v1/ping",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {},
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "text/html; charset=GBK"
+        }
+      ],
+      "body": {
+        "mime": "text/html",
+        "charset": "gbk",
+        "size": 17,
+        "text": "<p>你好，世界</p>"
+      }
+    }
+  },
+  "gbk-json": {
+    "id": "gbk-json",
+    "protocol": "https",
+    "method": "GET",
+    "url": "https://api.example.com/v1/ping",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {},
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=gbk"
+        }
+      ],
+      "body": {
+        "mime": "application/json",
+        "charset": "gbk",
+        "size": 37,
+        "text": "{\n  \"名字\": \"张三\",\n  \"secret\": \"[REDACTED len=10 #49926f]\"\n}",
+        "pretty": true
+      }
+    }
+  },
+  "long": {
+    "id": "long",
+    "protocol": "https",
+    "method": "GET",
+    "url": "https://api.example.com/v1/ping",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {},
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "text/plain"
+        }
+      ],
+      "body": {
+        "mime": "text/plain",
+        "size": 70006,
+        "text": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123",
+        "more": true,
+        "nextOffset": 1024,
+        "partial": true
+      }
+    }
+  },
+  "multipart": {
+    "id": "multipart",
+    "protocol": "https",
+    "method": "POST",
+    "url": "https://api.example.com/upload",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "request": {
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "multipart/form-data; boundary=x"
+        }
+      ],
+      "body": {
+        "mime": "multipart/form-data",
+        "size": 72,
+        "withheld": "multipart bodies can't be redacted part by part, so they are withheld"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "text/plain"
+        }
+      ],
+      "body": {
+        "mime": "text/plain",
+        "size": 2,
+        "text": "ok"
+      }
+    }
+  },
+  "order": {
+    "id": "order",
+    "protocol": "https",
+    "method": "POST",
+    "url": "https://[REDACTED len=14 #81eede]@api.example.com/v1/orders?session_id=[REDACTED len=9 #1f1d93]&qty=3#access_token=[REDACTED len=4 #771d2b]",
+    "proto": "HTTP/2.0",
+    "requestAt": "2026-11-27T08:00:00Z",
+    "durationMs": 412,
+    "clientIp": "127.0.0.1",
+    "process": {
+      "name": "curl",
+      "pid": 4242,
+      "path": "/usr/bin/curl"
+    },
+    "flags": [
+      "modified"
+    ],
+    "executions": [
+      {
+        "kind": "rule",
+        "id": "r1",
+        "name": "订单 mock",
+        "phase": "request"
+      }
+    ],
+    "request": {
+      "headers": [
+        {
+          "name": "x-api-key",
+          "value": "[REDACTED len=13 #05e970]"
+        },
+        {
+          "name": "authorization",
+          "value": "Bearer [REDACTED len=13 #2399e4]"
+        },
+        {
+          "name": "Proxy-Authorization",
+          "value": "Basic [REDACTED len=10 #3d42df]"
+        },
+        {
+          "name": "Cookie",
+          "value": "a=[REDACTED len=12 #243f33]; b=[REDACTED len=12 #c61eb5]"
+        },
+        {
+          "name": "accept",
+          "value": "application/json"
+        },
+        {
+          "name": "accept",
+          "value": "text/plain"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Referer",
+          "value": "https://app.example.com/?token=[REDACTED len=13 #b53e2a]"
+        },
+        {
+          "name": "X-Latin1",
+          "value": "caf\\xe9"
+        },
+        {
+          "name": "Host",
+          "value": "api.example.com"
+        }
+      ],
+      "body": {
+        "mime": "application/json",
+        "size": 30,
+        "text": "{\n  \"password\": \"[REDACTED len=7 #fd8ce7]\",\n  \"qty\": 3\n}",
+        "pretty": true
+      }
+    },
+    "response": {
+      "status": 500,
+      "statusText": "Internal Server Error",
+      "proto": "HTTP/2.0",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Location",
+          "value": "/next?access_token=[REDACTED len=14 #1fee96]"
+        },
+        {
+          "name": "Set-Cookie",
+          "value": "sid=[REDACTED len=14 #ea76d7]; Path=/; HttpOnly"
+        },
+        {
+          "name": "Set-Cookie",
+          "value": "theme=[REDACTED len=4 #3524fc]"
+        }
+      ],
+      "body": {
+        "mime": "application/json",
+        "size": 58,
+        "text": "{\n  \"token\": \"[REDACTED len=16 #23091d]\",\n  \"items\": [\n    1,\n    2\n  ],\n  \"max_tokens\": 12\n}",
+        "pretty": true
+      },
+      "trailers": [
+        {
+          "name": "Grpc-Status",
+          "value": "0"
+        },
+        {
+          "name": "X-Signature",
+          "value": "[REDACTED len=11 #f6f655]"
+        }
+      ]
+    }
+  }
+}

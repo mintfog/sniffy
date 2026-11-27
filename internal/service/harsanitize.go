@@ -81,6 +81,8 @@ type sanitizer struct {
 	opts   SanitizeOptions
 	fields map[string]struct{}
 	stats  SanitizeStats
+	// fingerprint 为真时替换值带长度与指纹（面向 Agent 的出口），否则统一写 [REDACTED]。
+	fingerprint bool
 }
 
 func newSanitizer(opts SanitizeOptions) *sanitizer {
@@ -203,29 +205,31 @@ func (z *sanitizer) errorText(text, requestURL, sanitizedRequestURL string) stri
 func (z *sanitizer) headers(pairs []HARPair) {
 	for i := range pairs {
 		p := &pairs[i]
-		key := normalizeKey(p.Name)
-		value := p.Value
-		switch {
-		case key == "cookie":
-			value = z.cookieHeader(value)
-		case key == "setcookie":
-			value = z.setCookieHeader(value)
-		case key == "authorization" || key == "proxyauthorization":
-			value = z.authorization(value)
-		case key == "location" || key == "referer" || key == "contentlocation":
-			// 值是 URL，查询串与片段里可能带凭据。
-			var n int
-			value, n = z.url(value)
-			z.stats.Redacted += n
-		case z.sensitive(key) && value != "":
-			value = redactedValue
-			z.stats.Redacted++
-		}
-		if value != p.Value {
+		if value := z.header(p.Name, p.Value); value != p.Value {
 			// 原始字节副本与改写前的值一致，必须一起丢弃。
 			p.Value, p.ValueBase64 = value, ""
 		}
 	}
+}
+
+func (z *sanitizer) header(name, value string) string {
+	switch key := normalizeKey(name); {
+	case key == "cookie":
+		return z.cookieHeader(value)
+	case key == "setcookie":
+		return z.setCookieHeader(value)
+	case key == "authorization" || key == "proxyauthorization":
+		return z.authorization(value)
+	case key == "location" || key == "referer" || key == "contentlocation":
+		// 值是 URL，查询串与片段里可能带凭据。
+		out, n := z.url(value)
+		z.stats.Redacted += n
+		return out
+	case z.sensitive(key) && value != "":
+		z.stats.Redacted++
+		return z.mask(value)
+	}
+	return value
 }
 
 // authorization 保留认证方案（Bearer、Basic 等），便于排查用的是哪种认证。
@@ -234,17 +238,18 @@ func (z *sanitizer) authorization(value string) string {
 		return value
 	}
 	z.stats.Redacted++
-	if scheme, _, ok := strings.Cut(strings.TrimSpace(value), " "); ok {
-		return scheme + " " + redactedValue
+	value = strings.TrimSpace(value)
+	if scheme, credential, ok := strings.Cut(value, " "); ok {
+		return scheme + " " + z.mask(strings.TrimSpace(credential))
 	}
-	return redactedValue
+	return z.mask(value)
 }
 
 func (z *sanitizer) cookieHeader(value string) string {
 	parts := strings.Split(value, ";")
 	for i, part := range parts {
 		if name, v, ok := strings.Cut(part, "="); ok && v != "" {
-			parts[i] = name + "=" + redactedValue
+			parts[i] = name + "=" + z.mask(v)
 			z.stats.Redacted++
 		}
 	}
@@ -259,11 +264,19 @@ func (z *sanitizer) setCookieHeader(value string) string {
 		return value
 	}
 	z.stats.Redacted++
-	out := name + "=" + redactedValue
+	out := name + "=" + z.mask(strings.TrimSpace(v))
 	if hasAttrs {
 		out += ";" + attrs
 	}
 	return out
+}
+
+// mask 返回替换敏感值 v 的占位文本。
+func (z *sanitizer) mask(v string) string {
+	if z.fingerprint {
+		return fingerprintMask(v)
+	}
+	return redactedValue
 }
 
 // redactCookies 处理头部 Cookie 的解析副本，计数已在头部完成。
@@ -288,7 +301,11 @@ func (z *sanitizer) url(raw string) (string, int) {
 	if prefix, after, ok := splitAuthority(rest); ok {
 		authority, path, hasPath := strings.Cut(after, "/")
 		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			userinfo := authority[:at]
 			authority = authority[at+1:]
+			if z.fingerprint {
+				authority = z.mask(userinfo) + "@" + authority
+			}
 			count++
 		}
 		rest = prefix + authority
@@ -355,11 +372,21 @@ func (z *sanitizer) formPairs(s string) (out string, count int, valid bool) {
 		decoded, nameValid := lenientQueryUnescape(name)
 		valid = valid && nameValid
 		if z.sensitive(decoded) {
-			parts[i] = name + "=" + url.QueryEscape(redactedValue)
+			parts[i] = name + "=" + z.maskQueryValue(value)
 			count++
 		}
 	}
 	return strings.Join(parts, "&"), count, valid
+}
+
+// maskQueryValue 替换查询串或表单里的值。指纹按解码后的值计算，与 JSON 里同一个值的指纹一致；
+// 面向 Agent 的占位文本不转义，便于阅读。
+func (z *sanitizer) maskQueryValue(value string) string {
+	if !z.fingerprint {
+		return url.QueryEscape(redactedValue)
+	}
+	decoded, _ := lenientQueryUnescape(value)
+	return z.mask(decoded)
 }
 
 // lenientQueryUnescape 解码合法的 %XX 与 +，非法转义按字面保留；valid 报告是否全部合法。
@@ -436,7 +463,7 @@ func (z *sanitizer) redactText(kind, text string) (string, bool) {
 			return "", false
 		}
 	case "json":
-		redacted, count, err := redactJSON([]byte(text), z.classify)
+		redacted, count, err := redactJSON([]byte(text), z.classify, z.maskJSON)
 		if err != nil {
 			return "", false
 		}
@@ -446,6 +473,19 @@ func (z *sanitizer) redactText(kind, text string) (string, bool) {
 	}
 	z.stats.Redacted += n
 	return out, true
+}
+
+// maskJSON 返回替换 JSON 值 raw 的占位值。字符串按解码后的内容计算指纹，其余值按原始字节。
+func (z *sanitizer) maskJSON(raw []byte) []byte {
+	if !z.fingerprint {
+		return redactedJSONValue
+	}
+	value := string(raw)
+	var s string
+	if raw[0] == '"' && json.Unmarshal(raw, &s) == nil {
+		value = s
+	}
+	return []byte(`"` + z.mask(value) + `"`)
 }
 
 func structuredBodyKind(mimeType string) string {
@@ -477,8 +517,11 @@ func (z *sanitizer) wsMessage(m *HARWSMessage) {
 	z.stats.Unparsed++
 }
 
+// byteOrderMark 是 UTF-8 编码的 BOM。.NET 等写出的 JSON 常以它开头，RFC 8259 允许解析器忽略它。
+const byteOrderMark = "\uFEFF"
+
 func looksLikeJSON(s string) bool {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.TrimPrefix(s, byteOrderMark))
 	return s != "" && (s[0] == '{' || s[0] == '[')
 }
 
@@ -487,11 +530,15 @@ type jsonFrame struct {
 	wantKey bool
 }
 
-// redactJSON 按 classify 的分级替换敏感键对应的值，返回改写后的字节与替换个数。
+// redactJSON 按 classify 的分级把敏感键对应的值替换为 mask 的结果，返回改写后的字节与替换个数。
 // 按 token 定位值的字节区间后原地拼接，未改动部分的格式、键序与数字写法都保持原样。
 // 支持连续多个顶层值（NDJSON）。
-func redactJSON(data []byte, classify func(string) sensitivity) ([]byte, int, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+func redactJSON(data []byte, classify func(string) sensitivity, mask func(raw []byte) []byte) ([]byte, int, error) {
+	// 解码器不认开头的 BOM，从它之后开始解析，偏移加回去，BOM 原样留在输出里。
+	base := int64(len(data) - len(bytes.TrimPrefix(data, []byte(byteOrderMark))))
+	dec := json.NewDecoder(bytes.NewReader(data[base:]))
+	// 数字按原文取出，超出 float64 范围的合法数字（1e400）才不会让整段解析失败。
+	dec.UseNumber()
 	var stack []jsonFrame
 	var spans [][2]int64
 	valueDone := func() {
@@ -522,14 +569,14 @@ func redactJSON(data []byte, classify func(string) sensitivity) ([]byte, int, er
 			if level == notSensitive {
 				continue
 			}
-			start := jsonValueStart(data, dec.InputOffset())
+			start := jsonValueStart(data, base+dec.InputOffset())
 			if start >= int64(len(data)) || !redactableJSONValue(data[start], level) {
 				continue
 			}
 			if err := skipJSONValue(dec); err != nil {
 				return nil, 0, err
 			}
-			spans = append(spans, [2]int64{start, dec.InputOffset()})
+			spans = append(spans, [2]int64{start, base + dec.InputOffset()})
 			stack[n-1].wantKey = true
 			continue
 		}
@@ -553,7 +600,7 @@ func redactJSON(data []byte, classify func(string) sensitivity) ([]byte, int, er
 	var last int64
 	for _, span := range spans {
 		out.Write(data[last:span[0]])
-		out.Write(redactedJSONValue)
+		out.Write(mask(data[span[0]:span[1]]))
 		last = span[1]
 	}
 	out.Write(data[last:])

@@ -410,15 +410,16 @@ func TestRedactJSONPreservesLayout(t *testing.T) {
 		{`[{"password" : "x"}, {"password":null}]`, `[{"password" : "[REDACTED]"}, {"password":null}]`},
 		{`{"nested":{"token":{"token":"x"}},"after":"y"}`, `{"nested":{"token":"[REDACTED]"},"after":"y"}`},
 		{`"token"`, `"token"`},
+		{byteOrderMark + `{"token":"x"}`, byteOrderMark + `{"token":"[REDACTED]"}`},
 	}
 	for _, tt := range tests {
-		got, _, err := redactJSON([]byte(tt.in), z.classify)
+		got, _, err := redactJSON([]byte(tt.in), z.classify, z.maskJSON)
 		if err != nil || string(got) != tt.want {
 			t.Errorf("redactJSON(%s) = %s, %v\n期望 %s", tt.in, got, err, tt.want)
 		}
 	}
 	for _, bad := range []string{`{"a":1`, `[1,2`, `{"token":"x"`} {
-		if _, _, err := redactJSON([]byte(bad), z.classify); err == nil {
+		if _, _, err := redactJSON([]byte(bad), z.classify, z.maskJSON); err == nil {
 			t.Errorf("截断的 JSON %s 应报错", bad)
 		}
 	}
@@ -443,7 +444,7 @@ func TestRedactJSONScalarValues(t *testing.T) {
 		{`{"tokens":["a","b"],"token_type":"Bearer","phone":null}`, `{"tokens":"[REDACTED]","token_type":"[REDACTED]","phone":null}`, 2},
 	}
 	for _, tt := range tests {
-		got, n, err := redactJSON([]byte(tt.in), z.classify)
+		got, n, err := redactJSON([]byte(tt.in), z.classify, z.maskJSON)
 		if err != nil || string(got) != tt.want || n != tt.count {
 			t.Errorf("redactJSON(%s) = %s, %d, %v\n期望 %s, %d", tt.in, got, n, err, tt.want, tt.count)
 		}
@@ -467,5 +468,15 @@ func TestSanitizeKeyMatching(t *testing.T) {
 				t.Errorf("classify(%q) = %d，期望 %d", key, got, tt.level)
 			}
 		}
+	}
+}
+
+// TestSanitizeBodyByteOrderMark 以 BOM 开头、未声明类型的 JSON 正文在 HAR 里同样脱敏，BOM 原样保留。
+func TestSanitizeBodyByteOrderMark(t *testing.T) {
+	t.Parallel()
+	z := newSanitizer(SanitizeOptions{Redact: true})
+	got, ok := z.body("text/plain", byteOrderMark+`{"token":"supersecret"}`, "")
+	if !ok || got != byteOrderMark+`{"token":"[REDACTED]"}` {
+		t.Fatalf("body = %q, %v", got, ok)
 	}
 }

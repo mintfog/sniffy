@@ -93,7 +93,11 @@ func newTextMatcher(op, v string) (*textMatcher, error) {
 
 // compileRegex 按查询语义（不区分大小写）编译正则，并返回编译后的指令数。
 func compileRegex(v string) (*regexp.Regexp, int, error) {
-	src := "(?i)" + v
+	return compilePattern("(?i)" + v)
+}
+
+// compilePattern 编译 RE2 正则，并返回编译后的指令数，供调用方限制匹配的计算量。
+func compilePattern(src string) (*regexp.Regexp, int, error) {
 	re, err := regexp.Compile(src)
 	if err != nil {
 		return nil, 0, err

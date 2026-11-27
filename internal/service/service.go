@@ -33,7 +33,9 @@ type Service struct {
 	cert        *certStore
 	serverCerts *serverCertStore
 	updates     *updateStore
-	bus         *core.EventBus
+	// agentTexts 缓存 Agent 读取时转码、脱敏后的整段正文。
+	agentTexts *agentTextCache
+	bus        *core.EventBus
 	// flowUpdateMu 串行化完整快照与异步进程通知，避免完成事件之后又发布 pending 快照。
 	flowUpdateMu sync.Mutex
 	recording    atomic.Bool
@@ -116,6 +118,7 @@ func New(c ca.CA, bus *core.EventBus, configDir, certDir string) *Service {
 		cert:        newCertStore(c),
 		serverCerts: newServerCertStore(serverCertPath),
 		updates:     newUpdateStore(replaceMarker),
+		agentTexts:  newAgentTextCache(agentTextCacheMinBytes, agentTextCacheBytes),
 		bus:         bus,
 		startTime:   time.Now(),
 	}
@@ -387,13 +390,19 @@ func (s *Service) MessageBodyInfo(id, source string) (BodyInfoDTO, bool) {
 }
 
 // DeleteSession 删除一个会话。
-func (s *Service) DeleteSession(id string) { s.sessions.delete(id) }
+func (s *Service) DeleteSession(id string) {
+	if f, ok := s.sessions.get(id); ok {
+		s.agentTexts.drop(f)
+	}
+	s.sessions.delete(id)
+}
 
 // ClearSessions 清空 HTTP、WebSocket 和流式会话。
 func (s *Service) ClearSessions() {
 	s.sessions.clear()
 	s.ws.clear()
 	s.stream.clear()
+	s.agentTexts.drop(nil)
 }
 
 // ---- WebSocket 会话 ----
