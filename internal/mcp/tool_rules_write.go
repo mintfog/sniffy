@@ -257,7 +257,8 @@ var updateRuleTool = &sdk.Tool{
 	Name:  "update_rule",
 	Title: "Update an intercept rule",
 	Description: "Change a rule that was created through MCP: rename it, enable or disable it, replace its conditions or actions, change its priority or expiry. " +
-		"Fields left out keep their values. " + ruleSyntax + " Rules the user made in Sniffy are read-only unless the user allowed MCP to manage all rules.",
+		"Fields left out keep their values. Conditions and actions are replaced as a whole, and values that list_rules shows redacted, withheld or cut can't be written back, so give them in full. " +
+		ruleSyntax + " Rules the user made in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins.",
 	InputSchema: updateRuleSchema(),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 }
@@ -266,7 +267,7 @@ var deleteRuleTool = &sdk.Tool{
 	Name:  "delete_rule",
 	Title: "Delete an intercept rule",
 	Description: "Delete a rule that was created through MCP. The user is asked to confirm when the client supports it. " +
-		"Rules the user made in Sniffy are read-only unless the user allowed MCP to manage all rules.",
+		"Rules the user made in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins.",
 	InputSchema: mustSchema[deleteRuleInput](),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 }
@@ -372,6 +373,9 @@ func ruleSummary(rule *service.InterceptRule, r *service.AgentRedactor, extra ma
 }
 
 func (s *Server) createRule(ctx context.Context, req *sdk.CallToolRequest, in createRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
+	if err := checkWriteBack("the rule", in.Conditions, in.Actions, in.FromSession); err != nil {
+		return nil, ruleWriteOutput{}, err
+	}
 	rule, err := s.buildRule(in)
 	if err != nil {
 		return nil, ruleWriteOutput{}, err
@@ -421,6 +425,9 @@ func (s *Server) buildRule(in createRuleInput) (*service.InterceptRule, error) {
 }
 
 func (s *Server) updateRule(ctx context.Context, req *sdk.CallToolRequest, in updateRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
+	if err := checkWriteBack("the rule", in.Conditions, in.Actions); err != nil {
+		return nil, ruleWriteOutput{}, err
+	}
 	actions, err := toActions(in.Actions)
 	if err != nil {
 		return nil, ruleWriteOutput{}, err

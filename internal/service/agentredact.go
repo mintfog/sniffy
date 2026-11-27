@@ -76,6 +76,12 @@ var maskPattern = regexp.MustCompile(`\[REDACTED len=\d+ #[0-9a-f]+\]`)
 // HasRedactedValue 判断文本里有没有脱敏占位：Agent 把读到的占位写回请求，发出去的就是占位文本。
 func HasRedactedValue(s string) bool { return maskPattern.MatchString(s) }
 
+// shownOnlyPattern 匹配只为展示而改写过的值：脱敏占位，以及规则正文的扣下与截断标记。
+var shownOnlyPattern = regexp.MustCompile(`\[REDACTED len=\d+ #[0-9a-f]+\]|\[withheld: \d+ bytes of [^\]]*\]|\[\d+ bytes in all\]`)
+
+// HasShownOnlyValue 判断文本里有没有只为展示而改写过的值：Agent 把它写回规则或插件设置，存下的就是这段文字。
+func HasShownOnlyValue(s string) bool { return shownOnlyPattern.MatchString(s) }
+
 // Header 按头名替换值：认证头保留方案，Cookie 逐个替换值，URL 类的头按 URL 处理。
 func (r *AgentRedactor) Header(name, value string) string {
 	if r.z == nil {

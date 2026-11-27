@@ -205,3 +205,27 @@ func TestPluginAuditRedactsPatterns(t *testing.T) {
 		}
 	}
 }
+
+// TestPluginSettingsRejectShownOnlyValues 设置里照抄的脱敏占位在新建与修改时都报错，原设置不变。
+func TestPluginSettingsRejectShownOnlyValues(t *testing.T) {
+	fx := newPluginFixture(t)
+	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
+	createPlugin(t, s, map[string]any{"id": "marker", "name": "Marker", "source": marker, "settings": map[string]any{"tag": "on"}})
+	cs := connect(t, s, "")
+	shown := map[string]any{"tag": "[REDACTED len=22 #5db7f5]"}
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_plugin", map[string]any{"id": "other", "name": "Other", "source": marker, "settings": shown}},
+		{"update_plugin", map[string]any{"id": "marker", "settings": shown}},
+	} {
+		text, res := call(t, cs, c.tool, c.args)
+		if !res.IsError || !strings.Contains(text, "redacted, withheld or cut") {
+			t.Errorf("%s: 应拒绝写回，得到 %s", c.tool, text)
+		}
+	}
+	if list := mustCall(t, cs, "get_plugins", nil); strings.Contains(list, "other") || strings.Contains(list, "5db7f5") {
+		t.Errorf("出错时不应改插件: %s", list)
+	}
+}

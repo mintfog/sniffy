@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -457,5 +458,42 @@ func TestModifyToolsFollowAccess(t *testing.T) {
 		if !slices.Contains(names, want) {
 			t.Errorf("开启修改后缺少 %s: %v", want, names)
 		}
+	}
+}
+
+// TestWriteBackRejectsShownOnlyValues 照抄 list_rules 读到的脱敏占位、扣下或截断标记写回规则时报错，原规则不变。
+func TestWriteBackRejectsShownOnlyValues(t *testing.T) {
+	svc := newTestService(t)
+	cs := connect(t, newServer(t, svc, Access{Modify: true}), "")
+	rule := createRule(t, cs, map[string]any{"name": "auth", "conditions": []any{onHost("a.test")},
+		"actions": []any{map[string]any{"type": "modify_headers", "set": map[string]any{"Authorization": "Bearer s3cret-token"}}}})
+	placeholder := regexp.MustCompile(`\[REDACTED len=\d+ #[0-9a-f]+\]`).FindString(mustCall(t, cs, "list_rules", nil))
+	if placeholder == "" {
+		t.Fatal("list_rules 里应有脱敏占位")
+	}
+	host := []any{onHost("a.test")}
+	header := func(v string) []any {
+		return []any{map[string]any{"type": "modify_headers", "set": map[string]any{"Authorization": v}}}
+	}
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"update_rule", map[string]any{"id": rule.ID, "actions": header("Bearer " + placeholder)}},
+		{"update_rule", map[string]any{"id": rule.ID, "conditions": []any{map[string]any{
+			"type": "request_header", "headerName": "Authorization", "operator": "equals", "value": placeholder}}}},
+		{"create_rule", map[string]any{"name": "mock", "conditions": host, "actions": []any{map[string]any{
+			"type": "auto_respond", "statusCode": 200, "body": `{"a":1} … [5000 bytes in all]`}}}},
+		{"create_rule", map[string]any{"name": "mock", "conditions": host, "actions": []any{map[string]any{
+			"type": "auto_respond", "statusCode": 200, "body": "[withheld: 5000 bytes of binary]"}}}},
+	} {
+		text, res := call(t, cs, c.tool, c.args)
+		if !res.IsError || !strings.Contains(text, "redacted, withheld or cut") {
+			t.Errorf("%s %v: 应拒绝写回，得到 %s", c.tool, c.args, text)
+		}
+	}
+	got := svc.Rules()
+	if b, _ := json.Marshal(got); len(got) != 1 || !strings.Contains(string(b), "Bearer s3cret-token") {
+		t.Errorf("原规则不应变: %+v", got)
 	}
 }

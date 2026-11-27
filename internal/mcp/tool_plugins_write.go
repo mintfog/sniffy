@@ -89,7 +89,8 @@ var updatePluginTool = &sdk.Tool{
 	Title: "Change or enable a JS plugin",
 	Description: "Change a plugin that was created through MCP: its source, settings or manifest fields, or turn it on or off. " +
 		"Fields left out keep their values. The change takes effect on live traffic at once; source that does not build is not saved and the running plugin stays as it was. " +
-		pluginWriteNote + " Plugins the user installed in Sniffy are read-only unless the user allowed MCP to manage all plugins.",
+		"settings replaces all settings, and values that get_plugins shows redacted can't be written back, so give them in full. " +
+		pluginWriteNote + " Plugins the user installed in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins.",
 	InputSchema: mustSchema[updatePluginInput](),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 }
@@ -106,6 +107,9 @@ var deletePluginTool = &sdk.Tool{
 func (s *Server) createPlugin(ctx context.Context, req *sdk.CallToolRequest, in createPluginInput) (*sdk.CallToolResult, pluginWriteOutput, error) {
 	if s.plugins == nil {
 		return nil, pluginWriteOutput{}, errNoPlugins
+	}
+	if err := checkWriteBack("settings", in.Settings); err != nil {
+		return nil, pluginWriteOutput{}, err
 	}
 	if in.Name == "" {
 		in.Name = in.ID
@@ -124,6 +128,9 @@ func (s *Server) createPlugin(ctx context.Context, req *sdk.CallToolRequest, in 
 func (s *Server) updatePlugin(ctx context.Context, req *sdk.CallToolRequest, in updatePluginInput) (*sdk.CallToolResult, pluginWriteOutput, error) {
 	if s.plugins == nil {
 		return nil, pluginWriteOutput{}, errNoPlugins
+	}
+	if err := checkWriteBack("settings", in.Settings); err != nil {
+		return nil, pluginWriteOutput{}, err
 	}
 	owner := s.pluginOwner()
 	info, err := s.plugins.UpdateAgentPlugin(in.ID, in.edit(), owner, false)
