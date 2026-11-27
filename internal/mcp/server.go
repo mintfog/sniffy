@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mintfog/sniffy/internal/flow"
 	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/plugin"
 	"github.com/mintfog/sniffy/internal/service"
@@ -31,7 +32,9 @@ To see what a command or app sends, call wait_for_sessions, then run it. summari
 
 When the user has allowed changes, create_rule, update_rule and delete_rule manage intercept rules that take effect on live traffic at once. Try a rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. create_plugin, update_plugin and delete_plugin manage JS plugins the same way; try the source with test_plugin first. New plugins start disabled. Rules and plugins the user made in Sniffy stay read-only unless the user allowed otherwise.
 
-add_breakpoint pauses matching requests or responses; wait_for_breakpoint shows the paused flow and resolve_breakpoint continues it, edited or not, aborts it or extends the pause. The app waits while a flow is paused and may time out on its own, so resolve paused flows promptly; extend only postpones Sniffy's own automatic continue.`
+add_breakpoint pauses matching requests or responses; wait_for_breakpoint shows the paused flow and resolve_breakpoint continues it, edited or not, aborts it or extends the pause. The app waits while a flow is paused and may time out on its own, so resolve paused flows promptly; extend only postpones Sniffy's own automatic continue.
+
+When the user has allowed changes, set_recording, clear_sessions and export_har turn recording on or off, clear the captured sessions and write them to a HAR file, usually in the Downloads folder. When the user has allowed sending requests, send_request sends one and waits for the response; fromSession resends a captured session with its credentials taken from Sniffy, so they never pass through you.`
 
 // Access 是用户授予 MCP 的权限。读取档随 MCP 开启，修改档与发请求档另开；
 // 只能在 Sniffy 的设置或启动参数里改，不经 MCP 改。
@@ -73,17 +76,26 @@ type Options struct {
 	Plugins *plugin.Manager
 	// Breakpoints 为空时断点类工具返回错误。
 	Breakpoints *pipeline.BreakpointManager
+	// SendRequest 经构造器异步发出请求，返回新会话的 ID；为空时 send_request 返回错误。
+	SendRequest func(flow.RequestSpec) (string, error)
+	// StopStream 关掉构造器发出、仍开着的事件流，报告是否关了。
+	StopStream func(id string) bool
+	// ExportDir 返回 export_har 写文件的目录并确保它存在；为空时 export_har 返回错误。
+	ExportDir func() (string, error)
 }
 
 // Server 是 Sniffy 的 MCP 服务，socket 与 HTTP 两种接入共用一个实例。
 type Server struct {
-	sdk     *sdk.Server
-	svc     *service.Service
-	version string
-	caFile  func() (string, error)
-	plugins *plugin.Manager
-	bp      *pipeline.BreakpointManager
-	tools   []toolDef
+	sdk        *sdk.Server
+	svc        *service.Service
+	version    string
+	caFile     func() (string, error)
+	plugins    *plugin.Manager
+	bp         *pipeline.BreakpointManager
+	send       func(flow.RequestSpec) (string, error)
+	stopStream func(string) bool
+	export     func() (string, error)
+	tools      []toolDef
 	// heavy 限制同时运行的重型操作（正文搜索、整段读取正文、聚合、插件试跑），占满时后来的调用排队。
 	heavy chan struct{}
 	// pluginRun 让插件试跑同时只有一个，它另外占一个 heavy 名额。
@@ -122,6 +134,9 @@ func New(opts Options) *Server {
 		caFile:     opts.CAFile,
 		plugins:    opts.Plugins,
 		bp:         opts.Breakpoints,
+		send:       opts.SendRequest,
+		stopStream: opts.StopStream,
+		export:     opts.ExportDir,
 		heavy:      make(chan struct{}, heavySlots),
 		pluginRun:  make(chan struct{}, 1),
 		registered: map[string]bool{},
@@ -209,7 +224,7 @@ func (s *Server) readTools() []toolDef {
 	}
 }
 
-// modifyTools 是修改档的工具，用户另外开启后才注册。每次调用都记审计。
+// modifyTools 是修改档与发请求档的工具，用户另外开启后才注册。每次调用都记审计。
 func (s *Server) modifyTools() []toolDef {
 	return []toolDef{
 		defineAudited(s, tierModify, createRuleTool, s.createRule),
@@ -221,5 +236,9 @@ func (s *Server) modifyTools() []toolDef {
 		defineAudited(s, tierModify, addBreakpointTool, s.addBreakpoint),
 		defineAudited(s, tierModify, deleteBreakpointTool, s.deleteBreakpoint),
 		defineAudited(s, tierModify, resolveBreakpointTool, s.resolveBreakpoint),
+		defineAudited(s, tierModify, setRecordingTool, s.setRecording),
+		defineAudited(s, tierModify, clearSessionsTool, s.clearSessions),
+		defineAudited(s, tierModify, exportHARTool, s.exportHAR),
+		defineAudited(s, tierNetwork, sendRequestTool, s.sendRequest),
 	}
 }

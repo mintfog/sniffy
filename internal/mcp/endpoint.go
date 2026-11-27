@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/internal/service"
 )
 
@@ -142,6 +143,7 @@ func (e *HTTPEndpoint) listenLocked() {
 		fail(service.ListenErrorCode(err), err)
 		return
 	}
+	ln = ownports.Track(ln)
 	// WriteTimeout 为 0：等待类工具的响应可能要两分钟才写出。
 	e.srv = &http.Server{Handler: endpointHandler(token, e.handler), ReadHeaderTimeout: 10 * time.Second}
 	e.ln, e.tok = ln, token

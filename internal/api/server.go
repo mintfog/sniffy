@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/service"
 )
@@ -97,6 +98,7 @@ func (s *Server) Listen() error {
 	if err != nil {
 		return err
 	}
+	ln = ownports.Track(ln)
 	listener, tlsConf := net.Listener(ln), (*tls.Config)(nil)
 	if s.tlsCert != "" && s.tlsKey != "" {
 		cert, err := tls.LoadX509KeyPair(s.tlsCert, s.tlsKey)

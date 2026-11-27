@@ -26,6 +26,9 @@ type RequestSpec struct {
 	// ViaPipeline 决定这次请求是否经过插件、重写规则与断点。
 	// HTTP/SSE 包括请求、响应及 SSE 数据消息钩子；WebSocket 仅包括消息钩子，握手不经过管道。
 	ViaPipeline bool `json:"viaPipeline"`
+	// SentBy 是替谁发的请求，经 MCP 发的形如 mcp:Claude Code；非空时不发往 Sniffy 自己的监听端口，也不发带着 Sniffy 自己 token 的请求。
+	// 只由后端设置，界面的请求不能带。
+	SentBy string `json:"-"`
 }
 
 // SpecKind 取值:构造器要按哪种模式收发。

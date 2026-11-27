@@ -151,10 +151,17 @@ func (s *Service) emit(t core.EventType, payload any) {
 func (s *Service) IsRecording() bool { return s.recording.Load() }
 
 // StartRecording 开始录制。
-func (s *Service) StartRecording() { s.recording.Store(true) }
+func (s *Service) StartRecording() { s.setRecording(true) }
 
 // StopRecording 停止录制。
-func (s *Service) StopRecording() { s.recording.Store(false) }
+func (s *Service) StopRecording() { s.setRecording(false) }
+
+// setRecording 在开关真的变了时通知界面：开关也可能经管理 API 或 MCP 改动。
+func (s *Service) setRecording(on bool) {
+	if s.recording.CompareAndSwap(!on, on) {
+		s.emit(core.EventRecordingChanged, on)
+	}
+}
 
 // ---- Flow 记录(由内置 CaptureInterceptor 调用) ----
 
@@ -428,6 +435,7 @@ func (s *Service) ClearSessions() {
 	s.ws.clear()
 	s.stream.clear()
 	s.agentTexts.drop(nil)
+	s.emit(core.EventSessionsCleared, nil)
 }
 
 // ---- WebSocket 会话 ----

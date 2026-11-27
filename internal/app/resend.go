@@ -22,6 +22,7 @@ import (
 
 	"github.com/mintfog/sniffy/ca"
 	"github.com/mintfog/sniffy/internal/flow"
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/internal/truststore"
 )
 
@@ -159,8 +160,14 @@ func (a *App) SendRequest(spec flow.RequestSpec) (string, error) {
 		nf.Metadata["resentFrom"] = spec.FromID
 	}
 
+	base := context.Background()
+	if spec.SentBy != "" {
+		nf.Tags = append(nf.Tags, "mcp")
+		nf.Metadata["sentBy"] = spec.SentBy
+		base = ownports.WithGuard(base)
+	}
 	// 在异步发送前登记，保证返回 ID 后即可取消等待响应头的请求。
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(base)
 	a.outStreams.add(nf.ID, cancel)
 	switch spec.Kind {
 	case flow.SpecKindSSE:

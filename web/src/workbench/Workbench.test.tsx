@@ -719,3 +719,18 @@ test('套用已保存的筛选替换芯片与搜索条件，并展开搜索行',
   expect(screen.getAllByText('/b.json').length).toBeGreaterThan(0)
   usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
 })
+
+test('录制开关与清空在别处发生时，工作台跟着后端的事件更新', async () => {
+  render(<Workbench />)
+  await waitFor(() => expect(useAppStore.getState().isRecording).toBe(true))
+  emitTraffic('recording_changed', false)
+  expect(useAppStore.getState().isRecording).toBe(false)
+  emitTraffic('recording_changed', true)
+  expect(useAppStore.getState().isRecording).toBe(true)
+
+  emitTraffic('flow_started', httpSession('a'))
+  expect(useAppStore.getState().sessions).toHaveLength(1)
+  emitTraffic('sessions_cleared', null)
+  expect(useAppStore.getState().sessions).toHaveLength(0)
+  expect(wails.call).not.toHaveBeenCalledWith(bridgeName('ClearSessions'))
+})

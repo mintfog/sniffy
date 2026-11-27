@@ -6,8 +6,12 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/mintfog/sniffy/internal/mcp"
 	"github.com/mintfog/sniffy/internal/mcp/socketpath"
+	"github.com/mintfog/sniffy/internal/platform"
 	"github.com/mintfog/sniffy/internal/service"
 	"github.com/mintfog/sniffy/internal/version"
 )
@@ -20,11 +24,24 @@ func MCPAccess(c service.AppConfig) mcp.Access {
 // NewMCP 构造 headless 与桌面共用的 MCP 服务。根证书经 PublicCAFile 导出到缓存区，
 // 不让 Agent 接触存放私钥的证书目录。
 func (a *App) NewMCP(access mcp.Access) *mcp.Server {
-	opts := mcp.Options{Service: a.Service, Version: version.Get(), Access: access, CAFile: a.PublicCAFile, Plugins: a.Plugins}
+	opts := mcp.Options{
+		Service: a.Service, Version: version.Get(), Access: access, CAFile: a.PublicCAFile, Plugins: a.Plugins,
+		SendRequest: a.SendRequest, StopStream: a.StopStream, ExportDir: MCPExportDir,
+	}
 	if a.Pipeline != nil {
 		opts.Breakpoints = a.Pipeline.Breakpoints()
 	}
 	return mcp.New(opts)
+}
+
+// MCPExportDir 是 export_har 写文件的目录：下载目录下的 Sniffy 子目录，没有下载目录时在缓存区。
+func MCPExportDir() (string, error) {
+	base, err := platform.DownloadsDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, "Sniffy")
+	return dir, os.MkdirAll(dir, 0o700)
 }
 
 // ApplyMCPState 把设置用到运行中的 MCP 上。本机 HTTP 端点先于总开关配置，开启 MCP 时端点直接按新设置监听。

@@ -233,7 +233,9 @@ var agentErrorTexts = [][2]string{
 
 // agentErrorReasons 换掉 Go 错误中间包着的说明。
 var agentErrorReasons = strings.NewReplacer(flow.ErrTextProxyLoop,
-	"refused to connect to Sniffy's own proxy port; set this address as the proxy instead")
+	"refused to connect to Sniffy's own proxy port; set this address as the proxy instead",
+	flow.ErrTextOwnPort, "refused to connect to one of Sniffy's own listening ports, which send_request can't reach",
+	flow.ErrTextOwnToken, "refused to send Sniffy's own API token, which send_request can't use")
 
 // untranslatedErrorLabel 是没有翻译的中文错误前面的说明。
 const untranslatedErrorLabel = "untranslated error text, which may quote the server, the OS or an imported file: "

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mintfog/sniffy/internal/flow"
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/internal/service"
 )
 
@@ -219,6 +220,17 @@ func (r *composeStreamRecorder) snapshotLocked() *flow.StreamSession {
 	return &cp
 }
 
+// checkAgentRequest 拒绝替 AI 助手发、却带着 Sniffy 自己的 token 或发往自身端口的请求；界面构造的请求不查。
+func checkAgentRequest(ctx context.Context, r *flow.Request) error {
+	if !ownports.Guarded(ctx) {
+		return nil
+	}
+	if err := ownports.CheckToken(LoadAPIToken(), r); err != nil {
+		return err
+	}
+	return ownports.CheckURL(ctx, r.URL)
+}
+
 // runComposeRequest 按响应 Content-Type 选择增量事件读取或完整正文读取。
 func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, nf *flow.Flow, viaPipeline bool) {
 	defer cancel()
@@ -241,6 +253,13 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 		}
 	}
 
+	// 管道可能改了目标与头部，检查放在管道之后。
+	if err := checkAgentRequest(ctx, nf.Request); err != nil {
+		nf.State = flow.StateErrored
+		nf.Error = err.Error()
+		a.finishResend(nf)
+		return
+	}
 	req, err := http.NewRequestWithContext(ctx, nf.Request.Method, nf.Request.URL, bytes.NewReader(nf.Request.Body))
 	if err != nil {
 		nf.State = flow.StateErrored

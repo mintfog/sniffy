@@ -28,6 +28,8 @@ const (
 	EventMCPState           EventType = "mcp_state"           // MCP 接入状态变了，载荷是修订号
 	EventRulesChanged       EventType = "rules_changed"       // 拦截规则增删改或到期，界面重新查询
 	EventPluginsChanged     EventType = "plugins_changed"     // 插件增删改或启停，界面重新查询
+	EventRecordingChanged   EventType = "recording_changed"   // 录制开关变了，载荷是新状态
+	EventSessionsCleared    EventType = "sessions_cleared"    // 会话被清空，界面清掉本地列表
 )
 
 // Event 是广播到事件总线上的一条消息。

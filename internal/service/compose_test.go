@@ -193,8 +193,8 @@ func TestComposeSeedMissingSession(t *testing.T) {
 // 因为抓包正暂停而只留下一条没有消息的空壳会话,构造器就等于失灵。
 func TestImportSessionsBypassRecording(t *testing.T) {
 	svc := newTestService(t)
-	rec := newEventRecorder(t, svc.Bus())
 	svc.StopRecording()
+	rec := newEventRecorder(t, svc.Bus())
 
 	svc.RecordStreamSession(&flow.StreamSession{ID: "rec-sse", Kind: flow.StreamSSE, Status: "open"}, nil)
 	svc.RecordWSSession(&flow.WSSession{ID: "rec-ws", URL: "wss://x/ws", Status: "open"}, nil)

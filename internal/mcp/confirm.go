@@ -51,3 +51,13 @@ func canConfirm(req *sdk.CallToolRequest) bool {
 	// 两种模式都没写时按规范当作支持表单。
 	return caps.Elicitation.Form != nil || caps.Elicitation.URL == nil
 }
+
+// confirmRequired 与 confirm 一样先问用户，只是客户端没法确认时不放行，返回 unconfirmable。
+func confirmRequired(req *sdk.CallToolRequest, message string, unconfirmable error) (*sdk.CallToolResult, error) {
+	if req != nil && req.Params != nil {
+		if _, answered := req.Params.InputResponses[confirmKey]; !answered && !canConfirm(req) {
+			return nil, unconfirmable
+		}
+	}
+	return confirm(req, message)
+}
