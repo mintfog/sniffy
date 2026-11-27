@@ -475,11 +475,13 @@ func (s *Server) waitForBreakpoint(ctx context.Context, _ *sdk.CallToolRequest, 
 	if in.TimeoutSeconds <= 0 {
 		timeout = defaultWaitSeconds * time.Second
 	}
+	// URL 过滤看的是脱敏后的 URL，与输出一致，凭据不能经它逐字试出来。
+	r := service.NewAgentRedactor(nil, false)
 	match := func(p *pipeline.BreakpointFlow) bool {
 		if in.BreakpointID != "" && p.RuleID != in.BreakpointID {
 			return false
 		}
-		return in.URL == "" || p.Request != nil && strings.Contains(p.Request.URL, in.URL)
+		return in.URL == "" || p.Request != nil && strings.Contains(r.URL(p.Request.URL), in.URL)
 	}
 	p, more := awaitPaused(ctx, s.svc.Bus(), bp, match, timeout)
 	if err := ctx.Err(); err != nil {

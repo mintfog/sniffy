@@ -371,6 +371,23 @@ func TestWaitForBreakpointFilters(t *testing.T) {
 	}
 }
 
+// TestWaitForBreakpointURLRedacted 按 URL 等待看的是脱敏后的 URL：凭据的前缀等不到，占位能等到。
+func TestWaitForBreakpointURLRedacted(t *testing.T) {
+	fx := newBreakpointFixture(t, Access{Modify: true})
+	cs := connect(t, fx.s, "")
+	addBreakpoint(t, cs, map[string]any{"url": "a.example.com"})
+	p := fx.sendRequest("https://a.example.com/x?access_token=wait-secret-7")
+	fx.waitPaused(t)
+	if text := mustCall(t, cs, "wait_for_breakpoint", map[string]any{"url": "access_token=wait-sec", "timeoutSeconds": 1}); strings.Contains(text, "Paused flow") {
+		t.Errorf("凭据的前缀不应匹配:\n%s", text)
+	}
+	if text := mustCall(t, cs, "wait_for_breakpoint", map[string]any{"url": "access_token=[REDACTED", "timeoutSeconds": 1}); !strings.Contains(text, "Paused flow "+p.f.ID) {
+		t.Errorf("占位应匹配:\n%s", text)
+	}
+	mustCall(t, cs, "resolve_breakpoint", map[string]any{"id": p.f.ID, "action": "continue"})
+	p.finished(t)
+}
+
 // TestBreakpointAuditRedacts 审计里的 URL 与头值脱敏，正文只记长度。
 func TestBreakpointAuditRedacts(t *testing.T) {
 	fx := newBreakpointFixture(t, Access{Modify: true})

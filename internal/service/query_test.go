@@ -541,12 +541,12 @@ func TestQuerySessionsSortedSkipsInProgress(t *testing.T) {
 func TestQuerySessionsHeaderFirstValueOnly(t *testing.T) {
 	s := newTestService(t)
 	putCompleted(s, "x", time.Now(), func(f *flow.Flow) {
-		f.Response = &flow.Response{Status: 200, Header: map[string][]string{"Set-Cookie": {"a=1", "sid=secret"}}}
+		f.Response = &flow.Response{Status: 200, Header: map[string][]string{"Vary": {"Accept", "Origin"}}}
 	})
-	if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "resHeader", Op: "contains", Value: "sid="}}}); len(got) != 0 {
+	if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "resHeader", Op: "contains", Value: "origin"}}}); len(got) != 0 {
 		t.Fatalf("第二个值不参与匹配：%v", got)
 	}
-	if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "resHeader", Op: "equals", Value: "set-cookie: a=1"}}}); len(got) != 1 {
+	if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{{Field: "resHeader", Op: "equals", Value: "vary: accept"}}}); len(got) != 1 {
 		t.Fatalf("首值应命中：%v", got)
 	}
 }
@@ -1071,5 +1071,52 @@ func TestSessionCounts(t *testing.T) {
 	want := SessionCounts{HTTP: 2, HTTPCapacity: 7, WebSocket: 1, WebSocketCapacity: 2000, StreamCapacity: 2000}
 	if got := s.SessionCounts(); got != want {
 		t.Errorf("SessionCounts() = %+v", got)
+	}
+}
+
+// 条件匹配的是 Agent 读到的脱敏样子：凭据的前缀、全文都试不出来，非敏感的部分照常命中。
+func TestQueryMatchesRedactedView(t *testing.T) {
+	s := newTestService(t)
+	putCompleted(s, "x", time.Now(), func(f *flow.Flow) {
+		f.Request.URL = "https://api.example.com/v1/items?access_token=SECRETTOKEN&page=2"
+		f.Request.Header = map[string][]string{"Authorization": {"Bearer SECRETTOKEN"}, "Content-Type": {"application/json"}}
+		f.Request.Body = []byte(`{"password":"SECRETTOKEN","user":"ann"}`)
+		f.Error = "dial https://u:SECRETTOKEN@api.example.com/: refused"
+	})
+	// 声明为 JSON 却解析不了的正文，Agent 读不到原文，搜索也不能看原文。
+	putCompleted(s, "broken", time.Now(), func(f *flow.Flow) {
+		f.Request.Header = map[string][]string{"Content-Type": {"application/json"}}
+		f.Request.Body = []byte(`{"password":"SECRETTOKEN"`)
+	})
+	s.ws.put(&flow.WSSession{ID: "w", URL: "wss://a.example/ws?token=SECRETTOKEN", Status: "closed", StartTime: time.Now()})
+	for _, field := range []string{"all", "url", "path", "reqHeader", "reqBody", "error"} {
+		for _, c := range []QueryCondition{
+			{Field: field, Op: "contains", Value: "SECRETTOKEN"},
+			{Field: field, Op: "regex", Value: "SECRETT"},
+		} {
+			if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{c}}); len(got) != 0 {
+				t.Errorf("%s %s %q 不应命中凭据：%v", field, c.Op, c.Value, got)
+			}
+		}
+	}
+	for _, c := range []QueryCondition{
+		{Field: "url", Op: "contains", Value: "page=2"},
+		{Field: "path", Op: "contains", Value: "access_token=[REDACTED"},
+		{Field: "reqHeader", Op: "contains", Value: "authorization: Bearer [REDACTED"},
+		{Field: "reqBody", Op: "contains", Value: `"user":"ann"`},
+		{Field: "error", Op: "contains", Value: "refused"},
+	} {
+		if got := queryIDs(t, s, SessionQuery{Conditions: []QueryCondition{c}}); len(got) != 1 {
+			t.Errorf("%s %q 应命中：%v", c.Field, c.Value, got)
+		}
+	}
+	for _, field := range []string{"all", "url", "path"} {
+		res, err := s.QueryWSSessions(SessionQuery{Conditions: []QueryCondition{{Field: field, Op: "contains", Value: "SECRETT"}}})
+		if err != nil || len(res.Rows) != 0 {
+			t.Errorf("WebSocket %s 不应命中凭据：%+v %v", field, res.Rows, err)
+		}
+	}
+	if res, err := s.QueryWSSessions(SessionQuery{Conditions: []QueryCondition{{Field: "path", Op: "contains", Value: "/ws?token="}}}); err != nil || len(res.Rows) != 1 {
+		t.Errorf("WebSocket 路径应命中：%+v %v", res.Rows, err)
 	}
 }

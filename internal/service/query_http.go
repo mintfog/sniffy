@@ -36,7 +36,8 @@ type SessionRow struct {
 }
 
 // httpView 是一条 HTTP 会话参与匹配的字段。已完成的会话取自 Flow；进行中的会话只取
-// 已发布的快照，不读正文（stableView 的约定）。
+// 已发布的快照，不读正文（stableView 的约定）。条件匹配的是 Agent 读到的样子：URL、头部、
+// 错误与结构化正文先脱敏，凭据不能经搜索逐字试出来。
 type httpView struct {
 	id, method, rawURL, host, reqPath, protocol string
 	clientIP, errText, process                  string
@@ -52,8 +53,12 @@ type httpView struct {
 	at                                          time.Time
 	durationMs, size                            int64
 
+	f     *flow.Flow // 只有取自 Flow 的会话有，读正文时用
+	red   *AgentRedactor
+	texts *agentTextCache
+
 	// 以下按需计算，同一条会话被多个条件引用时只算一次。
-	path               lazy[string]
+	path, shownURL     lazy[string]
 	reqLines, resLines lazy[[]string]
 	reqText, resText   lazy[[]byte]
 }
@@ -97,6 +102,8 @@ func newHTTPViewFromFlow(f *flow.Flow) *httpView {
 		durationMs: f.Timing.DurationMs,
 		executions: f.Executions,
 		biz:        f.Biz,
+		f:          f,
+		red:        NewAgentRedactor(nil, false),
 	}
 	if r := f.Request; r != nil {
 		v.method, v.rawURL, v.host, v.reqPath = r.Method, r.URL, r.Host, r.Path
@@ -134,6 +141,7 @@ func newHTTPViewFromSnapshot(f *flow.Flow, d HTTPSessionDTO) *httpView {
 		biz:        d.Biz,
 		durationMs: d.Duration,
 		process:    d.ProcessName,
+		red:        NewAgentRedactor(nil, false),
 	}
 	v.at, _ = time.Parse(time.RFC3339Nano, d.Request.Timestamp)
 	if r := d.Response; r != nil {
@@ -158,34 +166,70 @@ func unflattenHeaders(h map[string]string) map[string][]string {
 	return out
 }
 
-// headerLines 把每个头渲染成「名: 值」一行。与界面一致只取首值：界面的会话 DTO 每个头只带首值。
-func headerLines(h map[string][]string) []string {
+// headerLines 把每个头渲染成「名: 值」一行，值经 r 脱敏。与界面一致只取首值：界面的会话 DTO 每个头只带首值。
+func headerLines(h map[string][]string, r *AgentRedactor) []string {
 	out := make([]string, 0, len(h))
 	for k, vs := range h {
 		if len(vs) > 0 {
-			out = append(out, k+": "+latin1(vs[0]))
+			out = append(out, k+": "+r.Header(k, latin1(vs[0])))
 		}
 	}
 	return out
 }
 
 func (v *httpView) requestLines() []string {
-	return v.reqLines.get(func() []string { return headerLines(v.reqHeader) })
+	return v.reqLines.get(func() []string { return headerLines(v.reqHeader, v.red) })
 }
 
 func (v *httpView) responseLines() []string {
-	return v.resLines.get(func() []string { return headerLines(v.resHeader) })
+	return v.resLines.get(func() []string { return headerLines(v.resHeader, v.red) })
 }
 
 func (v *httpView) requestText(st *scanState) []byte {
-	return v.reqText.get(func() []byte { return searchableBody(v.reqBody, st) })
+	return v.reqText.get(func() []byte { return v.shownBody(v.reqBody, BodySideRequest, st) })
 }
 
 func (v *httpView) responseText(st *scanState) []byte {
-	return v.resText.get(func() []byte { return searchableBody(v.resBody, st) })
+	return v.resText.get(func() []byte { return v.shownBody(v.resBody, BodySideResponse, st) })
+}
+
+// shownBody 是参与匹配的正文：searchableBody 取的前段，结构化正文换成 Agent 读到的脱敏文本。
+// 结构化正文要整段解析，未计入的部分也记进扫描预算；无法脱敏而扣下的正文不参与匹配。
+func (v *httpView) shownBody(raw []byte, side string, st *scanState) []byte {
+	text := searchableBody(raw, st)
+	if text == nil || v.f == nil {
+		return nil
+	}
+	b := responseBody(v.f.Response)
+	if side == BodySideRequest {
+		b = requestBody(v.f)
+	}
+	b.cacheTexts(v.texts, v.f, side)
+	info, err := classifyBody(b)
+	if err != nil {
+		return nil
+	}
+	if info.class != bodyStructured {
+		return text
+	}
+	src, err := b.openText(info, v.red)
+	if err != nil {
+		return nil
+	}
+	defer src.close()
+	st.bodyBytes += max(src.size-int64(len(text)), 0)
+	shown, _, _, err := src.readChunk(0, st.budget.BodyBytesPerBody)
+	if err != nil {
+		return nil
+	}
+	return []byte(shown)
 }
 
 func (v *httpView) rowPath() string { return v.path.get(v.computePath) }
+
+func (v *httpView) agentURL() string {
+	return v.shownURL.get(func() string { return v.red.URL(v.rawURL) })
+}
 
 func (v *httpView) computePath() string {
 	u, err := url.Parse(v.rawURL)
@@ -222,14 +266,14 @@ func (v *httpView) resContentType() string { return firstHeaderValue(v.resHeader
 var httpFields = map[string]fieldMatcher[*httpView]{
 	"all": func(v *httpView, m *textMatcher, _ *scanState) bool {
 		// 与界面一致，「全部」不含正文。
-		return hitText(v.rawURL, m) || hitText(v.host, m) || hitText(v.method, m) ||
+		return hitText(v.agentURL(), m) || hitText(v.host, m) || hitText(v.method, m) ||
 			hitText(v.statusText(), m) || v.biz != nil && (hitText(v.biz.Code, m) || hitText(v.biz.Message, m)) ||
 			hitText(v.process, m) || hitText(v.resContentType(), m) ||
 			hitAnyText(v.requestLines(), m) || hitAnyText(v.responseLines(), m)
 	},
-	"url":    func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.rawURL, m) },
+	"url":    func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.agentURL(), m) },
 	"host":   func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.host, m) },
-	"path":   func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.rowPath(), m) },
+	"path":   func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.red.URL(v.rowPath()), m) },
 	"method": func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.method, m) },
 	"status": func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.statusText(), m) },
 	"bizCode": func(v *httpView, m *textMatcher, _ *scanState) bool {
@@ -256,7 +300,9 @@ var httpFields = map[string]fieldMatcher[*httpView]{
 		}
 		return false
 	},
-	"error": func(v *httpView, m *textMatcher, _ *scanState) bool { return hitText(v.errText, m) },
+	"error": func(v *httpView, m *textMatcher, _ *scanState) bool {
+		return hitText(v.red.ErrorText(v.errText, v.rawURL), m)
+	},
 }
 
 // 快捷筛选的取值。
@@ -556,10 +602,14 @@ func (s *Service) httpQuery(q SessionQuery) (querySource[*httpView, SessionRow],
 		if !ok {
 			return nil, false
 		}
+		var v *httpView
 		if pending {
-			return newHTTPViewFromSnapshot(f, snap), true
+			v = newHTTPViewFromSnapshot(f, snap)
+		} else {
+			v = newHTTPViewFromFlow(f)
 		}
-		return newHTTPViewFromFlow(f), true
+		v.texts = s.agentTexts
+		return v, true
 	}
 	match := func(v *httpView, st *scanState) bool {
 		return v.passFilters(q.Filters) && (pred == nil || pred(v, st))

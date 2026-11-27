@@ -30,10 +30,11 @@ type MessageSessionRow struct {
 }
 
 // messageView 是 WebSocket 与流式会话共用的匹配视图。存储里的会话是录制端发布的快照，可直接读。
+// url 与 path 是脱敏后的，与 Agent 读到的一致。
 type messageView struct {
-	row  MessageSessionRow
-	host string
-	path string
+	row       MessageSessionRow
+	host      string
+	url, path string
 }
 
 func (v *messageView) itemID() string       { return v.row.ID }
@@ -50,7 +51,8 @@ func (v *messageView) sortKey(sort string) int64 {
 }
 
 func newMessageView(r MessageSessionRow) *messageView {
-	v := &messageView{row: r, path: "/"}
+	red := NewAgentRedactor(nil, false)
+	v := &messageView{row: r, url: red.URL(r.URL), path: "/"}
 	if u, err := url.Parse(r.URL); err == nil {
 		v.host = u.Host
 		if p := u.EscapedPath(); p != "" {
@@ -60,6 +62,7 @@ func newMessageView(r MessageSessionRow) *messageView {
 			v.path += "?" + u.RawQuery
 		}
 	}
+	v.path = red.URL(v.path)
 	return v
 }
 
@@ -103,10 +106,10 @@ func (v *messageView) statusCode() string {
 // messageFields 与界面的 WebSocket 行一致：「全部」覆盖 URL、主机、方法与进程。
 var messageFields = map[string]fieldMatcher[*messageView]{
 	"all": func(v *messageView, m *textMatcher, _ *scanState) bool {
-		return hitText(v.row.URL, m) || hitText(v.host, m) || hitText(v.method(), m) ||
+		return hitText(v.url, m) || hitText(v.host, m) || hitText(v.method(), m) ||
 			hitText(v.statusCode(), m) || hitText(v.row.Process, m)
 	},
-	"url":     func(v *messageView, m *textMatcher, _ *scanState) bool { return hitText(v.row.URL, m) },
+	"url":     func(v *messageView, m *textMatcher, _ *scanState) bool { return hitText(v.url, m) },
 	"host":    func(v *messageView, m *textMatcher, _ *scanState) bool { return hitText(v.host, m) },
 	"path":    func(v *messageView, m *textMatcher, _ *scanState) bool { return hitText(v.path, m) },
 	"method":  func(v *messageView, m *textMatcher, _ *scanState) bool { return hitText(v.method(), m) },

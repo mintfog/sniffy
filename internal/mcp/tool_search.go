@@ -61,6 +61,7 @@ var searchSessionsTool = &sdk.Tool{
 	Title: "Search captured sessions",
 	Description: "Find captured HTTP, WebSocket or streaming sessions by conditions and quick filters, newest first by default. " +
 		"Rows give id, time, method, redacted URL (cut at 200 characters), status, duration, size, MIME, process, flags and the rules or plugins that ran. " +
+		"Conditions match sessions as you are shown them: credentials only in their redacted form. " +
 		"Pass nextCursor back as cursor for the next page. Body conditions scan at most 256 KiB per body and 64 MiB or 2 seconds per call; " +
 		"incomplete means the budget ran out and the cursor continues the scan. WebSocket and stream sessions support the url, host, path, method, status, process and all fields " +
 		"and the since, until, process and pending filters.",
