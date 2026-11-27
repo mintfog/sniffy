@@ -1213,3 +1213,30 @@ func TestQueryBodyUnchangedByRedaction(t *testing.T) {
 		}
 	}
 }
+
+// 凭据里有没有条件的内容，不能改变扫描花的预算：否则 scanned 与耗时可以拿来逐字试出凭据。
+func TestQueryBodyCostIndependentOfSecret(t *testing.T) {
+	s := newTestService(t)
+	for i := range 40 {
+		putCompleted(s, fmt.Sprintf("s%02d", i), time.Now(), func(f *flow.Flow) {
+			f.Request.Header = map[string][]string{"Content-Type": {"application/json"}}
+			f.Request.Body = []byte(`{"access_token":"sk-LIVE-9f8e7d","items":"` + strings.Repeat("x", 200) + `"}`)
+		})
+	}
+	scanned := func(guess string) int {
+		res, err := s.QuerySessions(SessionQuery{
+			Conditions: []QueryCondition{{Field: "reqBody", Op: "contains", Value: guess}},
+			Budget:     ScanBudget{TotalBodyBytes: 4000},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Rows) != 0 || !res.Incomplete {
+			t.Fatalf("%q：应无结果且预算耗尽：%+v", guess, res)
+		}
+		return res.Scanned
+	}
+	if hit, miss := scanned("sk-LIVE-9"), scanned("sk-LIVE-0"); hit != miss {
+		t.Errorf("猜中与猜错扫过的会话数不同：%d 与 %d", hit, miss)
+	}
+}

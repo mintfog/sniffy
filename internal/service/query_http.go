@@ -237,38 +237,19 @@ func (v *httpView) prepareBody(bv *bodyView, raw []byte, side string, st *scanSt
 	}
 }
 
-// bodyHit 判断一侧正文是否命中。结构化正文要整段解析才能脱敏，原文不命中且能断定脱敏后也不命中时省去解析。
+// bodyHit 判断一侧正文是否命中。结构化正文先换成脱敏后的文本再匹配。
+// 是否整段解析只看正文里看得到的部分（键名、转义、能否解析），不看条件在原文里是否命中：
+// 否则耗时与扫描预算会随凭据的内容变化，条件仍能借此逐字试出凭据。
 func (v *httpView) bodyHit(side string, m *textMatcher, st *scanState) bool {
 	bv := v.bodySide(side, st)
 	if bv.text == nil {
 		return false
 	}
-	if bv.body != nil && !bv.shown.done && bv.rawMissDecides(m) && !m.matchBytes(bv.text) {
-		return false
-	}
 	return hitBody(v.shownText(bv, st), m)
 }
 
-// rawMissDecides 报告原始正文不命中时能否断定脱敏后的文本也不命中。
-// 脱敏只把敏感值整段换成占位值（JSON 里是 "[REDACTED len=N #hex]"，表单里不带引号），其余字节原样保留；
-// 不含引号与方括号、又含占位值以外字符的字面量，既跨不进占位值，也不会整个落在占位值里，只能出现在原样保留的部分。
-// 匹配的是截取后的前段，截断处可能造出等于与结尾于的命中，所以只用于包含与开头于；
-// 只取了前段、要转码或带 BOM 的正文与原文不再逐段对应，也不用。
-func (bv *bodyView) rawMissDecides(m *textMatcher) bool {
-	if m.op != "contains" && m.op != "startsWith" {
-		return false
-	}
-	if !bv.full || bv.info.enc != nil || bytes.HasPrefix(bv.text, []byte(byteOrderMark)) {
-		return false
-	}
-	if bytes.ContainsAny(m.lower, `"[]`) {
-		return false
-	}
-	return bytes.IndexFunc(m.lower, func(r rune) bool { return !strings.ContainsRune(placeholderChars, r) }) >= 0
-}
-
 // unchangedByRedaction 报告整段 JSON 正文脱敏后是否与原文相同：合法、不含转义、没有一个键需要脱敏。
-// 这时不必按记号逐个解析，正则等任何条件都可以直接看原文。没有反斜杠时引号只出现在字符串两端，
+// 这时不必按记号逐个解析，任何条件都可以直接看原文；这个判断不看凭据的值，有敏感键时一律走完整脱敏。没有反斜杠时引号只出现在字符串两端，
 // 后面跟冒号的字符串就是键，字面就是解码后的键名。多段 JSON、带 BOM 的（json.Valid 不认）、要转码或只取了前段的正文仍走完整脱敏。
 func (bv *bodyView) unchangedByRedaction(r *AgentRedactor) bool {
 	if r.z == nil || !bv.info.json || !bv.full || bv.info.enc != nil {
@@ -311,9 +292,6 @@ func followedByColon(rest []byte) bool {
 	}
 	return false
 }
-
-// placeholderChars 是小写后的占位值 [REDACTED len=N #hex] 里可能出现的字符。
-const placeholderChars = "[]redactln= #0123456789abcdef"
 
 // shownText 是参与匹配的正文：结构化正文换成 Agent 读到的脱敏文本，其余是 searchableBody 取的前段。
 // 结构化正文要整段解析，未计入的部分也记进扫描预算；无法脱敏而扣下的正文不参与匹配。
