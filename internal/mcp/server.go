@@ -28,7 +28,7 @@ Typical flow: get_status shows the proxy address and how to route a command thro
 
 To see what a command or app sends, call wait_for_sessions, then run it. summarize_traffic maps endpoints and finds slow or failing ones; compare_sessions shows why one request works and another fails; get_messages reads WebSocket and stream messages and rebuilds LLM responses from SSE; list_rules and get_plugins show what is rewriting traffic; test_plugin tries plugin code on a captured session without touching live traffic.
 
-When the user has allowed changes, create_rule, update_rule and delete_rule manage intercept rules that take effect on live traffic at once. Try a rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. Rules the user made in Sniffy stay read-only unless the user allowed otherwise.`
+When the user has allowed changes, create_rule, update_rule and delete_rule manage intercept rules that take effect on live traffic at once. Try a rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. create_plugin, update_plugin and delete_plugin manage JS plugins the same way; try the source with test_plugin first. New plugins start disabled. Rules and plugins the user made in Sniffy stay read-only unless the user allowed otherwise.`
 
 // Access 是用户授予 MCP 的权限。读取档随 MCP 开启，修改档与发请求档另开；
 // 只能在 Sniffy 的设置或启动参数里改，不经 MCP 改。
@@ -204,5 +204,8 @@ func (s *Server) modifyTools() []toolDef {
 		defineAudited(s, tierModify, createRuleTool, s.createRule),
 		defineAudited(s, tierModify, updateRuleTool, s.updateRule),
 		defineAudited(s, tierModify, deleteRuleTool, s.deleteRule),
+		defineAudited(s, tierModify, createPluginTool, s.createPlugin),
+		defineAudited(s, tierModify, updatePluginTool, s.updatePlugin),
+		defineAudited(s, tierModify, deletePluginTool, s.deletePlugin),
 	}
 }

@@ -9,7 +9,7 @@ import { PluginEditor } from './editor'
 import { PLUGIN_TEMPLATES, type PluginTemplate } from './templates'
 import { LOG_TONE, type LogEntry, type Plugin, type SettingField } from './model'
 
-export function ScriptPanel({ plugin, onDirtyChange }: { plugin: Plugin; onDirtyChange?: (dirty: boolean) => void }) {
+export function ScriptPanel({ plugin, refresh = 0, onDirtyChange }: { plugin: Plugin; refresh?: number; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation()
   const [source, setSource] = useState('')
   const [savedSource, setSavedSource] = useState('')
@@ -39,6 +39,27 @@ export function ScriptPanel({ plugin, onDirtyChange }: { plugin: Plugin; onDirty
       alive = false
     }
   }, [plugin.id])
+
+  // 插件在别处改动后 refresh 会变：没有未保存的编辑时换成磁盘上的源码；内容相同时编辑器不动，光标与撤销栈都在。
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const seenRefresh = useRef(refresh)
+  useEffect(() => {
+    if (refresh === seenRefresh.current) return
+    seenRefresh.current = refresh
+    let alive = true
+    Bridge.getPluginSource(plugin.id)
+      .then((s) => {
+        if (!alive || dirtyRef.current) return
+        setLoadError(null)
+        setSource(s ?? '')
+        setSavedSource(s ?? '')
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [refresh, plugin.id])
 
   const onEdit = (v: string) => {
     editedRef.current = true

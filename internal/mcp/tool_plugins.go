@@ -46,7 +46,7 @@ type pluginsInput struct {
 var getPluginsTool = &sdk.Tool{
 	Name:  "get_plugins",
 	Title: "List or read Sniffy plugins",
-	Description: "Without id, list the installed JS plugins: id, name, version, enabled, priority and load error. " +
+	Description: "Without id, list the installed JS plugins: id, name, version, enabled, priority, who created it through MCP and load error. " +
 		"With id, return the plugin's manifest, settings (credentials redacted), recent logs and source. " +
 		"get_reference with topic plugin_api describes the plugin API.",
 	InputSchema: mustSchema[pluginsInput](),
@@ -76,10 +76,10 @@ func renderPluginList(infos []plugin.Info) string {
 	fmt.Fprintf(&b, "%d plugins:\n", len(infos))
 	for _, p := range infos {
 		if p.Error != "" {
-			fmt.Fprintf(&b, "- %s: failed to load: %s\n", field(p.ID), field(p.Error))
+			fmt.Fprintf(&b, "- %s: failed to load%s: %s\n", field(p.ID), createdByText(p.CreatedBy), field(p.Error))
 			continue
 		}
-		fmt.Fprintf(&b, "- %s: %s %s, %s, priority %d\n", field(p.ID), field(p.Name), field(p.Version), enabledText(p.Enabled), p.Priority)
+		fmt.Fprintf(&b, "- %s: %s %s, %s, priority %d%s\n", field(p.ID), field(p.Name), field(p.Version), enabledText(p.Enabled), p.Priority, createdByText(p.CreatedBy))
 	}
 	return b.String()
 }
@@ -88,7 +88,7 @@ func renderPlugin(p plugin.Info, source string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "plugin %s\n", field(p.ID))
 	if p.Error != "" {
-		fmt.Fprintf(&b, "failed to load: %s\n", inline(p.Error))
+		fmt.Fprintf(&b, "failed to load%s: %s\n", createdByText(p.CreatedBy), inline(p.Error))
 		return b.String()
 	}
 	fmt.Fprintf(&b, "name: %s\nversion: %s\n", field(p.Name), field(p.Version))
@@ -97,12 +97,12 @@ func renderPlugin(p plugin.Info, source string) string {
 			b.WriteString(line + "\n")
 		}
 	}
-	fmt.Fprintf(&b, "%s, priority %d\n", enabledText(p.Enabled), p.Priority)
+	fmt.Fprintf(&b, "%s, priority %d%s\n", enabledText(p.Enabled), p.Priority, createdByText(p.CreatedBy))
 	if len(p.Whitelist) > 0 {
-		fmt.Fprintf(&b, "only hosts: %s\n", pluginHosts(p.Whitelist))
+		fmt.Fprintf(&b, "only URLs matching: %s\n", pluginPatterns(p.Whitelist))
 	}
 	if len(p.Blacklist) > 0 {
-		fmt.Fprintf(&b, "skips hosts: %s\n", pluginHosts(p.Blacklist))
+		fmt.Fprintf(&b, "skips URLs matching: %s\n", pluginPatterns(p.Blacklist))
 	}
 	if len(p.Settings) > 0 {
 		b.WriteString("\n# settings\n" + captured(settingsText(p.Settings)))
@@ -112,6 +112,14 @@ func renderPlugin(p plugin.Info, source string) string {
 	return b.String()
 }
 
+// createdByText 标出经 MCP 创建的插件；没有这一项的插件是用户自己装的。
+func createdByText(by string) string {
+	if by == "" {
+		return ""
+	}
+	return ", created by " + field(by)
+}
+
 func enabledText(on bool) string {
 	if on {
 		return "enabled"
@@ -119,8 +127,8 @@ func enabledText(on bool) string {
 	return "disabled"
 }
 
-func pluginHosts(hosts []string) string {
-	return inline(truncate(strings.Join(hosts, ", "), maxRuleValueChars))
+func pluginPatterns(patterns []string) string {
+	return inline(truncate(strings.Join(patterns, ", "), maxRuleValueChars))
 }
 
 // settingsText 按 JSON 字段脱敏插件设置：设置里常有 API Key。

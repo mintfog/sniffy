@@ -28,12 +28,14 @@ import (
 type pluginFixture struct {
 	mgr  *plugin.Manager
 	pipe *pipeline.Pipeline
+	dir  string
 }
 
 func newPluginFixture(t *testing.T) pluginFixture {
 	t.Helper()
 	pipe := pipeline.New(nil, nil)
-	mgr := plugin.NewManager(pipe, t.TempDir(), nil, nil)
+	dir := t.TempDir()
+	mgr := plugin.NewManager(pipe, dir, nil, nil)
 	t.Cleanup(mgr.Close)
 	_, err := mgr.CreatePlugin(map[string]any{
 		"id": "tagger", "name": "Tagger", "enabled": true,
@@ -42,7 +44,7 @@ func newPluginFixture(t *testing.T) pluginFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pluginFixture{mgr: mgr, pipe: pipe}
+	return pluginFixture{mgr: mgr, pipe: pipe, dir: dir}
 }
 
 func newPluginServer(t *testing.T, svc *service.Service, access Access, mgr *plugin.Manager) *Server {

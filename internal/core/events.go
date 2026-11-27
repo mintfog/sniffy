@@ -27,6 +27,7 @@ const (
 	EventTunState           EventType = "tun_state"           // 虚拟网卡的状态快照
 	EventMCPState           EventType = "mcp_state"           // MCP 接入状态变了，载荷是修订号
 	EventRulesChanged       EventType = "rules_changed"       // 拦截规则增删改或到期，界面重新查询
+	EventPluginsChanged     EventType = "plugins_changed"     // 插件增删改或启停，界面重新查询
 )
 
 // Event 是广播到事件总线上的一条消息。

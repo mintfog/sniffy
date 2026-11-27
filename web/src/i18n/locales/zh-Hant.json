@@ -892,7 +892,11 @@
       "script": "指令碼"
     },
     "title": "外掛",
-    "unnamed": "未命名外掛"
+    "unnamed": "未命名外掛",
+    "source": {
+      "badge": "MCP",
+      "by": "由 {{client}} 經 MCP 建立"
+    }
   },
   "proxyBar": {
     "breakpoints": "中斷點",

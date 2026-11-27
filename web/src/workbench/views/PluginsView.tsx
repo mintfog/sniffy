@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Events } from '@wailsio/runtime'
 import { AlertTriangle, Plus, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import { Bridge } from '@/lib/bridge'
+import { agentSource } from '../lib/rulesMap'
 import { Button, SegTabs, Toggle } from '../ui/controls'
 import { Chip, cx, Divider, EmptyState, IconButton } from '../ui/primitives'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -39,6 +40,8 @@ export function PluginsView() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null)
+  // 每收到一次 plugins_changed 加一；脚本面板据此对照磁盘上的源码。
+  const [revision, setRevision] = useState(0)
   // 日志控制台抽屉的折叠态与高度,持久化到 localStorage。
   const [logsOpen, setLogsOpen] = useState(() => {
     try {
@@ -91,6 +94,17 @@ export function PluginsView() {
     }
   }, [])
 
+  // 插件可能由 MCP 或别的窗口增删改：重新拉列表，脚本面板自行对照源码。
+  useEffect(() => {
+    const off = Events.On('plugins_changed', () => {
+      load()
+      setRevision((r) => r + 1)
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
+  }, [load])
+
   // 有未保存的脚本或配置改动时，关闭窗口 / 刷新前给出原生确认（切换插件另由 selectPlugin 守护）。
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -103,6 +117,14 @@ export function PluginsView() {
   }, [])
 
   const selected = plugins.find((p) => p.id === selectedId) ?? null
+  // 配置面板按清单内容取 key：内容在别处变了就以新值重建；有未保存的配置改动时保留本地内容。
+  const configPrint = selected
+    ? JSON.stringify([selected.name, selected.version, selected.author, selected.description, selected.priority, selected.whitelist, selected.blacklist, selected.settings, selected.settingsSchema])
+    : ''
+  const [configKey, setConfigKey] = useState(configPrint)
+  useEffect(() => {
+    if (!configDirtyRef.current) setConfigKey(configPrint)
+  }, [configPrint])
   const enabledCount = plugins.filter((p) => p.enabled).length
 
   const selectPlugin = (id: string) => {
@@ -235,6 +257,14 @@ export function PluginsView() {
                   <span className="flex items-baseline gap-1.5">
                     <span className="truncate">{p.name}</span>
                     {p.version && <span className="shrink-0 font-mono text-2xs text-fg-faint">v{p.version}</span>}
+                    {agentSource(p) !== null && (
+                      <span
+                        title={t('plugins.source.by', { client: agentSource(p) })}
+                        className="shrink-0 rounded bg-elevated px-1 text-[10px] leading-4 text-fg-muted"
+                      >
+                        {t('plugins.source.badge')}
+                      </span>
+                    )}
                   </span>
                 }
                 subtitle={p.error ? t('plugins.failed') : p.description}
@@ -287,10 +317,10 @@ export function PluginsView() {
               {/* 代码/配置常驻挂载、按页签切显隐:切页签不丢未保存的编辑与撤销栈。 */}
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <div className={cx('flex min-h-0 flex-1 flex-col', tab !== 'code' && 'hidden')}>
-                  <ScriptPanel key={`s-${selected.id}`} plugin={selected} onDirtyChange={(d) => (scriptDirtyRef.current = d)} />
+                  <ScriptPanel key={`s-${selected.id}`} plugin={selected} refresh={revision} onDirtyChange={(d) => (scriptDirtyRef.current = d)} />
                 </div>
                 <div className={cx('flex min-h-0 flex-1 flex-col', tab !== 'config' && 'hidden')}>
-                  <ConfigPanel key={`c-${selected.id}`} plugin={selected} onSaved={load} onDirtyChange={(d) => (configDirtyRef.current = d)} />
+                  <ConfigPanel key={`c-${selected.id}-${configKey}`} plugin={selected} onSaved={load} onDirtyChange={(d) => (configDirtyRef.current = d)} />
                 </div>
               </div>
 

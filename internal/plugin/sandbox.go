@@ -57,7 +57,7 @@ func (m *Manager) Infos() []Info {
 		out = append(out, Info{Manifest: l.manifest, Enabled: l.plugin.Enabled()})
 	}
 	for name, errMsg := range m.failed {
-		out = append(out, Info{Manifest: Manifest{ID: name, Name: name}, Error: errMsg})
+		out = append(out, Info{Manifest: m.failedManifest(name), Error: errMsg})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -71,7 +71,7 @@ func (m *Manager) Detail(id string) (Info, string, error) {
 	m.mu.RUnlock()
 	switch {
 	case isFailed:
-		return Info{Manifest: Manifest{ID: id, Name: id}, Error: failed}, "", nil
+		return Info{Manifest: m.failedManifest(id), Error: failed}, "", nil
 	case !ok:
 		return Info{}, "", notFound(id)
 	}

@@ -892,7 +892,11 @@
       "script": "Script"
     },
     "title": "Plugins",
-    "unnamed": "Unnamed plugin"
+    "unnamed": "Unnamed plugin",
+    "source": {
+      "badge": "MCP",
+      "by": "Created by {{client}} via MCP"
+    }
   },
   "proxyBar": {
     "breakpoints": "Breakpoints",

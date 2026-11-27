@@ -37,6 +37,8 @@ export interface Plugin {
   settings?: Record<string, unknown>
   settingsSchema?: SettingField[]
   error?: string
+  /** 插件的来源，经 MCP 创建的形如 mcp:Claude Code，用户自己装的为空。 */
+  createdBy?: string
 }
 
 /** 单插件保留的实时日志条数上限（超出从头丢弃）。 */
@@ -70,6 +72,7 @@ export function toPlugin(m: Record<string, unknown>): Plugin {
     settings: (m.settings as Record<string, unknown>) ?? undefined,
     settingsSchema: Array.isArray(m.settingsSchema) ? (m.settingsSchema as SettingField[]) : undefined,
     error: m.error ? String(m.error) : undefined,
+    createdBy: m.createdBy ? String(m.createdBy) : undefined,
   }
 }
 

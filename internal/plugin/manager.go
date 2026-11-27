@@ -196,15 +196,17 @@ func (m *Manager) ListPlugins() []map[string]any {
 			"settings":       l.manifest.Settings,
 			"settingsSchema": l.manifest.SettingsSchema,
 			"logs":           l.plugin.Logs(),
+			"createdBy":      l.manifest.CreatedBy,
 		})
 	}
 	// 加载失败的插件也返回，并携带 error 字段。
 	for name, errMsg := range m.failed {
 		out = append(out, map[string]any{
-			"id":      name,
-			"name":    name,
-			"enabled": false,
-			"error":   errMsg,
+			"id":        name,
+			"name":      name,
+			"enabled":   false,
+			"error":     errMsg,
+			"createdBy": m.failedManifest(name).CreatedBy,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -217,13 +219,21 @@ func (m *Manager) ListPlugins() []map[string]any {
 func (m *Manager) EnablePlugin(id string, enabled bool) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	if err := m.setEnabled(id, enabled); err != nil {
+		return err
+	}
+	m.changed()
+	return nil
+}
+
+// setEnabled 在 mu 里改启停；manifest 落盘成功后再更新内存状态。
+func (m *Manager) setEnabled(id string, enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l, ok := m.plugins[id]
 	if !ok {
 		return notFound(id)
 	}
-	// manifest 落盘成功后再更新内存状态。
 	man := l.manifest
 	man.Enabled = enabled
 	if err := saveManifest(l.dir, man); err != nil {
@@ -277,6 +287,7 @@ func (m *Manager) SavePluginSource(id, source string) error {
 		return fmt.Errorf("写入入口脚本: %v", err)
 	}
 	m.swap(id, &loaded{manifest: man, dir: dir, plugin: np})
+	m.changed()
 	return nil
 }
 
@@ -344,6 +355,7 @@ func (m *Manager) CreatePlugin(meta map[string]any, source string) (map[string]a
 	delete(m.failed, man.ID)
 	m.mu.Unlock()
 	m.rebuildPipeline()
+	m.changed()
 	return manifestToMap(man), nil
 }
 
@@ -351,6 +363,11 @@ func (m *Manager) CreatePlugin(meta map[string]any, source string) (map[string]a
 func (m *Manager) DeletePlugin(id string) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
+	return m.deleteLocked(id)
+}
+
+// deleteLocked 是 DeletePlugin 的实现，要在 opMu 里调用。
+func (m *Manager) deleteLocked(id string) error {
 	m.mu.Lock()
 	l, ok := m.plugins[id]
 	if ok {
@@ -368,6 +385,7 @@ func (m *Manager) DeletePlugin(id string) error {
 	if ok {
 		// 实例摘表并关闭，随后重建管道。
 		l.plugin.Close()
+		defer m.changed()
 		defer m.rebuildPipeline()
 		if err := os.RemoveAll(l.dir); err != nil {
 			return fmt.Errorf("删除插件目录: %v", err)
@@ -382,6 +400,7 @@ func (m *Manager) DeletePlugin(id string) error {
 		m.mu.Lock()
 		delete(m.failed, id)
 		m.mu.Unlock()
+		m.changed()
 		return nil
 	}
 	return notFound(id)
@@ -428,6 +447,7 @@ func (m *Manager) UpdateManifest(id string, patch map[string]any) error {
 		return err
 	}
 	m.swap(id, &loaded{manifest: man, dir: l.dir, plugin: np})
+	m.changed()
 	return nil
 }
 
@@ -452,6 +472,19 @@ func (m *Manager) swap(id string, nl *loaded) {
 	m.plugins[id] = nl
 	m.mu.Unlock()
 	m.rebuildPipeline()
+}
+
+// changed 通知界面插件列表变了。MCP 与界面都能改插件，界面据此重新查询。
+// failedManifest 是加载失败的插件给出的清单：只有 id 与目录里清单记下的来源，清单读不出来时来源为空。
+func (m *Manager) failedManifest(id string) Manifest {
+	man, _ := loadManifest(filepath.Join(m.dir, id))
+	return Manifest{ID: id, Name: id, CreatedBy: man.CreatedBy}
+}
+
+func (m *Manager) changed() {
+	if m.emit != nil {
+		m.emit("plugins_changed", nil)
+	}
 }
 
 // Close 关闭所有插件。

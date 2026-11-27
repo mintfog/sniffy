@@ -892,7 +892,11 @@
       "script": "脚本"
     },
     "title": "插件",
-    "unnamed": "未命名插件"
+    "unnamed": "未命名插件",
+    "source": {
+      "badge": "MCP",
+      "by": "由 {{client}} 经 MCP 创建"
+    }
   },
   "proxyBar": {
     "breakpoints": "断点",
