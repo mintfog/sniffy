@@ -6,8 +6,10 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -79,4 +81,64 @@ func restrictTo(path string, trustees ...windows.TRUSTEE) error {
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		nil, nil, acl, nil)
+}
+
+// OwnedByCurrentUser 判断 path 的属主是不是当前用户。
+func OwnedByCurrentUser(path string) (bool, error) {
+	user, err := currentUserSID()
+	if err != nil {
+		return false, err
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false, err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return false, err
+	}
+	return owner.Equals(user), nil
+}
+
+// OwnerOnly 判断 path 是否只有当前用户能访问：DACL 受保护（不继承父目录的权限），允许访问的条目都授予
+// 当前用户。没有 DACL 等于人人可访问；认不出的条目类型按授予别人处理。
+func OwnerOnly(path string) (bool, error) {
+	user, err := currentUserSID()
+	if err != nil {
+		return false, err
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false, err
+	}
+	control, _, err := sd.Control()
+	if err != nil {
+		return false, err
+	}
+	if control&windows.SE_DACL_PROTECTED == 0 {
+		return false, nil
+	}
+	acl, _, err := sd.DACL()
+	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || acl == nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for i := range uint32(acl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			return false, err
+		}
+		switch ace.Header.AceType {
+		case windows.ACCESS_DENIED_ACE_TYPE:
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+			if !(*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user) {
+				return false, nil
+			}
+		default:
+			return false, nil
+		}
+	}
+	return true, nil
 }

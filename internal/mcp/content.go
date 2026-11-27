@@ -78,7 +78,7 @@ func inline(text string) string {
 var errRevealDisabled = errors.New("reveal is not allowed. The user can allow MCP to read credentials in Sniffy's settings, or start headless Sniffy with -mcp-reveal-secrets")
 
 func (s *Server) checkReveal(reveal bool) error {
-	if reveal && !s.currentAccess().Reveal {
+	if reveal && !s.Access().Reveal {
 		return errRevealDisabled
 	}
 	return nil

@@ -1,0 +1,269 @@
+// Copyright 2026 The mintfog Authors
+// SPDX-License-Identifier: Apache-2.0
+// Use of this source code is governed by an Apache 2.0
+// license that can be found in the LICENSE file.
+
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"maps"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mintfog/sniffy/internal/platform"
+)
+
+const (
+	// socketSessionLimit 是同时在线的 socket 会话上限，超出的连接直接关闭。
+	socketSessionLimit = 32
+	// socketCheckInterval 是检查 socket 文件是否还在的间隔：临时目录的定期清理（Windows 存储感知、
+	// macOS 的定期清理）可能删掉它，中继按固定路径连接，文件没了就全部失败。
+	socketCheckInterval = 10 * time.Second
+)
+
+// ErrSocketInUse 表示另一个 Sniffy 实例已在同一个 socket 上提供 MCP。
+var ErrSocketInUse = errors.New("MCP 已由另一个 Sniffy 实例提供")
+
+// SocketListener 在本机 socket 上监听，每个连接是一个 MCP 会话，按 stdio 的换行分隔 JSON 帧收发。
+type SocketListener struct {
+	srv  *Server
+	path string
+	done chan struct{}
+	wg   sync.WaitGroup
+
+	mu       sync.Mutex
+	ln       *net.UnixListener
+	file     os.FileInfo // 本实例创建的 socket 文件，关闭时只删它
+	sessions map[*sdk.ServerSession]struct{}
+	// repairFailed 表示上一次重建失败，失败持续期间只记一次日志。
+	repairFailed bool
+	closed       bool
+}
+
+// ListenSocket 在 path 上为 MCP 客户端监听。
+func (s *Server) ListenSocket(path string) (*SocketListener, error) {
+	ln, file, err := listenSocket(path)
+	if err != nil {
+		return nil, err
+	}
+	l := &SocketListener{
+		srv:      s,
+		path:     path,
+		done:     make(chan struct{}),
+		ln:       ln,
+		file:     file,
+		sessions: map[*sdk.ServerSession]struct{}{},
+	}
+	l.wg.Add(2)
+	go l.serve(ln)
+	go l.watch()
+	return l, nil
+}
+
+// listenSocket 在 path 上监听。path 上已有 socket 时先试连：有人应答说明另一个实例在服务，不抢占；
+// 连不上的是残留，删掉重建。
+func listenSocket(path string) (*net.UnixListener, os.FileInfo, error) {
+	if err := prepareSocketDir(filepath.Dir(path)); err != nil {
+		return nil, nil, err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+			_ = c.Close()
+			return nil, nil, ErrSocketInUse
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, nil, fmt.Errorf("删除残留的 MCP socket: %w", err)
+		}
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, nil, fmt.Errorf("监听 MCP socket: %w", err)
+	}
+	// 文件可能已被删掉、换成另一个实例的 socket，由 Close 核对后再删。
+	ln.SetUnlinkOnClose(false)
+	file, err := os.Lstat(path)
+	if err != nil {
+		_ = ln.Close()
+		return nil, nil, fmt.Errorf("读取 MCP socket: %w", err)
+	}
+	return ln, file, nil
+}
+
+// prepareSocketDir 建好 socket 所在的目录并只让当前用户访问。临时目录可能是共享目录：
+// 已存在的目录属主不是当前用户、或是链接时不在其中监听，否则别人能替换其中的 socket。
+func prepareSocketDir(dir string) error {
+	_, statErr := os.Lstat(dir)
+	created := errors.Is(statErr, fs.ErrNotExist)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("创建 MCP socket 目录: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("读取 MCP socket 目录: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s 不是目录，不在其中监听 MCP socket", dir)
+	}
+	owned, err := platform.OwnedByCurrentUser(dir)
+	if err != nil {
+		return fmt.Errorf("读取 MCP socket 目录的属主: %w", err)
+	}
+	if !owned {
+		return fmt.Errorf("目录 %s 的属主不是当前用户，不在其中监听 MCP socket", dir)
+	}
+	return restrictSocketDir(dir, created)
+}
+
+// restrictSocketDir 让目录只有当前用户能访问。Windows 不核对对端用户，靠的就是这道权限。本次新建的目录
+// 继承父目录的权限（Windows 上 TEMP 可能指向共享目录），直接收紧；已存在的目录不替用户改，它可能是经
+// SNIFFY_MCP_SOCKET 指定、另有用途的目录，权限过宽时不在其中监听。
+func restrictSocketDir(dir string, created bool) error {
+	if created {
+		if err := platform.RestrictToOwner(dir); err != nil {
+			return fmt.Errorf("收紧 MCP socket 目录的权限: %w", err)
+		}
+		return nil
+	}
+	only, err := platform.OwnerOnly(dir)
+	if err != nil {
+		return fmt.Errorf("读取 MCP socket 目录的权限: %w", err)
+	}
+	if !only {
+		return fmt.Errorf("别的用户也能访问目录 %s，只允许当前用户访问后才在其中监听 MCP socket", dir)
+	}
+	return nil
+}
+
+func (l *SocketListener) serve(ln *net.UnixListener) {
+	defer l.wg.Done()
+	for {
+		c, err := ln.AcceptUnix()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			log.Printf("MCP socket 接受连接失败: %v", err)
+			// 描述符耗尽之类的错误会立刻重现，稍等再试，免得空转。
+			select {
+			case <-l.done:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			continue
+		}
+		l.admit(c)
+	}
+}
+
+// admit 核对对端后为连接建立 MCP 会话。
+func (l *SocketListener) admit(c *net.UnixConn) {
+	pid, err := checkPeer(c)
+	if err != nil {
+		log.Printf("拒绝 MCP 连接: %v", err)
+		_ = c.Close()
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		_ = c.Close()
+		return
+	}
+	if len(l.sessions) >= socketSessionLimit {
+		log.Printf("MCP 会话已达上限 %d，关闭进程 %d 的连接", socketSessionLimit, pid)
+		_ = c.Close()
+		return
+	}
+	conn := newDrainConn(c)
+	ss, err := l.srv.sdk.Connect(context.Background(), &sdk.IOTransport{Reader: conn, Writer: conn}, nil)
+	if err != nil {
+		log.Printf("建立 MCP 会话失败: %v", err)
+		_ = c.Close()
+		return
+	}
+	l.sessions[ss] = struct{}{}
+	l.wg.Add(1)
+	go l.track(ss, conn, pid)
+}
+
+func (l *SocketListener) track(ss *sdk.ServerSession, c *drainConn, pid int) {
+	defer l.wg.Done()
+	log.Printf("MCP 客户端已连接（进程 %d）", pid)
+	_ = ss.Wait()
+	_ = c.Close()
+	l.mu.Lock()
+	delete(l.sessions, ss)
+	l.mu.Unlock()
+	log.Printf("MCP 客户端已断开（进程 %d）", pid)
+}
+
+func (l *SocketListener) watch() {
+	defer l.wg.Done()
+	t := time.NewTicker(socketCheckInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.done:
+			return
+		case <-t.C:
+			l.repair()
+		}
+	}
+}
+
+// repair 在 socket 文件不见了时原地重建，旧的监听随之关闭，已在的会话不受影响。
+func (l *SocketListener) repair() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	if _, err := os.Lstat(l.path); err == nil {
+		return
+	}
+	ln, file, err := listenSocket(l.path)
+	if err != nil {
+		if !l.repairFailed {
+			log.Printf("重建 MCP socket 失败: %v", err)
+		}
+		l.repairFailed = true
+		return
+	}
+	l.repairFailed = false
+	_ = l.ln.Close()
+	l.ln, l.file = ln, file
+	l.wg.Add(1)
+	go l.serve(ln)
+}
+
+// Close 停止监听并断开全部会话，可重复调用。
+func (l *SocketListener) Close() {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	l.closed = true
+	close(l.done)
+	_ = l.ln.Close()
+	if cur, err := os.Lstat(l.path); err == nil && os.SameFile(cur, l.file) {
+		_ = os.Remove(l.path)
+	}
+	sessions := slices.Collect(maps.Keys(l.sessions))
+	l.mu.Unlock()
+	for _, ss := range sessions {
+		_ = ss.Close()
+	}
+	l.wg.Wait()
+}

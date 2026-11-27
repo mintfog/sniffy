@@ -91,6 +91,12 @@ type AppConfig struct {
 	// 写入的已规范化，见 process.NormalizeAppEntries。
 	TunIncludeApps []string `json:"tunIncludeApps,omitempty"`
 	TunExcludeApps []string `json:"tunExcludeApps,omitempty"`
+	// MCPEnabled 开启 MCP 的读取档；MCPAllowModify、MCPAllowNetwork 另开修改档与发请求档，
+	// MCPRevealSecrets 允许读取类工具输出凭据原文。只能经设置或启动参数修改，MCP 工具不改它们。
+	MCPEnabled       bool `json:"mcpEnabled"`
+	MCPAllowModify   bool `json:"mcpAllowModify"`
+	MCPAllowNetwork  bool `json:"mcpAllowNetwork"`
+	MCPRevealSecrets bool `json:"mcpRevealSecrets"`
 	// Extra 保存前端可能附带的其它字段,原样回存。
 	Extra map[string]any `json:"-"`
 }
@@ -141,6 +147,10 @@ type ConfigView struct {
 	TunAppMode           string          `json:"tunAppMode,omitempty"`
 	TunIncludeApps       []string        `json:"tunIncludeApps,omitempty"`
 	TunExcludeApps       []string        `json:"tunExcludeApps,omitempty"`
+	MCPEnabled           bool            `json:"mcpEnabled"`
+	MCPAllowModify       bool            `json:"mcpAllowModify"`
+	MCPAllowNetwork      bool            `json:"mcpAllowNetwork"`
+	MCPRevealSecrets     bool            `json:"mcpRevealSecrets"`
 }
 
 // PublicConfig 返回不含代理密码的配置视图,供 IPC/API 使用。
@@ -178,6 +188,10 @@ func PublicConfig(c AppConfig) ConfigView {
 		TunAppMode:           c.TunAppMode,
 		TunIncludeApps:       slices.Clone(c.TunIncludeApps),
 		TunExcludeApps:       slices.Clone(c.TunExcludeApps),
+		MCPEnabled:           c.MCPEnabled,
+		MCPAllowModify:       c.MCPAllowModify,
+		MCPAllowNetwork:      c.MCPAllowNetwork,
+		MCPRevealSecrets:     c.MCPRevealSecrets,
 	}
 }
 
@@ -583,6 +597,18 @@ func (cs *configStore) update(patch map[string]any) AppConfig {
 	}
 	if apps, ok := stringListPatch(patch["tunExcludeApps"], process.NormalizeAppEntries); ok {
 		cs.cfg.TunExcludeApps = apps
+	}
+	if v, ok := patch["mcpEnabled"].(bool); ok {
+		cs.cfg.MCPEnabled = v
+	}
+	if v, ok := patch["mcpAllowModify"].(bool); ok {
+		cs.cfg.MCPAllowModify = v
+	}
+	if v, ok := patch["mcpAllowNetwork"].(bool); ok {
+		cs.cfg.MCPAllowNetwork = v
+	}
+	if v, ok := patch["mcpRevealSecrets"].(bool); ok {
+		cs.cfg.MCPRevealSecrets = v
 	}
 	normalizeUpstreamConfig(&cs.cfg)
 	cs.save()

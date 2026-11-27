@@ -130,7 +130,8 @@ func (s *Server) SetAccess(a Access) {
 	}
 }
 
-func (s *Server) currentAccess() Access {
+// Access 返回当前的权限。
+func (s *Server) Access() Access {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.access

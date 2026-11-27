@@ -42,7 +42,7 @@ func (s *Server) getStatus(_ context.Context, _ *sdk.CallToolRequest, _ noInput)
 	n := s.svc.SessionCounts()
 	fmt.Fprintf(&b, "sessions (each kind keeps only the newest, up to its capacity): %d of %d HTTP, %d of %d WebSocket, %d of %d stream\n",
 		n.HTTP, n.HTTPCapacity, n.WebSocket, n.WebSocketCapacity, n.Stream, n.StreamCapacity)
-	a := s.currentAccess()
+	a := s.Access()
 	fmt.Fprintf(&b, "MCP access: read on; modify %s; send requests %s; reveal secrets %s\n", onOff(a.Modify), onOff(a.Network), onOff(a.Reveal))
 	if cfg.ProxyAuth {
 		b.WriteString("The proxy requires a username and password. Ask the user for them and put them in the proxy URL as http://USER:PASSWORD@host:port.\n")

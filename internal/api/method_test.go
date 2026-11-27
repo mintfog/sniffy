@@ -461,7 +461,8 @@ func TestRoutePathsCoverEveryRoute(t *testing.T) {
 		matched = append(matched, pattern)
 	}
 
-	registered := slices.Clone(rec.patterns)
+	// /mcp 的方法由 MCP SDK 处理，MCP 关闭时任何方法都是 404，见 mcp_test.go。
+	registered := slices.DeleteFunc(slices.Clone(rec.patterns), func(p string) bool { return p == "/mcp" })
 	slices.Sort(registered)
 	slices.Sort(matched)
 	matched = slices.Compact(matched)

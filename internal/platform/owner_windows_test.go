@@ -99,3 +99,35 @@ func TestRestrictToOwnerFile(t *testing.T) {
 	}
 	ownerOnly(t, file)
 }
+
+func TestOwnedByCurrentUser(t *testing.T) {
+	if owned, err := OwnedByCurrentUser(t.TempDir()); err != nil || !owned {
+		t.Fatalf("新建的目录应属于当前用户: %v, %v", owned, err)
+	}
+	if owned, err := OwnedByCurrentUser(os.Getenv("SystemRoot")); err != nil || owned {
+		t.Fatalf("系统目录不属于当前用户: %v, %v", owned, err)
+	}
+}
+
+// TestOwnerOnly：继承来的权限不算只有当前用户能访问，收紧之后才算；同时授予管理员的也不算。
+func TestOwnerOnly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "d")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if only, err := OwnerOnly(dir); err != nil || only {
+		t.Fatalf("新建的目录继承父目录的权限: %v, %v", only, err)
+	}
+	if err := RestrictToOwner(dir); err != nil {
+		t.Fatal(err)
+	}
+	if only, err := OwnerOnly(dir); err != nil || !only {
+		t.Fatalf("收紧后应只有当前用户: %v, %v", only, err)
+	}
+	if err := RestrictToOwnerAndAdmins(dir); err != nil {
+		t.Fatal(err)
+	}
+	if only, err := OwnerOnly(dir); err != nil || only {
+		t.Fatalf("还授予了管理员: %v, %v", only, err)
+	}
+}
