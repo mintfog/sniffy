@@ -164,6 +164,12 @@ jobs:
             -ldflags "$ldflags" \
             -o "$out" ./cmd/sniffy-desktop
           cp internal/notices/THIRD_PARTY_NOTICES.txt dist/THIRD_PARTY_NOTICES.txt
+          # MCP 中继是给 AI 客户端启动的命令行程序，纯 Go、不带 windowsgui；只进安装包与压缩包，不单独上传。
+          relay="$RUNNER_TEMP/sniffy-mcp/sniffy-mcp"
+          if [ "$GOOS" = "windows" ]; then relay="${relay}.exe"; fi
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X github.com/mintfog/sniffy/internal/version.Version=${VERSION}" \
+            -o "$relay" ./cmd/sniffy-mcp
 
       # wintun.dll 只从 exe 所在目录加载，免安装版以 zip 分发；单独的 exe 只供生成安装包。
       - name: 生成 Windows 免安装包
@@ -172,6 +178,7 @@ jobs:
         run: |
           go run ./cmd/sniffy-release portable --arch "${{ matrix.goarch }}" \
             --binary "dist/sniffy-desktop-windows-${{ matrix.goarch }}.exe" \
+            --relay "$RUNNER_TEMP/sniffy-mcp/sniffy-mcp.exe" \
             --name Sniffy.exe --out "dist/sniffy-desktop-windows-${{ matrix.goarch }}.zip"
 
       - uses: actions/upload-artifact@v7
@@ -221,8 +228,10 @@ jobs:
           INSTALLER_EXT: ${{ matrix.installer_ext }}
         run: |
           binary="dist/sniffy-desktop-${GOOS}-${GOARCH}"
+          relay="$RUNNER_TEMP/sniffy-mcp/sniffy-mcp"
           if [ "$GOOS" = "windows" ]; then
             binary="${binary}.exe"
+            relay="${relay}.exe"
           fi
           app_archive=""
           if [ "$GOOS" = "darwin" ]; then
@@ -233,7 +242,35 @@ jobs:
             --binary "$binary" \
             --version "${VERSION#v}" \
             --out "dist/installers/sniffy-desktop-${GOOS}-${GOARCH}-installer.${INSTALLER_EXT}" \
+            --relay "$relay" \
             ${app_archive:+--app-archive "$app_archive"}
+
+      # 检查 CI 产出的真实发行物，替身测试覆盖不到签名与真实打包工具。
+      - name: 校验发行物里的 MCP 中继
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          INSTALLER_EXT: ${{ matrix.installer_ext }}
+        run: |
+          installer="dist/installers/sniffy-desktop-${GOOS}-${GOARCH}-installer.${INSTALLER_EXT}"
+          case "$GOOS" in
+            windows)
+              for archive in "dist/sniffy-desktop-windows-${GOARCH}.zip" "$installer"; do
+                7z l "$archive" | tr -d '\r' | grep -E '[[:space:]]sniffy-mcp\.exe$' >/dev/null
+              done
+              ;;
+            darwin)
+              work="$(mktemp -d)"
+              tar -xzf "dist/installers/sniffy-desktop-darwin-${GOARCH}.app.tar.gz" -C "$work"
+              test -x "$work/Sniffy.app/Contents/MacOS/sniffy-mcp"
+              codesign --verify --strict --verbose=2 "$work/Sniffy.app"
+              "$work/Sniffy.app/Contents/MacOS/sniffy-mcp" -version
+              ;;
+            linux)
+              dpkg-deb -c "$installer" | grep -E '^-rwxr-xr-x .* \./usr/bin/sniffy-mcp$' >/dev/null
+              ;;
+          esac
 
       - name: 生成 AppImage
         if: runner.os == 'Linux'
@@ -243,6 +280,7 @@ jobs:
         run: |
           bash scripts/make-appimage.sh \
             --binary "dist/sniffy-desktop-linux-${GOARCH}" \
+            --relay "$RUNNER_TEMP/sniffy-mcp/sniffy-mcp" \
             --version "${VERSION#v}" --arch "$GOARCH" \
             --out "dist/installers/sniffy-desktop-linux-${GOARCH}.AppImage"
 
@@ -260,6 +298,7 @@ jobs:
           "$appimage" --appimage-extract > /dev/null
           test -x squashfs-root/AppRun
           test -x squashfs-root/usr/bin/sniffy
+          test -x squashfs-root/usr/bin/sniffy-mcp
           test -f squashfs-root/sniffy.desktop
           test -f squashfs-root/usr/lib/libgtk-4.so.1
           test -f squashfs-root/usr/lib/libwebkitgtk-6.0.so.4

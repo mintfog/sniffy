@@ -8,7 +8,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/mintfog/sniffy/internal/api"
@@ -91,10 +90,9 @@ func (t *mcpTiers) Set(list string) error {
 // MCP 开关与档位即时生效。
 func startMCP(application *app.App, apiServer *api.Server, on bool, access mcp.Access) *mcp.Host {
 	path, err := socketpath.Path()
-	if err != nil {
-		log.Printf("MCP 的本机 socket 不可用: %v", err)
-	}
-	host := mcp.NewHost(application.NewMCP(access), path, apiServer.SetMCPHandler)
+	host := mcp.NewHost(application.NewMCP(access), mcp.HostOptions{
+		Socket: path, SocketErr: err, Mount: apiServer.SetMCPHandler, OnChange: application.Service.NotifyMCPState,
+	})
 	host.SetEnabled(on)
 	initial := service.MCPState{Enabled: on, AllowModify: access.Modify, AllowNetwork: access.Network, RevealSecrets: access.Reveal}
 	application.Service.SetMCPApplier(initial, func(st service.MCPState) { app.ApplyMCPState(host, st) })

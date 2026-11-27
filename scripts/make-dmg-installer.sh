@@ -11,6 +11,7 @@ VERSION=""
 ARCH=""
 OUT=""
 APP_ARCHIVE=""
+RELAY=""
 
 fail() {
   printf '错误: %s\n' "$1" >&2
@@ -18,7 +19,7 @@ fail() {
 }
 
 usage() {
-  printf '用法: %s --binary <macOS 二进制> --version <版本或提交 SHA> [--arch amd64|arm64] --out <DMG 路径> [--app-archive <应用归档路径>]\n' "$0"
+  printf '用法: %s --binary <macOS 二进制> --version <版本或提交 SHA> [--arch amd64|arm64] --out <DMG 路径> [--app-archive <应用归档路径>] [--relay <MCP 中继>]\n' "$0"
 }
 
 require_value() {
@@ -42,6 +43,7 @@ while [ "$#" -gt 0 ]; do
     --arch) require_value "$@"; ARCH="$2"; shift 2 ;;
     --out) require_value "$@"; OUT="$2"; shift 2 ;;
     --app-archive) require_value "$@"; APP_ARCHIVE="$2"; shift 2 ;;
+    --relay) require_value "$@"; RELAY="$2"; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) fail "未知参数: $1" ;;
   esac
@@ -66,6 +68,10 @@ esac
 BINARY="$(absolute_path "$BINARY")"
 OUT="$(absolute_path "$OUT")"
 [ -f "$BINARY" ] || fail "找不到二进制: $BINARY"
+if [ -n "$RELAY" ]; then
+  RELAY="$(absolute_path "$RELAY")"
+  [ -f "$RELAY" ] || fail "找不到 MCP 中继: $RELAY"
+fi
 [ -f "$ROOT/build/appicon.png" ] || fail '找不到应用图标: build/appicon.png'
 [ -f "$ROOT/build/darwin/dmg-background.png" ] || fail '找不到安装引导背景: build/darwin/dmg-background.png'
 [ -f "$ROOT/build/darwin/dmg-background@2x.png" ] || fail '找不到 Retina 安装引导背景: build/darwin/dmg-background@2x.png'
@@ -109,6 +115,11 @@ IMAGE="$WORK_DIR/Sniffy.dmg"
 mkdir -p "$APP/Contents/MacOS" "$RESOURCES" "$ICONSET"
 cp "$BINARY" "$APP/Contents/MacOS/Sniffy"
 chmod 755 "$APP/Contents/MacOS/Sniffy"
+if [ -n "$RELAY" ]; then
+  # 设置页从 Contents/MacOS 把中继安装到用户目录；它是包内的附属可执行文件，须先于整个包签名。
+  cp "$RELAY" "$APP/Contents/MacOS/sniffy-mcp"
+  chmod 755 "$APP/Contents/MacOS/sniffy-mcp"
+fi
 cp "$ROOT/LICENSE" "$RESOURCES/LICENSE"
 cp "$ROOT/internal/notices/THIRD_PARTY_NOTICES.txt" "$RESOURCES/THIRD_PARTY_NOTICES.txt"
 
@@ -141,6 +152,9 @@ fi
 plutil -lint "$INFO_PLIST"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
+if [ -n "$RELAY" ]; then
+  codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/sniffy-mcp"
+fi
 codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 if [ -n "$APP_ARCHIVE" ]; then

@@ -130,5 +130,6 @@ jobs:
           node --test ../scripts/tests/windows-resources.test.mjs
           bash ../scripts/tests/make-deb-installer.test.sh
           bash ../scripts/tests/make-dmg-installer.test.sh
+          bash ../scripts/tests/make-appimage.test.sh
       - name: 生产构建
         run: npm run build

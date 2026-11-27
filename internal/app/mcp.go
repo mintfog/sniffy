@@ -7,6 +7,7 @@ package app
 
 import (
 	"github.com/mintfog/sniffy/internal/mcp"
+	"github.com/mintfog/sniffy/internal/mcp/socketpath"
 	"github.com/mintfog/sniffy/internal/service"
 	"github.com/mintfog/sniffy/internal/version"
 )
@@ -22,8 +23,43 @@ func (a *App) NewMCP(access mcp.Access) *mcp.Server {
 	return mcp.New(mcp.Options{Service: a.Service, Version: version.Get(), Access: access, CAFile: a.PublicCAFile})
 }
 
-// ApplyMCPState 把设置用到运行中的 MCP 上。
+// ApplyMCPState 把设置用到运行中的 MCP 上。本机 HTTP 端点先于总开关配置，开启 MCP 时端点直接按新设置监听。
 func ApplyMCPState(h *mcp.Host, st service.MCPState) {
 	h.Server().SetAccess(mcp.Access{Modify: st.AllowModify, Network: st.AllowNetwork, Reveal: st.RevealSecrets})
+	h.SetHTTP(st.HTTPEnabled, st.HTTPPort)
 	h.SetEnabled(st.Enabled)
+}
+
+// StartDesktopMCP 按保存的设置启动桌面版的 MCP：本机 socket 与 127.0.0.1 上的 /mcp，之后设置页的改动即时生效。
+func (a *App) StartDesktopMCP() *mcp.Host {
+	c := a.Service.Config()
+	st := service.MCPState{
+		Enabled: c.MCPEnabled, AllowModify: c.MCPAllowModify, AllowNetwork: c.MCPAllowNetwork,
+		RevealSecrets: c.MCPRevealSecrets, HTTPEnabled: c.MCPHTTPEnabled, HTTPPort: c.MCPHTTPPort,
+	}
+	path, err := socketpath.Path()
+	host := mcp.NewHost(a.NewMCP(MCPAccess(c)), mcp.HostOptions{
+		Socket: path, SocketErr: err, HTTP: mcp.NewHTTPEndpoint(MCPToken), OnChange: a.Service.NotifyMCPState,
+	})
+	ApplyMCPState(host, st)
+	a.Service.SetMCPApplier(st, func(st service.MCPState) { ApplyMCPState(host, st) })
+	return host
+}
+
+// MCPToken 返回本机 /mcp 校验的 token：与 headless 的管理 API 共用，缺失时生成，权限过宽时轮换。
+// 已有 token 时只走 EnsureTokenSecrecy：EnsureAPIToken 会先把权限收紧，过宽的旧值就再也轮换不掉。
+func MCPToken() (string, error) {
+	token := LoadAPIToken()
+	if token == "" {
+		created, _, err := EnsureAPIToken()
+		return created, err
+	}
+	final, _, err := EnsureTokenSecrecy()
+	if err != nil {
+		return "", err
+	}
+	if final != "" {
+		return final, nil
+	}
+	return token, nil
 }

@@ -1245,7 +1245,16 @@
       "bizStatus": "业务状态码",
       "bizStatusHint": "从 JSON 响应提取",
       "tun": "TUN 模式",
-      "tunHint": "不走系统代理的程序也能抓包"
+      "tunHint": "不走系统代理的程序也能抓包",
+      "mcpAccess": "MCP 接入",
+      "mcpAccessHint": "让 AI 助手经 MCP 查看与操作抓到的流量",
+      "mcpRelay": "中继",
+      "mcpRelayHint": "客户端通过中继连接 Sniffy",
+      "mcpHttp": "本机 HTTP 端点",
+      "mcpHttpHint": "供只支持 HTTP 的客户端连接",
+      "mcpConfigs": "客户端配置",
+      "mcpConfigsHint": "复制到各客户端的 MCP 配置里",
+      "mcpOnline": "在线的客户端"
     },
     "tun": {
       "note": "在「代理」菜单中开启；没有管理员权限时，开启需要授权。开启期间全机 TCP 流量经虚拟网卡进入 Sniffy，ping 外网不通（暂不支持 ICMP）。",
@@ -1342,6 +1351,64 @@
         "origin_rejected": "服务端拒绝了 Sniffy 的握手",
         "https_proxy": "目标是 HTTPS 代理"
       }
+    },
+    "mcp": {
+      "title": "AI 助手（MCP）",
+      "enabled": "开启 MCP",
+      "enabledHint": "开启后 AI 助手可以查看抓到的会话、正文与状态；关闭时立即断开全部客户端",
+      "allowModify": "允许修改",
+      "allowModifyHint": "允许 AI 助手创建与修改规则、插件和断点",
+      "allowNetwork": "允许发请求",
+      "allowNetworkHint": "允许 AI 助手经 Sniffy 发出新的请求或重发会话",
+      "reveal": "允许读取凭据原文",
+      "revealHint": "默认把 Cookie、Authorization 等凭据脱敏后再交给 AI 助手；开启后给出原文",
+      "socket": {
+        "in_use": "MCP 已由另一个 Sniffy 实例提供，本实例不接受中继的连接。",
+        "failed": "本机 socket 没能开启，中继暂时连不上；本机 HTTP 端点不受影响。"
+      },
+      "relay": "中继",
+      "relayPath": "安装位置",
+      "relayStates": {
+        "missing": "还没安装。安装后客户端配置里写这个固定路径，Sniffy 升级时自动更新",
+        "current": "已安装，与当前版本一致",
+        "outdated": "已安装，但与当前版本不一致，下次启动时自动更新，也可以现在重新安装",
+        "installed": "已安装"
+      },
+      "relayNotBundled": "这个构建没有附带中继，请使用正式发行的安装包或压缩包",
+      "install": "安装中继",
+      "reinstall": "重新安装",
+      "http": "开启本机 HTTP 端点",
+      "httpHint": "只监听 127.0.0.1，用管理 API 的 token 校验；需要从别的机器连接时请用 headless 版",
+      "httpPort": "端口",
+      "httpPortHint": "修改后立即换到新端口",
+      "httpPortInvalid": "请输入 1–65535 的整数",
+      "httpNeedsMcp": "开启 MCP 后才会监听。",
+      "httpErrors": {
+        "address_in_use": "端口 {{port}} 已被占用，请换一个端口。",
+        "permission_denied": "没有权限监听端口 {{port}}，请换一个端口。",
+        "listen_failed": "本机 HTTP 端点没能开启。"
+      },
+      "httpUrl": "地址",
+      "copy": "复制",
+      "copied": "已复制",
+      "copyUrl": "复制地址",
+      "copyToken": "复制 token",
+      "copyConfig": "复制 {{client}} 的配置",
+      "configsNeedRelay": "安装中继后这里给出各客户端的配置。",
+      "clients": {
+        "claudeCode": "Claude Code",
+        "claudeDesktop": "Claude Desktop、Cursor",
+        "vscode": "VS Code",
+        "wsl": "WSL 里的 Claude Code",
+        "http": "HTTP（.mcp.json，token 从环境变量 SNIFFY_API_TOKEN 读取）"
+      },
+      "online": "在线的客户端",
+      "onlineHint": "经中继连接的客户端；HTTP 端点的请求各自独立，不在这里列出",
+      "disconnectAll": "全部断开",
+      "noClients": "没有在线的客户端",
+      "unnamed": "未报名称的客户端",
+      "unknownProgram": "未知程序",
+      "clientLine": "{{program}} · 进程 {{pid}} · 最近活动 {{active}}"
     }
   },
   "standalone": {

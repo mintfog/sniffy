@@ -231,3 +231,45 @@ func TestSocketSessionLimit(t *testing.T) {
 		t.Fatalf("会话数 %d", n)
 	}
 }
+
+// TestSocketClients：两代协议的客户端名称都能报上来（旧版在 initialize 里，新版在每个请求的 _meta 里），
+// 连上的进程就是测试进程本身。
+func TestSocketClients(t *testing.T) {
+	l, path := newSocket(t)
+	for i, era := range eras {
+		dialSocket(t, path, era.version)
+		waitFor(t, era.name+" 的客户端报上名称", func() bool {
+			c := l.Clients()
+			return len(c) == i+1 && c[i].Name == "test"
+		})
+	}
+	clients := l.Clients()
+	if clients[0].ID >= clients[1].ID {
+		t.Fatalf("应按连上的先后排列: %+v", clients)
+	}
+	for _, c := range clients {
+		if c.Version != "0" || c.PID != os.Getpid() || c.ConnectedAt.IsZero() || c.LastActive.Before(c.ConnectedAt) {
+			t.Fatalf("客户端信息不对: %+v", c)
+		}
+		if runtime.GOOS == "linux" && c.Program == "" {
+			t.Fatalf("Linux 上应查到连上来的程序: %+v", c)
+		}
+	}
+}
+
+// TestSocketDisconnectAll：全部断开后会话都结束，socket 照常可连。
+func TestSocketDisconnectAll(t *testing.T) {
+	l, path := newSocket(t)
+	cs := dialSocket(t, path, "")
+	waitFor(t, "会话建立", func() bool { return l.sessionCount() == 1 })
+	l.DisconnectAll()
+	done := make(chan error, 1)
+	go func() { done <- cs.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("全部断开后会话没有结束")
+	}
+	waitFor(t, "会话移除", func() bool { return l.sessionCount() == 0 })
+	dialSocket(t, path, "")
+}

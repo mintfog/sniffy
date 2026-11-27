@@ -19,9 +19,11 @@ case "$(basename "$0")" in
     [[ "$1" == --validate-version && $# == 2 ]]
     ;;
   readelf)
+    arch="${MOCK_ELF_ARCH:-amd64}"
+    [[ "${!#}" != *sniffy-mcp* ]] || arch="${MOCK_RELAY_ARCH:-$arch}"
     printf '  Class: %s\n' "${MOCK_ELF_CLASS:-ELF64}"
     printf '  Data: %s\n' "${MOCK_ELF_DATA:-"2's complement, little endian"}"
-    case "${MOCK_ELF_ARCH:-amd64}" in
+    case "$arch" in
       amd64) printf '  Machine: Advanced Micro Devices X86-64\n' ;;
       arm64) printf '  Machine: AArch64\n' ;;
     esac
@@ -87,6 +89,18 @@ assert_line "$MOCK_PACKAGE/usr/share/applications/sniffy.desktop" 'Terminal=fals
 assert_line "$MOCK_PACKAGE/usr/share/doc/sniffy/copyright" 'License: Apache-2.0 and third-party'
 [[ -f "$MOCK_PACKAGE/usr/share/icons/hicolor/256x256/apps/sniffy.png" ]]
 [[ -f "$MOCK_PACKAGE/usr/share/icons/hicolor/512x512/apps/sniffy.png" ]]
+[[ ! -e "$MOCK_PACKAGE/usr/bin/sniffy-mcp" ]]
+
+printf '#!/bin/sh\necho relay\n' > 'input/sniffy-mcp relay'
+chmod 0644 'input/sniffy-mcp relay'
+RELAY_PACKAGE="$TEST_DIR/relay-package"
+install -d "$RELAY_PACKAGE"
+MOCK_PACKAGE="$RELAY_PACKAGE" bash "$SCRIPT" "${ARGS[@]}" --relay 'input/sniffy-mcp relay'
+cmp 'input/sniffy-mcp relay' "$RELAY_PACKAGE/usr/bin/sniffy-mcp"
+[[ -x "$RELAY_PACKAGE/usr/bin/sniffy-mcp" ]]
+assert_fails "${ARGS[@]}" --relay 'input/missing sniffy-mcp'
+MOCK_RELAY_ARCH=arm64 assert_fails "${ARGS[@]}" --relay 'input/sniffy-mcp relay'
+grep -F 'MCP 中继架构与 --arch amd64 不匹配' "$TEST_DIR/error.log" >/dev/null
 
 MOCK_ELF_ARCH=arm64 bash "$SCRIPT" --binary 'input/sniffy desktop' \
   --version abcdef0123456789 --arch arm64 --out 'output/sha.deb'

@@ -79,6 +79,22 @@ test('Windows 免安装版以含 wintun.dll 的 zip 上传，单独的 exe 不�
   assert.match(portable.run, /sniffy-release portable --arch "\$\{\{ matrix\.goarch \}\}"/);
   assert.match(portable.run, /--binary "dist\/sniffy-desktop-windows-\$\{\{ matrix\.goarch \}\}\.exe"/);
   assert.match(portable.run, /--out "dist\/sniffy-desktop-windows-\$\{\{ matrix\.goarch \}\}\.zip"/);
+  assert.match(portable.run, /--relay "\$RUNNER_TEMP\/sniffy-mcp\/sniffy-mcp\.exe"/);
+});
+
+test('MCP 中继单独编译到 RUNNER_TEMP，进安装包、免安装包与 AppImage', () => {
+  const build = steps.find((step) => step.name === '编译');
+  assert.match(build.run, /relay="\$RUNNER_TEMP\/sniffy-mcp\/sniffy-mcp"/);
+  assert.match(build.run, /CGO_ENABLED=0 go build -trimpath \\\n\s+-ldflags "-s -w -X [^"]+" \\\n\s+-o "\$relay" \.\/cmd\/sniffy-mcp/);
+  const appimage = steps.find((step) => step.name === '生成 AppImage');
+  assert.match(appimage.run, /--relay "\$RUNNER_TEMP\/sniffy-mcp\/sniffy-mcp"/);
+  const verify = steps.find((step) => step.name === '校验发行物里的 MCP 中继');
+  assert.ok(steps.indexOf(verify) > steps.indexOf(packageStep));
+  assert.match(verify.run, /sniffy-desktop-windows-\$\{GOARCH\}\.zip/);
+  assert.match(verify.run, /codesign --verify --strict/);
+  assert.match(verify.run, /dpkg-deb -c "\$installer"/);
+  const check = steps.find((step) => step.name === '校验 AppImage 内容');
+  assert.match(check.run, /test -x squashfs-root\/usr\/bin\/sniffy-mcp/);
 });
 
 test('Release 收集原始文件与所有安装包', () => {
@@ -116,7 +132,7 @@ for (const target of workflow.jobs.desktop.strategy.matrix.include) {
   test(`${target.name} 工作流传递目标二进制、版本及安装包路径`, () => withMockBash(({ directory, env }) => {
     const result = runBash(['-e', '-c', mockSetup + packageStep.run], {
       cwd: directory,
-      env: { ...env, GOOS: target.goos, GOARCH: target.goarch, INSTALLER_EXT: target.installer_ext, VERSION: 'v2.0.0-beta.1' },
+      env: { ...env, GOOS: target.goos, GOARCH: target.goarch, INSTALLER_EXT: target.installer_ext, VERSION: 'v2.0.0-beta.1', RUNNER_TEMP: '/runner temp' },
     });
     assert.equal(result.status, 0, result.stderr);
     const args = result.stdout.trim().split(/\r?\n/).slice(1);
@@ -125,6 +141,7 @@ for (const target of workflow.jobs.desktop.strategy.matrix.include) {
       'scripts/make-desktop-installer.sh', '--os', target.goos, '--arch', target.goarch,
       '--binary', binary, '--version', '2.0.0-beta.1',
       '--out', `dist/installers/sniffy-desktop-${target.goos}-${target.goarch}-installer.${target.installer_ext}`,
+      '--relay', `/runner temp/sniffy-mcp/sniffy-mcp${target.goos === 'windows' ? '.exe' : ''}`,
     ];
     if (target.goos === 'darwin') {
       expected.push('--app-archive', `dist/installers/sniffy-desktop-darwin-${target.goarch}.app.tar.gz`);
@@ -162,6 +179,17 @@ for (const [os, script] of [['windows', 'nsis'], ['darwin', 'dmg'], ['linux', 'd
     assert.equal(result.status, 0, result.stderr);
     const args = result.stdout.trim().split(/\r?\n/).slice(2);
     assert.deepEqual(args.slice(-2), ['--app-archive', 'update output/Sniffy.app.tar.gz']);
+  }));
+
+  test(`${os} 共用入口转交 MCP 中继`, () => withMockBash(({ directory, env }) => {
+    const result = runBash([
+      '-e', '-c', mockSetup + 'source "$1" "${@:2}"', 'installer-test',
+      path.join(root, 'scripts/make-desktop-installer.sh'), '--os', os, '--arch', 'amd64',
+      '--binary', 'Sniffy', '--version', '2.0.0', '--out', 'setup', '--relay', 'relay dir/sniffy-mcp',
+    ], { cwd: directory, env });
+    assert.equal(result.status, 0, result.stderr);
+    const args = result.stdout.trim().split(/\r?\n/).slice(2);
+    assert.deepEqual(args.slice(-2), ['--relay', 'relay dir/sniffy-mcp']);
   }));
 
   test(`${os} 共用入口保留打包失败退出码`, () => withMockBash(({ directory, env }) => {

@@ -4,7 +4,8 @@
 #
 # 用已编译的 Linux 桌面二进制生成 DEB 安装包。
 # 用法: bash scripts/make-deb-installer.sh --binary <exe> --version <semver|SHA> \
-#         --arch <amd64|arm64> --out <deb>
+#         --arch <amd64|arm64> --out <deb> [--relay <sniffy-mcp>]
+# --relay 是 MCP 中继，装为 /usr/bin/sniffy-mcp，设置页从那里把它安装到用户目录。
 # 依赖: dpkg-dev、binutils、ImageMagick；打包主机须具备目标架构的运行库及 shlibs 信息。
 set -euo pipefail
 
@@ -14,6 +15,7 @@ BINARY=""
 VERSION=""
 ARCH=""
 OUT=""
+RELAY=""
 
 fail() {
   printf '错误: %s\n' "$*" >&2
@@ -30,8 +32,9 @@ while [[ $# -gt 0 ]]; do
     --version) require_value "$@"; VERSION="$2"; shift 2 ;;
     --arch) require_value "$@"; ARCH="$2"; shift 2 ;;
     --out) require_value "$@"; OUT="$2"; shift 2 ;;
+    --relay) require_value "$@"; RELAY="$2"; shift 2 ;;
     -h|--help)
-      printf '用法: %s --binary <exe> --version <semver|SHA> --arch <amd64|arm64> --out <deb>\n' "$0"
+      printf '用法: %s --binary <exe> --version <semver|SHA> --arch <amd64|arm64> --out <deb> [--relay <sniffy-mcp>]\n' "$0"
       exit 0
       ;;
     *) fail "未知参数: $1" ;;
@@ -70,6 +73,10 @@ BINARY="$(realpath -- "$BINARY")"
 OUT="$(realpath -m -- "$OUT")"
 [[ "$BINARY" != "$OUT" ]] || fail "--out 不能覆盖输入二进制"
 [[ ! -d "$OUT" ]] || fail "--out 必须指向文件"
+if [[ -n "$RELAY" ]]; then
+  RELAY="$(absolute_path "$RELAY")"
+  [[ -f "$RELAY" && -r "$RELAY" ]] || fail "找不到可读取的 MCP 中继 $RELAY"
+fi
 
 VERSION="${VERSION#v}"
 SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
@@ -94,16 +101,22 @@ else
 fi
 dpkg --validate-version "$DEB_VERSION"
 
-ELF_HEADER="$(LC_ALL=C readelf --file-header -- "$BINARY")"
-ELF_CLASS="$(awk '$1 == "Class:" { print $2 }' <<< "$ELF_HEADER")"
-ELF_DATA="$(sed -n 's/^[[:space:]]*Data:[[:space:]]*//p' <<< "$ELF_HEADER")"
-ELF_MACHINE="$(sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' <<< "$ELF_HEADER")"
-[[ "$ELF_CLASS" == ELF64 ]] || fail "输入二进制必须为 ELF64"
-[[ "$ELF_DATA" == "2's complement, little endian" ]] || fail "输入二进制必须使用小端字节序"
-case "$ARCH:$ELF_MACHINE" in
-  'amd64:Advanced Micro Devices X86-64'|'arm64:AArch64') ;;
-  *) fail "输入二进制架构与 --arch $ARCH 不匹配 ($ELF_MACHINE)" ;;
-esac
+# check_elf <路径> <名称>：确认是与 --arch 一致的小端 ELF64。
+check_elf() {
+  local header class data machine
+  header="$(LC_ALL=C readelf --file-header -- "$1")"
+  class="$(awk '$1 == "Class:" { print $2 }' <<< "$header")"
+  data="$(sed -n 's/^[[:space:]]*Data:[[:space:]]*//p' <<< "$header")"
+  machine="$(sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' <<< "$header")"
+  [[ "$class" == ELF64 ]] || fail "$2必须为 ELF64"
+  [[ "$data" == "2's complement, little endian" ]] || fail "$2必须使用小端字节序"
+  case "$ARCH:$machine" in
+    'amd64:Advanced Micro Devices X86-64'|'arm64:AArch64') ;;
+    *) fail "$2架构与 --arch $ARCH 不匹配 ($machine)" ;;
+  esac
+}
+check_elf "$BINARY" 输入二进制
+[[ -z "$RELAY" ]] || check_elf "$RELAY" "MCP 中继"
 [[ -r "$ROOT/build/appicon.png" && -r "$ROOT/LICENSE" ]] || fail "缺少 build/appicon.png 或 LICENSE"
 
 OUT_DIR="$(dirname "$OUT")"
@@ -121,6 +134,7 @@ install -d "$PACKAGE_DIR/DEBIAN" "$PACKAGE_DIR/usr/bin" \
   "$PACKAGE_DIR/usr/share/applications" "$PACKAGE_DIR/usr/share/doc/sniffy" \
   "$TEMP_DIR/debian"
 install -m 0755 "$BINARY" "$PACKAGE_DIR/usr/bin/sniffy"
+[[ -z "$RELAY" ]] || install -m 0755 "$RELAY" "$PACKAGE_DIR/usr/bin/sniffy-mcp"
 install -m 0644 "$ROOT/LICENSE" "$PACKAGE_DIR/usr/share/doc/sniffy/LICENSE"
 install -m 0644 "$ROOT/internal/notices/THIRD_PARTY_NOTICES.txt" "$PACKAGE_DIR/usr/share/doc/sniffy/THIRD_PARTY_NOTICES.txt"
 

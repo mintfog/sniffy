@@ -5,11 +5,43 @@
 
 package service
 
-import "sync"
+import (
+	"math"
+	"sync"
 
-// MCPState 是运行中的 MCP 开关与档位。
+	"github.com/mintfog/sniffy/internal/core"
+)
+
+// DefaultMCPHTTPPort 是桌面版本机 MCP HTTP 端点的默认端口。
+const DefaultMCPHTTPPort = 8899
+
+// MCPState 是运行中的 MCP 开关与档位，以及桌面版本机 HTTP 端点的开关与端口。
 type MCPState struct {
 	Enabled, AllowModify, AllowNetwork, RevealSecrets bool
+	HTTPEnabled                                       bool
+	HTTPPort                                          int
+}
+
+// MCPStateEvent 是 mcp_state 事件的内容：接入状态变了，界面按修订号重新查询。
+type MCPStateEvent struct {
+	Revision uint64 `json:"revision"`
+}
+
+// NotifyMCPState 发出 mcp_state 事件。
+func (s *Service) NotifyMCPState(revision uint64) {
+	s.emit(core.EventMCPState, MCPStateEvent{Revision: revision})
+}
+
+// validPort 判断端口是否在 1–65535 之间。
+func validPort(p int) bool { return p >= 1 && p <= 65535 }
+
+// portPatch 取补丁里的端口，只接受 1–65535 的整数。
+func portPatch(v any) (int, bool) {
+	f, ok := v.(float64)
+	if !ok || f != math.Trunc(f) || f < 1 || f > 65535 {
+		return 0, false
+	}
+	return int(f), true
 }
 
 // mcpRuntime 记下运行中的 MCP 设置。headless 的参数决定启动时的状态，此后设置页补丁里给出的项照样
@@ -52,6 +84,12 @@ func (s *Service) mergeMCPPatchLocked(patch map[string]any) *mcpChange {
 		if v, ok := patch[key].(bool); ok {
 			*dst, changed = v, true
 		}
+	}
+	if v, ok := patch["mcpHttpEnabled"].(bool); ok {
+		st.HTTPEnabled, changed = v, true
+	}
+	if v, ok := portPatch(patch["mcpHttpPort"]); ok {
+		st.HTTPPort, changed = v, true
 	}
 	if !changed {
 		return nil

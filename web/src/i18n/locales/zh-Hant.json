@@ -1245,7 +1245,16 @@
       "bizStatus": "業務狀態碼",
       "bizStatusHint": "從 JSON 回應擷取",
       "tun": "TUN 模式",
-      "tunHint": "不走系統代理的程式也能擷取"
+      "tunHint": "不走系統代理的程式也能擷取",
+      "mcpAccess": "MCP 接入",
+      "mcpAccessHint": "讓 AI 助手經 MCP 檢視與操作擷取到的流量",
+      "mcpRelay": "中繼",
+      "mcpRelayHint": "用戶端透過中繼連線 Sniffy",
+      "mcpHttp": "本機 HTTP 端點",
+      "mcpHttpHint": "供只支援 HTTP 的用戶端連線",
+      "mcpConfigs": "用戶端設定",
+      "mcpConfigsHint": "複製到各用戶端的 MCP 設定裡",
+      "mcpOnline": "線上的用戶端"
     },
     "tun": {
       "note": "在「代理」選單中啟用；沒有管理員權限時，啟用需要授權。啟用期間全機 TCP 流量經虛擬網卡進入 Sniffy，ping 外網不通（暫不支援 ICMP）。",
@@ -1342,6 +1351,64 @@
         "origin_rejected": "伺服器拒絕了 Sniffy 的交握",
         "https_proxy": "目標是 HTTPS 代理"
       }
+    },
+    "mcp": {
+      "title": "AI 助手（MCP）",
+      "enabled": "開啟 MCP",
+      "enabledHint": "開啟後 AI 助手可以檢視擷取到的工作階段、內文與狀態；關閉時立即中斷全部用戶端",
+      "allowModify": "允許修改",
+      "allowModifyHint": "允許 AI 助手建立與修改規則、外掛和中斷點",
+      "allowNetwork": "允許傳送請求",
+      "allowNetworkHint": "允許 AI 助手經 Sniffy 發出新的請求或重送工作階段",
+      "reveal": "允許讀取憑證原文",
+      "revealHint": "預設把 Cookie、Authorization 等憑證遮罩後再交給 AI 助手；開啟後提供原文",
+      "socket": {
+        "in_use": "MCP 已由另一個 Sniffy 執行個體提供，本執行個體不接受中繼的連線。",
+        "failed": "本機 socket 未能開啟，中繼暫時連不上；本機 HTTP 端點不受影響。"
+      },
+      "relay": "中繼",
+      "relayPath": "安裝位置",
+      "relayStates": {
+        "missing": "尚未安裝。安裝後用戶端設定裡寫這個固定路徑，Sniffy 升級時自動更新",
+        "current": "已安裝，與目前版本一致",
+        "outdated": "已安裝，但與目前版本不一致，下次啟動時自動更新，也可以現在重新安裝",
+        "installed": "已安裝"
+      },
+      "relayNotBundled": "這個建置沒有附帶中繼，請使用正式發行的安裝程式或壓縮檔",
+      "install": "安裝中繼",
+      "reinstall": "重新安裝",
+      "http": "開啟本機 HTTP 端點",
+      "httpHint": "只監聽 127.0.0.1，以管理 API 的 token 驗證；需要從其他電腦連線時請用 headless 版",
+      "httpPort": "連接埠",
+      "httpPortHint": "修改後立即換到新連接埠",
+      "httpPortInvalid": "請輸入 1–65535 的整數",
+      "httpNeedsMcp": "開啟 MCP 後才會監聽。",
+      "httpErrors": {
+        "address_in_use": "連接埠 {{port}} 已被佔用，請換一個連接埠。",
+        "permission_denied": "沒有權限監聽連接埠 {{port}}，請換一個連接埠。",
+        "listen_failed": "本機 HTTP 端點未能開啟。"
+      },
+      "httpUrl": "位址",
+      "copy": "複製",
+      "copied": "已複製",
+      "copyUrl": "複製位址",
+      "copyToken": "複製 token",
+      "copyConfig": "複製 {{client}} 的設定",
+      "configsNeedRelay": "安裝中繼後這裡會提供各用戶端的設定。",
+      "clients": {
+        "claudeCode": "Claude Code",
+        "claudeDesktop": "Claude Desktop、Cursor",
+        "vscode": "VS Code",
+        "wsl": "WSL 裡的 Claude Code",
+        "http": "HTTP（.mcp.json，token 從環境變數 SNIFFY_API_TOKEN 讀取）"
+      },
+      "online": "線上的用戶端",
+      "onlineHint": "經中繼連線的用戶端；HTTP 端點的請求各自獨立，不在這裡列出",
+      "disconnectAll": "全部中斷",
+      "noClients": "沒有線上的用戶端",
+      "unnamed": "未回報名稱的用戶端",
+      "unknownProgram": "未知程式",
+      "clientLine": "{{program}} · 處理程序 {{pid}} · 最近活動 {{active}}"
     }
   },
   "standalone": {

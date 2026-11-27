@@ -182,6 +182,7 @@ func writePortable(ctx context.Context, args []string, stdout, stderr io.Writer)
 	arch := flags.String("arch", "", "目标架构：amd64 或 arm64")
 	binary := flags.String("binary", "", "已构建的 Windows 可执行文件")
 	name := flags.String("name", "", "可执行文件在 zip 里的文件名")
+	relay := flags.String("relay", "", "可选：一并放进 zip 的 MCP 中继（Windows 可执行文件）")
 	output := flags.String("out", "", "zip 的输出路径")
 	if err := parseFlags(flags, args); err != nil {
 		return err
@@ -189,10 +190,10 @@ func writePortable(ctx context.Context, args []string, stdout, stderr io.Writer)
 	if *arch == "" || *binary == "" || *name == "" || *output == "" {
 		return fmt.Errorf("portable 需要 --arch、--binary、--name 与 --out")
 	}
-	if sameFile(*binary, *output) {
+	if sameFile(*binary, *output) || (*relay != "" && sameFile(*relay, *output)) {
 		return fmt.Errorf("--out 不能覆盖输入的可执行文件")
 	}
-	data, err := release.WindowsPortable(ctx, downloadClient, *arch, *binary, *name)
+	data, err := release.WindowsPortable(ctx, downloadClient, *arch, *binary, *name, *relay)
 	if err != nil {
 		return err
 	}

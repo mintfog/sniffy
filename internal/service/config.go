@@ -97,6 +97,9 @@ type AppConfig struct {
 	MCPAllowModify   bool `json:"mcpAllowModify"`
 	MCPAllowNetwork  bool `json:"mcpAllowNetwork"`
 	MCPRevealSecrets bool `json:"mcpRevealSecrets"`
+	// MCPHTTPEnabled 开启桌面版在 127.0.0.1:MCPHTTPPort 上的 /mcp；headless 的 /mcp 在管理 API 上，不看这两项。
+	MCPHTTPEnabled bool `json:"mcpHttpEnabled"`
+	MCPHTTPPort    int  `json:"mcpHttpPort"`
 	// Extra 保存前端可能附带的其它字段,原样回存。
 	Extra map[string]any `json:"-"`
 }
@@ -109,6 +112,7 @@ func defaultAppConfig() AppConfig {
 		ThrottleKiBps: defaultThrottleKiBps, RunInBackground: true, DecryptScope: "all",
 		LargeBodyPassthrough: true, LargeBodyKiB: defaultLargeBodyKiB, UpdateCheck: true,
 		TunIPv6: true, TunBlockQUIC: true, TunAppMode: procinfo.AppScopeAll,
+		MCPHTTPPort: DefaultMCPHTTPPort,
 	}
 }
 
@@ -151,6 +155,8 @@ type ConfigView struct {
 	MCPAllowModify       bool            `json:"mcpAllowModify"`
 	MCPAllowNetwork      bool            `json:"mcpAllowNetwork"`
 	MCPRevealSecrets     bool            `json:"mcpRevealSecrets"`
+	MCPHTTPEnabled       bool            `json:"mcpHttpEnabled"`
+	MCPHTTPPort          int             `json:"mcpHttpPort"`
 }
 
 // PublicConfig 返回不含代理密码的配置视图,供 IPC/API 使用。
@@ -192,6 +198,8 @@ func PublicConfig(c AppConfig) ConfigView {
 		MCPAllowModify:       c.MCPAllowModify,
 		MCPAllowNetwork:      c.MCPAllowNetwork,
 		MCPRevealSecrets:     c.MCPRevealSecrets,
+		MCPHTTPEnabled:       c.MCPHTTPEnabled,
+		MCPHTTPPort:          c.MCPHTTPPort,
 	}
 }
 
@@ -379,6 +387,9 @@ func (cs *configStore) load() {
 		}
 		if c.LargeBodyKiB <= 0 {
 			c.LargeBodyKiB = defaultLargeBodyKiB
+		}
+		if !validPort(c.MCPHTTPPort) {
+			c.MCPHTTPPort = DefaultMCPHTTPPort
 		}
 		c.BizStatusRules = normalizeBizStatusRules(c.BizStatusRules)
 		cs.cfg = c
@@ -609,6 +620,12 @@ func (cs *configStore) update(patch map[string]any) AppConfig {
 	}
 	if v, ok := patch["mcpRevealSecrets"].(bool); ok {
 		cs.cfg.MCPRevealSecrets = v
+	}
+	if v, ok := patch["mcpHttpEnabled"].(bool); ok {
+		cs.cfg.MCPHTTPEnabled = v
+	}
+	if v, ok := portPatch(patch["mcpHttpPort"]); ok {
+		cs.cfg.MCPHTTPPort = v
 	}
 	normalizeUpstreamConfig(&cs.cfg)
 	cs.save()

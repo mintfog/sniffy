@@ -95,7 +95,7 @@ func (s *Service) listenOn(port int) error {
 	err := s.proxy.start(port)
 	s.proxy.status = ProxyStatus{Port: port, Running: err == nil}
 	if err != nil {
-		s.proxy.status.ErrorCode = proxyListenErrorCode(err)
+		s.proxy.status.ErrorCode = ListenErrorCode(err)
 		s.proxy.status.Error = err.Error()
 		// 开关默认开启且会持久化;没有监听时系统代理不可能生效,不能让配置继续报告开启。
 		s.cfg.setSystemProxy(false)
@@ -175,7 +175,8 @@ func (s *Service) StopProxy() error {
 	return stop()
 }
 
-func proxyListenErrorCode(err error) string {
+// ListenErrorCode 把监听失败归入 ProxyError* 分类，代理与 MCP 的本机端点共用。
+func ListenErrorCode(err error) string {
 	windows := runtime.GOOS == "windows"
 	switch {
 	case errors.Is(err, syscall.EADDRINUSE), windows && errors.Is(err, wsaEADDRINUSE):

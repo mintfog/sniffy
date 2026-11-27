@@ -24,7 +24,7 @@ tasks:
       - bash scripts/build.sh headless linux/amd64 darwin/amd64 darwin/arm64 windows/amd64
 
   desktop:
-    desc: 构建桌面二进制(-tags desktop)
+    desc: 构建桌面二进制(-tags desktop)与旁边的 MCP 中继
     cmds:
       - bash scripts/build.sh desktop
 

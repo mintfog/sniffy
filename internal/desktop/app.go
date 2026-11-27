@@ -17,6 +17,7 @@ import (
 	"github.com/mintfog/sniffy/internal/app"
 	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/flow"
+	"github.com/mintfog/sniffy/internal/mcp"
 	"github.com/mintfog/sniffy/internal/netinfo"
 	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/service"
@@ -48,6 +49,10 @@ type Bridge struct {
 	childWindows *childWindowManager
 
 	replacer appReplacer
+
+	// mcp 与 relay 由 startMCP 在 Run 里装配。
+	mcp   *mcp.Host
+	relay *mcpRelay
 }
 
 // New 创建桥接对象,并把「应用系统代理」回调注入 service。
@@ -115,6 +120,9 @@ func (b *Bridge) clearStaleSystemProxy() {
 func (b *Bridge) ServiceShutdown() error {
 	if b.cancel != nil {
 		b.cancel()
+	}
+	if b.mcp != nil {
+		b.mcp.SetEnabled(false)
 	}
 	listening := b.app.Service.CloseProxy()
 	b.releaseSystemProxy(listening)

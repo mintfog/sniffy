@@ -89,6 +89,7 @@ FRONTEND_DIR="$ROOT/web"
 OUTPUT_NAME="sniffy-desktop-windows-${ARCH}"
 OUTPUT_EXE="${DIST_DIR}/${OUTPUT_NAME}.exe"
 OUTPUT_ZIP="${DIST_DIR}/${OUTPUT_NAME}.zip"
+RELAY_EXE="${DIST_DIR}/sniffy-mcp-windows-${ARCH}.exe"
 
 # 架构校验（Wails v3 Windows 无需 CGO，故不需要 mingw 交叉编译器）
 case "$ARCH" in
@@ -169,7 +170,7 @@ log_ok "环境检查通过！"
 if [ "$CLEAN_BUILD" = true ]; then
   log_step "清理旧构建产物"
   rm -rf "${DESKTOP_CMD_DIR}/dist"
-  rm -f "${OUTPUT_EXE}" "${OUTPUT_ZIP}"
+  rm -f "${OUTPUT_EXE}" "${OUTPUT_ZIP}" "${RELAY_EXE}"
   rm -f "${DIST_DIR}/${OUTPUT_NAME}-installer.exe"
   log_ok "清理完成"
 fi
@@ -252,9 +253,15 @@ fi
 FILE_SIZE=$(du -h "$OUTPUT_EXE" | cut -f1)
 log_ok "编译成功: ${OUTPUT_EXE} (${FILE_SIZE})"
 
+# MCP 中继是给 AI 客户端启动的命令行程序，不带 -H windowsgui。
+CGO_ENABLED=0 GOOS=windows GOARCH="$ARCH" go build -trimpath \
+  -ldflags "-s -w -X 'github.com/mintfog/sniffy/internal/version.Version=${VERSION}'" \
+  -o "$RELAY_EXE" ./cmd/sniffy-mcp
+log_ok "MCP 中继: ${RELAY_EXE}"
+
 # 发布工具在本机运行，不跟随上面为交叉编译设置的 GOOS/GOARCH。
 GOOS= GOARCH= go run ./cmd/sniffy-release portable --arch "$ARCH" \
-  --binary "$OUTPUT_EXE" --name Sniffy.exe --out "$OUTPUT_ZIP"
+  --binary "$OUTPUT_EXE" --relay "$RELAY_EXE" --name Sniffy.exe --out "$OUTPUT_ZIP"
 log_ok "免安装包: ${OUTPUT_ZIP}"
 
 # ── 生成 NSIS 安装包（可选） ──────────────────────────────
@@ -267,6 +274,7 @@ if [ "$BUILD_NSIS" = true ]; then
 
   if ! bash "${ROOT}/scripts/make-nsis-installer.sh" \
     --binary "$OUTPUT_EXE" \
+    --relay "$RELAY_EXE" \
     --version "$VERSION" \
     --arch "$ARCH" \
     --out "$NSIS_OUT"; then

@@ -105,10 +105,17 @@ func readLimited(reader io.Reader, limit int64, name string) ([]byte, error) {
 	return data, nil
 }
 
+// RelayName 是免安装 zip 里 MCP 中继的文件名。
+const RelayName = "sniffy-mcp.exe"
+
 // WindowsPortable 生成 Windows 免安装 zip：可执行文件、同目录加载的 wintun.dll 与第三方声明都放在根目录。
-func WindowsPortable(ctx context.Context, client *http.Client, arch, binary, exeName string) ([]byte, error) {
+// relay 不为空时把 MCP 中继以 sniffy-mcp.exe 一并放进根目录，桌面版从那里把它安装到用户目录。
+func WindowsPortable(ctx context.Context, client *http.Client, arch, binary, exeName, relay string) ([]byte, error) {
 	if strings.ContainsAny(exeName, `/\`) || !strings.HasSuffix(strings.ToLower(exeName), ".exe") {
 		return nil, fmt.Errorf("可执行文件名必须是不含目录的 .exe 文件名：%s", exeName)
+	}
+	if strings.EqualFold(exeName, RelayName) {
+		return nil, fmt.Errorf("可执行文件名不能与 MCP 中继同名：%s", exeName)
 	}
 	info, err := os.Stat(binary)
 	if err != nil {
@@ -122,18 +129,23 @@ func WindowsPortable(ctx context.Context, client *http.Client, arch, binary, exe
 	if err != nil {
 		return nil, err
 	}
+	type entry struct {
+		name string
+		data []byte
+	}
+	entries := []entry{{exeName, exe}, {"wintun.dll", dll}}
+	if relay != "" {
+		data, err := readArtifact(relay)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry{RelayName, data})
+	}
+	entries = append(entries, entry{"THIRD_PARTY_NOTICES.txt", []byte(notices.Text)})
 	// 各条目统一取可执行文件的修改时间，同一输入得到相同的 zip。
 	modified := info.ModTime()
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
-	entries := []struct {
-		name string
-		data []byte
-	}{
-		{exeName, exe},
-		{"wintun.dll", dll},
-		{"THIRD_PARTY_NOTICES.txt", []byte(notices.Text)},
-	}
 	for _, entry := range entries {
 		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate, Modified: modified}
 		file, err := writer.CreateHeader(header)

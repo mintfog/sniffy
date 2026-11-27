@@ -142,6 +142,16 @@ export interface AppConfig {
   /** 两种模式各用一份名单：程序名或绝对路径（后端规范化后的结果），切换模式时另一份原样保留。 */
   tunIncludeApps?: string[]
   tunExcludeApps?: string[]
+  /** MCP 总开关；关闭时 socket、本机 HTTP 端点与全部会话立即关闭。 */
+  mcpEnabled?: boolean
+  /** MCP 的修改档（规则、插件、断点）与发请求档。 */
+  mcpAllowModify?: boolean
+  mcpAllowNetwork?: boolean
+  /** 允许 AI 助手读取凭据原文。 */
+  mcpRevealSecrets?: boolean
+  /** 桌面版在 127.0.0.1:mcpHttpPort 上的 /mcp。 */
+  mcpHttpEnabled?: boolean
+  mcpHttpPort?: number
 }
 
 export type TunAppMode = 'all' | 'include' | 'exclude'
@@ -291,6 +301,53 @@ export interface DecryptBypassEntry {
   since: string
 }
 
+/** 一个在线的 MCP 客户端（对应 Go 侧 mcp.Client）。 */
+export interface MCPClient {
+  id: number
+  /** 客户端报上的名称与版本，还没报时缺省。 */
+  name?: string
+  version?: string
+  /** 连上来的程序；经中继连接时是拉起中继的程序。查不到时缺省。 */
+  program?: string
+  pid: number
+  /** RFC 3339。 */
+  connectedAt: string
+  lastActive: string
+}
+
+/** 设置页「AI 助手（MCP）」的状态（对应 Go 侧 desktop.MCPStatus），状态变化经 mcp_state 事件通知。 */
+export interface MCPStatus {
+  /** 每次状态变化时递增，用于丢弃迟到的旧快照。 */
+  revision: number
+  enabled: boolean
+  socket: {
+    path?: string
+    /** in_use 表示另一个 Sniffy 实例已在提供 MCP。 */
+    state: 'off' | 'listening' | 'in_use' | 'failed'
+    error?: string
+  }
+  http?: {
+    enabled: boolean
+    port: number
+    state: 'off' | 'listening' | 'failed'
+    url?: string
+    /** failed 时失败原因的分类（对应 Go 侧 ProxyError* 常量）。 */
+    errorCode?: 'address_in_use' | 'permission_denied' | 'listen_failed'
+    error?: string
+  }
+  clients: MCPClient[]
+  relay: {
+    /** 这个构建是否随包带着中继，没有时不能安装。 */
+    bundled: boolean
+    path?: string
+    /** installed 表示已安装，但构建没有随包的中继可比较。 */
+    state: 'missing' | 'current' | 'outdated' | 'installed'
+    /** Windows 上 WSL 里经 interop 运行中继的路径。 */
+    wslPath?: string
+    error?: string
+  }
+}
+
 /** 全局断点开关状态（对应 Go 侧 GlobalBreakState）。 */
 export interface GlobalBreakState {
   onRequest: boolean
@@ -395,6 +452,14 @@ export const Bridge = {
   getTunAppsRunning: (apps: string[]) => call<boolean[]>('GetTunAppsRunning', apps),
   /** 弹出系统的选择文件对话框，返回选中的程序路径，取消时为空串。 */
   pickProgram: (title: string) => call<string>('PickProgram', title),
+
+  // MCP（开关与端口走 updateConfig）
+  getMCPStatus: () => call<MCPStatus>('GetMCPStatus'),
+  /** 把随包的中继安装或重新安装到固定位置；失败时 reject。 */
+  installMCPRelay: () => call<MCPStatus>('InstallMCPRelay'),
+  disconnectMCPClients: () => call<MCPStatus>('DisconnectMCPClients'),
+  /** 本机 /mcp 校验的 token，与 headless 的管理 API 共用。 */
+  getMCPToken: () => call<string>('GetMCPToken'),
 
   // 录制
   startRecording: () => call<void>('StartRecording'),

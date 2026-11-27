@@ -76,6 +76,7 @@ func Run(dist fs.FS) error {
 	}
 	sniffyApp.EnableTun(tunhost.Elevate)
 	bridge := New(sniffyApp)
+	bridge.startMCP()
 	wapp.RegisterService(application.NewService(bridge))
 	// 消息体字节流(音视频预览)挂在资源服务器上按 HTTP + Range 取。
 	wapp.RegisterService(application.NewServiceWithOptions(

@@ -9,10 +9,12 @@
 # 用法:
 #   bash scripts/make-nsis-installer.sh \
 #     --binary dist/sniffy-desktop-windows-amd64.exe \
+#     --relay dist/sniffy-mcp-windows-amd64.exe \
 #     --version 1.2.3 \
 #     --arch amd64 \
 #     --out dist/sniffy-setup.exe
 #
+# --relay 是 MCP 中继，装到 Sniffy.exe 旁边，设置页从那里把它安装到用户目录；不给时安装包不带中继。
 # --arch 决定 wintun.dll 的架构(默认 amd64);未给 --wintun 时由 sniffy-release 从官方发布包取出。
 #
 # 前置依赖:makensis(apt: nsis / choco: nsis);Go(取 wintun.dll);
@@ -46,6 +48,7 @@ VERSION=""
 OUT=""
 ARCH="amd64"
 WINTUN=""
+RELAY=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -54,8 +57,9 @@ while [[ $# -gt 0 ]]; do
     --out)     OUT="$2";     shift 2 ;;
     --arch)    ARCH="$2";    shift 2 ;;
     --wintun)  WINTUN="$2";  shift 2 ;;
+    --relay)   RELAY="$2";   shift 2 ;;
     -h|--help)
-      echo "用法: $0 --binary <exe> [--version <ver>] [--arch <amd64|arm64>] [--wintun <dll>] [--out <path>]"
+      echo "用法: $0 --binary <exe> [--relay <exe>] [--version <ver>] [--arch <amd64|arm64>] [--wintun <dll>] [--out <path>]"
       exit 0
       ;;
     *) echo "未知参数: $1" >&2; exit 1 ;;
@@ -67,6 +71,7 @@ done
 if [ -n "$BINARY" ]; then BINARY="$(abs "$(to_posix "$BINARY")")"; fi
 if [ -n "$OUT" ]; then OUT="$(abs "$(to_posix "$OUT")")"; fi
 if [ -n "$WINTUN" ]; then WINTUN="$(abs "$(to_posix "$WINTUN")")"; fi
+if [ -n "$RELAY" ]; then RELAY="$(abs "$(to_posix "$RELAY")")"; fi
 
 if [ -z "$BINARY" ]; then
   echo "错误: --binary 必填(指向已构建的 Windows 桌面 exe)" >&2
@@ -82,6 +87,10 @@ case "$ARCH" in
 esac
 if [ -n "$WINTUN" ] && [ ! -f "$WINTUN" ]; then
   echo "错误: 找不到 wintun.dll $WINTUN" >&2
+  exit 1
+fi
+if [ -n "$RELAY" ] && [ ! -f "$RELAY" ]; then
+  echo "错误: 找不到 MCP 中继 $RELAY" >&2
   exit 1
 fi
 
@@ -120,6 +129,10 @@ if [ -z "$WINTUN" ]; then
   GOOS= GOARCH= go run ./cmd/sniffy-release wintun --arch "$ARCH" --out "$(to_native "$WINTUN")"
 fi
 WINTUN_INSTALL="$(to_native "$WINTUN")"
+RELAY_FILE=""
+if [ -n "$RELAY" ]; then
+  RELAY_FILE="File /oname=sniffy-mcp.exe \"$(to_native "$RELAY")\""
+fi
 
 cat > "$NSIS_SCRIPT" << NSIS_EOF
 ; Sniffy NSIS 安装脚本 - 自动生成
@@ -183,6 +196,7 @@ Section "Sniffy 主程序" SecMain
   File /oname=Sniffy.ico "${ICON_INSTALL}"
   File /oname=LICENSE "${LICENSE_INSTALL}"
   File /oname=THIRD_PARTY_NOTICES.txt "${NOTICES_INSTALL}"
+  ${RELAY_FILE}
 
   WriteUninstaller "\$INSTDIR\\Uninstall.exe"
 
@@ -208,6 +222,7 @@ SectionEnd
 Section "Uninstall"
   Delete "\$INSTDIR\\Sniffy.exe"
   Delete "\$INSTDIR\\wintun.dll"
+  Delete "\$INSTDIR\\sniffy-mcp.exe"
   Delete "\$INSTDIR\\Sniffy.ico"
   Delete "\$INSTDIR\\LICENSE"
   Delete "\$INSTDIR\\THIRD_PARTY_NOTICES.txt"

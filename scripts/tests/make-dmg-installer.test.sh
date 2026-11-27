@@ -82,6 +82,11 @@ case "${0##*/}" in
     ;;
   codesign)
     app="${!#}"
+    if [ -f "$app" ]; then
+      # 包内的附属可执行文件单独签名。
+      [ -x "$app" ]
+      exit 0
+    fi
     case "$OSTYPE" in
       msys*) ;;
       *) [ -x "$app/Contents/MacOS/Sniffy" ] ;;
@@ -168,17 +173,29 @@ assert_clean "$CALLER_DIR/output files"
 export DMG_TEST_CAPTURE="$TEST_DIR/capture-archive"
 expect_failure bash "$SCRIPT" --binary "$BINARY" --version 1.2.3 --out "$CALLER_DIR/archive.dmg" --app-archive "$CALLER_DIR/Sniffy.zip"
 expect_failure bash "$SCRIPT" --binary "$BINARY" --version 1.2.3 --out "$CALLER_DIR/archive.dmg" --app-archive "$CALLER_DIR/archive.dmg"
+RELAY="$CALLER_DIR/input files/sniffy-mcp input"
+printf 'MCP 中继\n' > "$RELAY"
+chmod 644 "$RELAY"
+expect_failure bash "$SCRIPT" --binary "$BINARY" --version 1.2.3 --out "$CALLER_DIR/archive.dmg" --relay "$CALLER_DIR/missing relay"
+: > "$DMG_TEST_LOG"
 (
   cd "$CALLER_DIR"
   bash "$SCRIPT" --binary "$BINARY" --version 1.2.3 --arch arm64 \
-    --out archive.dmg --app-archive 'update files/Sniffy.app.tar.gz'
+    --out archive.dmg --app-archive 'update files/Sniffy.app.tar.gz' --relay 'input files/sniffy-mcp input'
 ) > /dev/null
+cmp "$RELAY" "$DMG_TEST_CAPTURE/contents/Sniffy.app/Contents/MacOS/sniffy-mcp" || fail '镜像中的中继内容不一致'
+[ -x "$DMG_TEST_CAPTURE/contents/Sniffy.app/Contents/MacOS/sniffy-mcp" ] || fail '中继没有可执行权限'
+signs="$(grep '^codesign:--force' "$DMG_TEST_LOG" | sed 's/.* //')"
+[ "$(printf '%s\n' "$signs" | sed -n 1p | sed 's#.*/##')" = sniffy-mcp ] || fail '中继须先于应用包签名'
+[ "$(printf '%s\n' "$signs" | sed -n 2p | sed 's#.*/##')" = Sniffy.app ] || fail '未对应用包签名'
+
 ARCHIVE="$CALLER_DIR/update files/Sniffy.app.tar.gz"
 [ -s "$ARCHIVE" ] || fail '应用归档未生成'
 [ "$(tar -tzf "$ARCHIVE" | cut -d/ -f1 | sort -u)" = Sniffy.app ] || fail '应用归档的顶层条目不是 Sniffy.app'
 mkdir -p "$TEST_DIR/archive-extract"
 tar -xzf "$ARCHIVE" -C "$TEST_DIR/archive-extract"
 cmp "$BINARY" "$TEST_DIR/archive-extract/Sniffy.app/Contents/MacOS/Sniffy" || fail '应用归档中的二进制内容不一致'
+cmp "$RELAY" "$TEST_DIR/archive-extract/Sniffy.app/Contents/MacOS/sniffy-mcp" || fail '应用归档中的中继内容不一致'
 assert_line 'CFBundleIdentifier -string com.mintfog.sniffy' "$TEST_DIR/archive-extract/Sniffy.app/Contents/Info.plist"
 assert_clean "$CALLER_DIR"
 assert_clean "$CALLER_DIR/update files"
@@ -193,6 +210,7 @@ assert_line 'SniffyBuildArchitecture -string amd64' "$PLIST"
 
 export DMG_TEST_CAPTURE="$TEST_DIR/capture-default"
 bash "$SCRIPT" --binary "$BINARY" --version 1.0.0 --out "$CALLER_DIR/default.dmg"
+[ ! -e "$DMG_TEST_CAPTURE/contents/Sniffy.app/Contents/MacOS/sniffy-mcp" ] || fail '未给 --relay 时不应带中继'
 assert_line 'CFBundleVersion -string 1.0.0' "$DMG_TEST_CAPTURE/contents/Sniffy.app/Contents/Info.plist"
 
 printf '已有镜像\n' > "$CALLER_DIR/existing.dmg"

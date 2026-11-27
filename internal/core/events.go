@@ -25,6 +25,7 @@ const (
 	EventPluginErrored      EventType = "plugin_errored"      //
 	EventUpdateState        EventType = "update_state"        // 版本检查/下载的状态快照
 	EventTunState           EventType = "tun_state"           // 虚拟网卡的状态快照
+	EventMCPState           EventType = "mcp_state"           // MCP 接入状态变了，载荷是修订号
 )
 
 // Event 是广播到事件总线上的一条消息。

@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -24,7 +23,7 @@ import (
 func newTestHost(t *testing.T, socket string) (*service.Service, *mcp.Host) {
 	t.Helper()
 	svc := service.New(nil, nil, t.TempDir(), "")
-	h := mcp.NewHost(mcp.New(mcp.Options{Service: svc, CAFile: func() (string, error) { return "/cache/public/sniffy-ca.pem", nil }}), socket, func(http.Handler) {})
+	h := mcp.NewHost(mcp.New(mcp.Options{Service: svc, CAFile: func() (string, error) { return "/cache/public/sniffy-ca.pem", nil }}), mcp.HostOptions{Socket: socket})
 	t.Cleanup(func() { h.SetEnabled(false) })
 	return svc, h
 }

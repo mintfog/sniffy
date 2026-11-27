@@ -102,7 +102,7 @@ func TestWindowsPortableLayout(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "sniffy-windows-arm64.exe")
 	require.NoError(t, os.WriteFile(binary, []byte("exe"), 0600))
 
-	data, err := WindowsPortable(t.Context(), http.DefaultClient, "arm64", binary, "sniffy.exe")
+	data, err := WindowsPortable(t.Context(), http.DefaultClient, "arm64", binary, "sniffy.exe", "")
 	require.NoError(t, err)
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	require.NoError(t, err)
@@ -122,14 +122,45 @@ func TestWindowsPortableLayout(t *testing.T) {
 	require.Equal(t, "dll-arm64", contents["wintun.dll"])
 	require.Equal(t, notices.Text, contents["THIRD_PARTY_NOTICES.txt"])
 
-	again, err := WindowsPortable(t.Context(), http.DefaultClient, "arm64", binary, "sniffy.exe")
+	again, err := WindowsPortable(t.Context(), http.DefaultClient, "arm64", binary, "sniffy.exe", "")
 	require.NoError(t, err)
 	require.Equal(t, data, again)
 
 	for _, name := range []string{"bin/sniffy.exe", `bin\sniffy.exe`, "sniffy"} {
-		_, err := WindowsPortable(t.Context(), http.DefaultClient, "arm64", binary, name)
+		_, err := WindowsPortable(t.Context(), http.DefaultClient, "arm64", binary, name, "")
 		require.Error(t, err, name)
 	}
+}
+
+func TestWindowsPortableWithRelay(t *testing.T) {
+	archive := fakeWintun(t)
+	serveWintun(t, archive, archive)
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "Sniffy.exe")
+	relay := filepath.Join(dir, "relay.exe")
+	require.NoError(t, os.WriteFile(binary, []byte("exe"), 0600))
+	require.NoError(t, os.WriteFile(relay, []byte("relay"), 0600))
+
+	data, err := WindowsPortable(t.Context(), http.DefaultClient, "amd64", binary, "Sniffy.exe", relay)
+	require.NoError(t, err)
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	var names []string
+	for _, file := range reader.File {
+		names = append(names, file.Name)
+	}
+	require.Equal(t, []string{"Sniffy.exe", "wintun.dll", "sniffy-mcp.exe", "THIRD_PARTY_NOTICES.txt"}, names)
+	body, err := reader.File[2].Open()
+	require.NoError(t, err)
+	raw, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	require.Equal(t, "relay", string(raw))
+
+	_, err = WindowsPortable(t.Context(), http.DefaultClient, "amd64", binary, "Sniffy.exe", filepath.Join(dir, "missing.exe"))
+	require.Error(t, err)
+	_, err = WindowsPortable(t.Context(), http.DefaultClient, "amd64", binary, "SNIFFY-MCP.exe", relay)
+	require.ErrorContains(t, err, "MCP 中继")
 }
 
 func TestNoticesListBundledWintun(t *testing.T) {

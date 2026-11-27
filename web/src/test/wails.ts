@@ -56,6 +56,8 @@ export function resetWails(initial = updateState()) {
       if (method === 'GetUpdateState') return initial
       if (method === 'GetVersion') return initial.current
       if (method === 'GetTunStatus') return { revision: 0, state: 'off' }
+      if (method === 'GetMCPStatus')
+        return { revision: 0, enabled: false, socket: { state: 'off' }, clients: [], relay: { bundled: false, path: '', state: 'missing' } }
       if (/^(Get|Forget|Clear)DecryptBypass$/.test(method)) return []
       return true
     })

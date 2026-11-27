@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,17 +43,46 @@ type SocketListener struct {
 	done chan struct{}
 	wg   sync.WaitGroup
 
+	// onChange 在客户端连上、断开或报上名称时调用。
+	onChange func()
+
 	mu       sync.Mutex
 	ln       *net.UnixListener
 	file     os.FileInfo // 本实例创建的 socket 文件，关闭时只删它
-	sessions map[*sdk.ServerSession]struct{}
+	sessions map[*sdk.ServerSession]*socketSession
+	nextID   uint64
 	// repairFailed 表示上一次重建失败，失败持续期间只记一次日志。
 	repairFailed bool
 	closed       bool
 }
 
+// socketSession 是一个在线的 socket 会话。
+type socketSession struct {
+	id      uint64
+	conn    *drainConn
+	pid     int
+	program string
+	since   time.Time
+}
+
+// Client 是设置页列出的一个在线客户端。
+type Client struct {
+	ID      uint64 `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Version string `json:"version,omitempty"`
+	// Program 是连上来的程序；经中继连接时是拉起中继的程序。
+	Program     string    `json:"program,omitempty"`
+	PID         int       `json:"pid"`
+	ConnectedAt time.Time `json:"connectedAt"`
+	LastActive  time.Time `json:"lastActive"`
+}
+
 // ListenSocket 在 path 上为 MCP 客户端监听。
 func (s *Server) ListenSocket(path string) (*SocketListener, error) {
+	return s.listenSocket(path, func() {})
+}
+
+func (s *Server) listenSocket(path string, onChange func()) (*SocketListener, error) {
 	ln, file, err := listenSocket(path)
 	if err != nil {
 		return nil, err
@@ -60,10 +90,11 @@ func (s *Server) ListenSocket(path string) (*SocketListener, error) {
 	l := &SocketListener{
 		srv:      s,
 		path:     path,
+		onChange: onChange,
 		done:     make(chan struct{}),
 		ln:       ln,
 		file:     file,
-		sessions: map[*sdk.ServerSession]struct{}{},
+		sessions: map[*sdk.ServerSession]*socketSession{},
 	}
 	l.wg.Add(2)
 	go l.serve(ln)
@@ -185,27 +216,70 @@ func (l *SocketListener) admit(c *net.UnixConn) {
 		_ = c.Close()
 		return
 	}
-	conn := newDrainConn(c)
+	conn := newDrainConn(c, l.onChange)
 	ss, err := l.srv.sdk.Connect(context.Background(), &sdk.IOTransport{Reader: conn, Writer: conn}, nil)
 	if err != nil {
 		log.Printf("建立 MCP 会话失败: %v", err)
 		_ = c.Close()
 		return
 	}
-	l.sessions[ss] = struct{}{}
+	l.nextID++
+	sess := &socketSession{id: l.nextID, conn: conn, pid: pid, since: time.Now()}
+	l.sessions[ss] = sess
 	l.wg.Add(1)
-	go l.track(ss, conn, pid)
+	go l.track(ss, sess)
 }
 
-func (l *SocketListener) track(ss *sdk.ServerSession, c *drainConn, pid int) {
+func (l *SocketListener) track(ss *sdk.ServerSession, sess *socketSession) {
 	defer l.wg.Done()
-	log.Printf("MCP 客户端已连接（进程 %d）", pid)
+	// 查进程在 Windows 上要遍历进程快照，不放在接受连接的循环里。
+	program := clientProgram(sess.pid)
+	l.mu.Lock()
+	sess.program = program
+	l.mu.Unlock()
+	log.Printf("MCP 客户端已连接（%s，进程 %d）", orUnknown(program), sess.pid)
+	l.onChange()
 	_ = ss.Wait()
-	_ = c.Close()
+	_ = sess.conn.Close()
 	l.mu.Lock()
 	delete(l.sessions, ss)
 	l.mu.Unlock()
-	log.Printf("MCP 客户端已断开（进程 %d）", pid)
+	log.Printf("MCP 客户端已断开（%s，进程 %d）", orUnknown(program), sess.pid)
+	l.onChange()
+}
+
+func orUnknown(program string) string {
+	if program == "" {
+		return "未知程序"
+	}
+	return program
+}
+
+// Clients 返回在线的客户端，按连上的先后排列。
+func (l *SocketListener) Clients() []Client {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	clients := make([]Client, 0, len(l.sessions))
+	for _, s := range l.sessions {
+		impl, last := s.conn.clientState()
+		clients = append(clients, Client{
+			ID: s.id, Name: impl.Name, Version: impl.Version, Program: s.program,
+			PID: s.pid, ConnectedAt: s.since, LastActive: last,
+		})
+	}
+	slices.SortFunc(clients, func(a, b Client) int { return cmp.Compare(a.ID, b.ID) })
+	return clients
+}
+
+// DisconnectAll 断开全部会话，socket 照常监听。直接关闭连接：客户端看到的与 Sniffy 退出时一样，
+// 进行中的调用随之取消，不必等它们答完。
+func (l *SocketListener) DisconnectAll() {
+	l.mu.Lock()
+	sessions := slices.Collect(maps.Values(l.sessions))
+	l.mu.Unlock()
+	for _, s := range sessions {
+		_ = s.conn.Close()
+	}
 }
 
 func (l *SocketListener) watch() {

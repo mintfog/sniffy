@@ -1246,7 +1246,16 @@
       "bizStatus": "Business status code",
       "bizStatusHint": "Extracted from JSON responses",
       "tun": "TUN mode",
-      "tunHint": "Capture apps that bypass the system proxy"
+      "tunHint": "Capture apps that bypass the system proxy",
+      "mcpAccess": "MCP access",
+      "mcpAccessHint": "Let AI assistants inspect and work with captured traffic over MCP",
+      "mcpRelay": "Relay",
+      "mcpRelayHint": "Clients connect to Sniffy through the relay",
+      "mcpHttp": "Local HTTP endpoint",
+      "mcpHttpHint": "For clients that only support HTTP",
+      "mcpConfigs": "Client configuration",
+      "mcpConfigsHint": "Copy into each client's MCP configuration",
+      "mcpOnline": "Connected clients"
     },
     "tun": {
       "note": "Turn it on from the Proxy menu; without administrator privileges, turning it on requires authorization. While it is on, all TCP traffic flows into Sniffy through a virtual adapter, and ping to the internet fails (ICMP is not supported yet).",
@@ -1343,6 +1352,64 @@
         "origin_rejected": "Server rejected Sniffy's handshake",
         "https_proxy": "Destination is an HTTPS proxy"
       }
+    },
+    "mcp": {
+      "title": "AI Assistants (MCP)",
+      "enabled": "Enable MCP",
+      "enabledHint": "AI assistants can view captured sessions, bodies and status; turning it off disconnects all clients immediately",
+      "allowModify": "Allow Changes",
+      "allowModifyHint": "Let AI assistants create and change rules, plugins and breakpoints",
+      "allowNetwork": "Allow Sending Requests",
+      "allowNetworkHint": "Let AI assistants send new requests or resend sessions through Sniffy",
+      "reveal": "Allow Reading Raw Credentials",
+      "revealHint": "Cookies, Authorization and other credentials are redacted before reaching AI assistants; turn this on to give them the raw values",
+      "socket": {
+        "in_use": "MCP is already provided by another Sniffy instance, so this one does not accept relay connections.",
+        "failed": "The local socket couldn't be opened, so the relay can't connect for now. The local HTTP endpoint is not affected."
+      },
+      "relay": "Relay",
+      "relayPath": "Install Location",
+      "relayStates": {
+        "missing": "Not installed. Once installed, client configurations use this fixed path, and Sniffy keeps it updated",
+        "current": "Installed and matches this version",
+        "outdated": "Installed but doesn't match this version; it will be updated at next launch, or reinstall now",
+        "installed": "Installed"
+      },
+      "relayNotBundled": "This build doesn't include the relay. Use an official installer or archive",
+      "install": "Install Relay",
+      "reinstall": "Reinstall",
+      "http": "Enable Local HTTP Endpoint",
+      "httpHint": "Listens on 127.0.0.1 only and checks the management API token; use the headless edition to connect from other machines",
+      "httpPort": "Port",
+      "httpPortHint": "Changes take effect immediately",
+      "httpPortInvalid": "Enter a whole number from 1 to 65535",
+      "httpNeedsMcp": "Listens once MCP is enabled.",
+      "httpErrors": {
+        "address_in_use": "Port {{port}} is already in use. Choose another port.",
+        "permission_denied": "No permission to listen on port {{port}}. Choose another port.",
+        "listen_failed": "The local HTTP endpoint couldn't be opened."
+      },
+      "httpUrl": "URL",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyUrl": "Copy URL",
+      "copyToken": "Copy token",
+      "copyConfig": "Copy configuration for {{client}}",
+      "configsNeedRelay": "Install the relay to get configurations for each client.",
+      "clients": {
+        "claudeCode": "Claude Code",
+        "claudeDesktop": "Claude Desktop, Cursor",
+        "vscode": "VS Code",
+        "wsl": "Claude Code in WSL",
+        "http": "HTTP (.mcp.json, token read from the SNIFFY_API_TOKEN environment variable)"
+      },
+      "online": "Connected Clients",
+      "onlineHint": "Clients connected through the relay; HTTP endpoint requests are independent and not listed here",
+      "disconnectAll": "Disconnect All",
+      "noClients": "No clients connected",
+      "unnamed": "Unnamed client",
+      "unknownProgram": "Unknown program",
+      "clientLine": "{{program}} · PID {{pid}} · last active {{active}}"
     }
   },
   "standalone": {
