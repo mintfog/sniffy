@@ -219,9 +219,13 @@ export function valueOptions(c: SearchCondition): readonly string[] | undefined 
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+// charLen 是 text 在 i 处这个字符占的 UTF-16 码元数，基本平面以外的字符占两个。
+const charLen = (text: string, i: number) => (text.codePointAt(i)! > 0xffff ? 2 : 1)
+
 /**
- * 通配符整串匹配（* 任意串、? 任意单字符），双指针回退到最近的 *：最坏 O(文本×模式)，
+ * 通配符整串匹配（* 任意串、? 任意单个字符），双指针回退到最近的 *：最坏 O(文本×模式)，
  * 不会像转成回溯正则那样被 `*a*a*a*b` 一类模式拖成指数级。调用方负责统一大小写。
+ * ? 与回退都按字符而不是 UTF-16 码元前进，与 Go 侧的查询一致。
  */
 export function globMatch(pattern: string, text: string): boolean {
   let p = 0
@@ -229,7 +233,10 @@ export function globMatch(pattern: string, text: string): boolean {
   let star = -1
   let mark = 0
   while (t < text.length) {
-    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === text[t])) {
+    if (p < pattern.length && pattern[p] === '?') {
+      p++
+      t += charLen(text, t)
+    } else if (p < pattern.length && pattern[p] === text[t]) {
       p++
       t++
     } else if (p < pattern.length && pattern[p] === '*') {
@@ -237,7 +244,8 @@ export function globMatch(pattern: string, text: string): boolean {
       mark = t
     } else if (star >= 0) {
       p = star + 1
-      t = ++mark
+      mark += charLen(text, mark)
+      t = mark
     } else {
       return false
     }

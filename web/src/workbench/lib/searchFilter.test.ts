@@ -192,6 +192,9 @@ test('通配符算法：* 可为空、连续 * 等价、? 恰好一个字符', (
   assert.ok(!globMatch('?', ''))
   assert.ok(globMatch('a?c*', 'abcdef'))
   assert.ok(!globMatch('a*c', 'abcd'))
+  assert.ok(globMatch('a?b', 'a😀b'))
+  assert.ok(globMatch('*?b', 'a😀b'))
+  assert.ok(!globMatch('a??b', 'a😀b'))
 })
 
 test('病态正则与通配符不会卡住过滤', () => {
