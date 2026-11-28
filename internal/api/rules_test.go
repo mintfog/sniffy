@@ -304,3 +304,18 @@ func TestRuleCreateValidates(t *testing.T) {
 		t.Errorf("状态码 = %d,规则 %+v", rec.Code, created)
 	}
 }
+
+// TestRuleCreateAcceptsEngineLimits 引擎能照常执行的规则 POST 照收：超过 60 秒的延时由引擎截断，状态码 0 换成默认值，
+// 大 mock 正文不设上限。
+func TestRuleCreateAcceptsEngineLimits(t *testing.T) {
+	t.Parallel()
+	_, mux := newTestServer(t)
+	body := strings.Repeat("x", 2<<20)
+	rec := do(t, mux, http.MethodPost, "/api/intercept/rules", `{"name":"slow","actions":[`+
+		`{"type":"delay","parameters":{"milliseconds":120000}},`+
+		`{"type":"block","parameters":{"statusCode":0}},`+
+		`{"type":"auto_respond","parameters":{"response":{"status":200,"body":"`+body+`"}}}]}`)
+	if rec.Code != http.StatusOK {
+		t.Errorf("状态码 = %d,响应 %.200s", rec.Code, rec.Body.String())
+	}
+}

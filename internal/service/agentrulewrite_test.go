@@ -171,7 +171,45 @@ func TestUpdateAgentRuleChecks(t *testing.T) {
 	}
 }
 
-// TestValidateRule 界面与 REST 写入时也挡下静默失效或危害流量的规则。
+// TestUpdateAgentRuleChecksOnlyEdits 管理全部规则时，用户规则里 MCP 写不出、引擎照常执行的值不妨碍模型改启停与名称；
+// 模型改写的条件与动作照样按 MCP 的要求检查。
+func TestUpdateAgentRuleChecksOnlyEdits(t *testing.T) {
+	svc := newTestService(t)
+	all := AgentRuleWrite{ManageAll: true}
+	delay := func(ms float64) []InterceptAction {
+		return []InterceptAction{{Type: "delay", Parameters: map[string]any{"milliseconds": ms}}}
+	}
+	userRules := map[string]func(*InterceptRule){
+		"block 状态码为 0": func(r *InterceptRule) { r.Actions[0].Parameters["statusCode"] = float64(0) },
+		"延时 120 秒":     func(r *InterceptRule) { r.Actions = delay(120_000) },
+		"延时为 0":        func(r *InterceptRule) { r.Actions = delay(0) },
+		"contains 不带值": func(r *InterceptRule) { r.Conditions = []InterceptCondition{{Type: "url", Operator: "contains"}} },
+		"没有名称":         func(r *InterceptRule) { r.Name = "" },
+	}
+	for name, setup := range userRules {
+		r := agentRule("user")
+		setup(r)
+		id := svc.CreateRule(r).ID
+		updated, err := svc.UpdateAgentRule(id, func(c *InterceptRule) { c.Enabled = false }, all)
+		if err != nil || updated.Enabled {
+			t.Errorf("停用%s的用户规则: err = %v", name, err)
+		}
+	}
+
+	id := svc.CreateRule(agentRule("user")).ID
+	edits := map[string]func(*InterceptRule){
+		"out of range":     func(c *InterceptRule) { c.Actions = delay(120_000) },
+		"needs a value":    func(c *InterceptRule) { c.Conditions[0] = InterceptCondition{Type: "url", Operator: "contains"} },
+		"name is required": func(c *InterceptRule) { c.Name = " " },
+	}
+	for want, edit := range edits {
+		if _, err := svc.UpdateAgentRule(id, edit, all); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+}
+
+// TestValidateRule REST 写入时挡下静默失效或危害流量的规则。
 func TestValidateRule(t *testing.T) {
 	cases := []struct {
 		rule *InterceptRule
@@ -181,10 +219,10 @@ func TestValidateRule(t *testing.T) {
 		{&InterceptRule{Conditions: []InterceptCondition{{Type: "url", Operator: "regex", Value: "("}}}, "invalid regex"},
 		{&InterceptRule{Conditions: []InterceptCondition{{Type: "request_header", HeaderName: "a b"}}}, "invalid header name"},
 		{&InterceptRule{Actions: []InterceptAction{{Type: "modify_status", Parameters: map[string]any{"statusCode": float64(42)}}}}, "out of range"},
-		{&InterceptRule{Actions: []InterceptAction{{Type: "delay", Parameters: map[string]any{"milliseconds": 60_001}}}}, "out of range"},
+		{&InterceptRule{Actions: []InterceptAction{{Type: "block", Parameters: map[string]any{"statusCode": float64(-1)}}}}, "out of range"},
 		{&InterceptRule{Actions: []InterceptAction{{Type: "modify_headers", Parameters: map[string]any{"name": "X", "value": "a\nb"}}}}, "CR or LF"},
 		{&InterceptRule{Actions: []InterceptAction{{Type: "replace_body", Parameters: map[string]any{"contentType": "a\r\n"}}}}, "CR or LF"},
-		{&InterceptRule{Actions: []InterceptAction{{Type: "auto_respond", Parameters: map[string]any{"response": map[string]any{"body": strings.Repeat("x", maxMockBody+1)}}}}}, "larger than"},
+		{&InterceptRule{Actions: []InterceptAction{{Type: "auto_respond", Parameters: map[string]any{"response": map[string]any{"status": float64(1000)}}}}}, "out of range"},
 		{&InterceptRule{Actions: []InterceptAction{{Type: "auto_respond", Parameters: map[string]any{"response": map[string]any{"headers": map[string]any{"X": []any{"ok", "a\nb"}}}}}}}, "CR or LF"},
 		{&InterceptRule{Actions: []InterceptAction{{Type: "modify_response_headers", Parameters: map[string]any{"responseHeaders": map[string]any{"remove": []any{"bad name"}}}}}}, "invalid header name"},
 	}
@@ -195,6 +233,30 @@ func TestValidateRule(t *testing.T) {
 	}
 	if err := ValidateRule(newRule("ok", true)); err != nil {
 		t.Errorf("合法的规则: %v", err)
+	}
+}
+
+// TestValidateRuleAcceptsEngineDefaults 引擎能照常执行的值 REST 放行：延时被截断、状态码 0 换成默认值、
+// mock 正文不设上限。MCP 写入同样的值时报错。
+func TestValidateRuleAcceptsEngineDefaults(t *testing.T) {
+	cases := []struct {
+		action InterceptAction
+		want   string
+	}{
+		{InterceptAction{Type: "delay", Parameters: map[string]any{"milliseconds": float64(120_000)}}, "milliseconds"},
+		{InterceptAction{Type: "block", Parameters: map[string]any{"statusCode": float64(0)}}, "statusCode"},
+		{InterceptAction{Type: "auto_respond", Parameters: map[string]any{"response": map[string]any{"status": float64(0)}}}, "response status"},
+		{InterceptAction{Type: "auto_respond", Parameters: map[string]any{"response": map[string]any{"body": strings.Repeat("x", maxMockBody+1)}}}, "larger than"},
+	}
+	for _, c := range cases {
+		r := agentRule("limits")
+		r.Actions = []InterceptAction{c.action}
+		if err := ValidateRule(r); err != nil {
+			t.Errorf("REST 写入 %+v: %v", c.action, err)
+		}
+		if err := validateAgentRule(r); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("MCP 写入 %+v: err = %v, want %q", c.action, err, c.want)
+		}
 	}
 }
 

@@ -84,9 +84,11 @@ func (s *Service) UpdateAgentRule(id string, edit func(*InterceptRule), w AgentR
 		if err := w.check(existing); err != nil {
 			return nil, err
 		}
-		c := copyRule(existing)
+		// 比较的基准也经 copyRule 的 JSON 往返：existing 里进程内建的参数可能是 int，复制后成了 float64，
+		// 直接拿 existing 比会把没改的部分当成改过。
+		orig, c := copyRule(existing), copyRule(existing)
 		edit(&c)
-		if err := validateAgentRule(&c); err != nil {
+		if err := validateAgentUpdate(&orig, &c); err != nil {
 			return nil, err
 		}
 		expires, err := w.expiresAt(existing.ExpiresAt)

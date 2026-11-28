@@ -8,6 +8,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"regexp/syntax"
 	"slices"
@@ -31,14 +32,15 @@ var (
 	RuleResponseActions = []string{"modify_status", "modify_response_headers", "modify_response_body"}
 )
 
-// maxRuleDelayMs 是 delay 动作的上限，与引擎一致。
+// maxRuleDelayMs 是 MCP 写入的 delay 上限，与引擎截断的上限一致。
 const maxRuleDelayMs = 60_000
 
 // ErrRuleNotFound 表示规则不存在或已经到期。
 var ErrRuleNotFound = errors.New("rule not found")
 
 // ValidateRule 检查规则里一写错就静默失效或危害流量的部分：正则能编译、头名合法、头值与 Content-Type
-// 不含 CR/LF、状态码与延迟在范围内、mock 正文不超过上限。界面与 REST 写入的规则只做这些检查。
+// 不含 CR/LF、状态码写得出合法的状态行。管理 API 写入的规则只做这些检查，引擎能照常执行的值一律放行；
+// 桌面界面的写入不经过它。
 func ValidateRule(r *InterceptRule) error {
 	switch strings.ToUpper(r.LogicOperator) {
 	case "", "AND", "OR":
@@ -58,29 +60,86 @@ func ValidateRule(r *InterceptRule) error {
 	return nil
 }
 
-// validateAgentRule 在 ValidateRule 之外要求类型与运算符都是引擎认识的、动作参数齐全。
+// validateAgentRule 在 ValidateRule 之外要求类型与运算符都是引擎认识的、动作参数齐全、取值在范围内。
 // 模型写错键名或漏写参数时，规则不会静默失效，而是返回能据以改正的错误。
 func validateAgentRule(r *InterceptRule) error {
 	if strings.TrimSpace(r.Name) == "" {
 		return errors.New("name is required")
 	}
-	if len(r.Conditions) == 0 {
+	if err := requireConditions(r.Conditions); err != nil {
+		return err
+	}
+	if err := requireActions(r.Actions); err != nil {
+		return err
+	}
+	return ValidateRule(r)
+}
+
+// validateAgentUpdate 是更新时的 validateAgentRule：名称、条件、动作只在这次改了时才做 MCP 额外的检查。
+// 没改的部分可能是用户写下、引擎照常执行的值，为它们报错，模型连启停都改不了，还会以为是自己写错了。
+func validateAgentUpdate(old, r *InterceptRule) error {
+	if r.Name != old.Name && strings.TrimSpace(r.Name) == "" {
+		return errors.New("name is required")
+	}
+	if !reflect.DeepEqual(r.Conditions, old.Conditions) {
+		if err := requireConditions(r.Conditions); err != nil {
+			return err
+		}
+	}
+	if !reflect.DeepEqual(r.Actions, old.Actions) {
+		if err := requireActions(r.Actions); err != nil {
+			return err
+		}
+	}
+	return ValidateRule(r)
+}
+
+func requireConditions(conditions []InterceptCondition) error {
+	if len(conditions) == 0 {
 		return errors.New("at least one condition is required; a rule without conditions would match every request")
 	}
-	if len(r.Actions) == 0 {
-		return errors.New("at least one action is required")
-	}
-	for i, c := range r.Conditions {
+	for i, c := range conditions {
 		if err := requireCondition(c); err != nil {
 			return fmt.Errorf("conditions[%d] (%s): %w", i, c.Type, err)
 		}
 	}
-	for i, a := range r.Actions {
-		if err := requireActionParams(a); err != nil {
+	return nil
+}
+
+func requireActions(actions []InterceptAction) error {
+	if len(actions) == 0 {
+		return errors.New("at least one action is required")
+	}
+	for i, a := range actions {
+		err := requireActionParams(a)
+		if err == nil {
+			err = checkAgentLimits(a)
+		}
+		if err != nil {
 			return fmt.Errorf("actions[%d] (%s): %w", i, a.Type, err)
 		}
 	}
-	return ValidateRule(r)
+	return nil
+}
+
+// checkAgentLimits 是只对 MCP 写入的规则做的范围检查。超出范围的延时与状态码引擎会截断或换成默认值，
+// 模型写出这样的值多半是写错了，报错比静默改掉更便于改正；mock 正文的上限防止模型把 rules.json 撑大。
+func checkAgentLimits(a InterceptAction) error {
+	p := a.Parameters
+	if code, ok := paramInt(p["statusCode"]); ok && (code < 100 || code > 999) {
+		return fmt.Errorf("statusCode %d is out of range 100-999", code)
+	}
+	if ms, ok := paramInt(p["milliseconds"]); ok && ms > maxRuleDelayMs {
+		return fmt.Errorf("milliseconds %d is out of range 1-%d", ms, maxRuleDelayMs)
+	}
+	resp, _ := p["response"].(map[string]any)
+	if code, ok := paramInt(resp["status"]); ok && (code < 100 || code > 999) {
+		return fmt.Errorf("response status %d is out of range 100-999", code)
+	}
+	if len(paramString(resp["body"])) > maxMockBody {
+		return fmt.Errorf("response body is larger than %d bytes", maxMockBody)
+	}
+	return nil
 }
 
 func validateCondition(c InterceptCondition) error {
@@ -150,11 +209,8 @@ func validateAction(a InterceptAction) error {
 	if strings.ContainsAny(paramString(p["contentType"]), "\r\n") {
 		return errors.New("contentType must not contain CR or LF")
 	}
-	if code, ok := paramInt(p["statusCode"]); ok && (code < 100 || code > 999) {
+	if code, ok := paramInt(p["statusCode"]); ok && invalidStatus(code) {
 		return fmt.Errorf("statusCode %d is out of range 100-999", code)
-	}
-	if ms, ok := paramInt(p["milliseconds"]); ok && (ms < 0 || ms > maxRuleDelayMs) {
-		return fmt.Errorf("milliseconds %d is out of range 0-%d", ms, maxRuleDelayMs)
 	}
 	if resp, ok := p["response"].(map[string]any); ok {
 		return checkMockResponse(resp)
@@ -162,12 +218,14 @@ func validateAction(a InterceptAction) error {
 	return nil
 }
 
+// invalidStatus 报告 code 是否会写出非法的状态行。0 在引擎里表示没给，换成默认状态码。
+func invalidStatus(code int) bool {
+	return code != 0 && (code < 100 || code > 999)
+}
+
 func checkMockResponse(resp map[string]any) error {
-	if code, ok := paramInt(resp["status"]); ok && (code < 100 || code > 999) {
+	if code, ok := paramInt(resp["status"]); ok && invalidStatus(code) {
 		return fmt.Errorf("response status %d is out of range 100-999", code)
-	}
-	if len(paramString(resp["body"])) > maxMockBody {
-		return fmt.Errorf("response body is larger than %d bytes", maxMockBody)
 	}
 	if strings.ContainsAny(paramString(resp["contentType"]), "\r\n") {
 		return errors.New("response contentType must not contain CR or LF")
