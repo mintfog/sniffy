@@ -9,8 +9,10 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // socket 的状态。
@@ -50,6 +52,8 @@ type Host struct {
 	sock      *SocketListener
 	sockState string
 	sockErr   string
+	// retryStop 在 socket 被另一个实例占着、等着接手时不为空，关闭它即停止检查，见 retrySocketLocked。
+	retryStop chan struct{}
 }
 
 // Status 是设置页显示的 MCP 接入状态。Revision 随每次变化递增，供调用方丢弃迟到的旧快照。
@@ -130,6 +134,10 @@ func (h *Host) SetEnabled(on bool) {
 	if !on {
 		h.mount(nil)
 		h.srv.stopCalls()
+		if h.retryStop != nil {
+			close(h.retryStop)
+			h.retryStop = nil
+		}
 		if h.sock != nil {
 			h.sock.Close()
 			h.sock = nil
@@ -153,11 +161,18 @@ func (h *Host) listenSocketLocked() {
 		}
 		return
 	}
+	if errors.Is(h.trySocketLocked(), ErrSocketInUse) {
+		h.retrySocketLocked()
+	}
+}
+
+// trySocketLocked 在 socket 上监听，结果记进 sockState 与日志。
+func (h *Host) trySocketLocked() error {
 	sock, err := h.srv.listenSocket(h.opts.Socket, h.NotifyChanged)
 	switch {
 	case errors.Is(err, ErrSocketInUse):
 		h.sockState, h.sockErr = SocketInUse, err.Error()
-		log.Printf("%v，本实例不监听 %s", err, h.opts.Socket)
+		log.Printf("%v，本实例不监听 %s，它关闭 MCP 或退出后由本实例接手", err, h.opts.Socket)
 	case err != nil:
 		h.sockState, h.sockErr = SocketFailed, err.Error()
 		log.Printf("MCP 的本机 socket 未开启: %v", err)
@@ -165,6 +180,46 @@ func (h *Host) listenSocketLocked() {
 		h.sock, h.sockState, h.sockErr = sock, SocketListening, ""
 		log.Printf("MCP 本机 socket 监听于 %s", h.opts.Socket)
 	}
+	return err
+}
+
+// retrySocketLocked 在另一个实例占着 socket 时定时检查，它关闭 MCP 或退出时删掉 socket 文件，本实例随即接手。
+func (h *Host) retrySocketLocked() {
+	stop := make(chan struct{})
+	h.retryStop = stop
+	go func() {
+		t := time.NewTicker(socketCheckInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
+			if h.takeOverSocket(stop) {
+				return
+			}
+		}
+	}()
+}
+
+// takeOverSocket 在 socket 文件不见了时接手监听，不必再检查时返回 true。文件还在时不试连：试连会在
+// 那个实例上建一个空会话、记两行日志；它异常退出留下的文件，要等本实例重新开启 MCP 时才认出是残留。
+func (h *Host) takeOverSocket(stop chan struct{}) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.retryStop != stop {
+		return true
+	}
+	if _, err := os.Lstat(h.opts.Socket); err == nil {
+		return false
+	}
+	if errors.Is(h.trySocketLocked(), ErrSocketInUse) {
+		return false
+	}
+	h.retryStop = nil
+	h.NotifyChanged()
+	return true
 }
 
 // Status 返回当前的接入状态与在线的客户端。

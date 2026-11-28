@@ -53,6 +53,12 @@ func (m *mountRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r)
 }
 
+func (h *Host) pendingRetry() chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.retryStop
+}
+
 // TestHostToggle：关闭总开关立刻取下 /mcp、关闭 socket 并断开会话，再开启又能连上。
 func TestHostToggle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
@@ -234,5 +240,56 @@ func TestHostDisableCancelsCalls(t *testing.T) {
 			}))
 			within(t, "调用结束", ended)
 		})
+	}
+}
+
+// TestHostTakesOverSocket：socket 被另一个实例占着时，那个实例关闭 MCP、删掉 socket 文件后由本实例接手；
+// 文件还在时不去试连它。本实例关闭 MCP 后，等着接手的检查随之停止。
+func TestHostTakesOverSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	first := NewHost(newServer(t, newTestService(t), Access{}), HostOptions{Socket: path})
+	second := NewHost(newServer(t, newTestService(t), Access{}), HostOptions{Socket: path})
+	t.Cleanup(func() {
+		first.SetEnabled(false)
+		second.SetEnabled(false)
+	})
+	first.SetEnabled(true)
+	before := first.Status().Revision
+	second.SetEnabled(true)
+	stop := second.pendingRetry()
+	if st := second.Status().Socket.State; st != SocketInUse || stop == nil {
+		t.Fatalf("另一个实例占用时应报 in_use 并等着接手: %s", st)
+	}
+
+	// 判断占用时的那次试连在 first 上建了会话又断开，连上、断开各通知一次，都发完再记修订号。
+	waitFor(t, "试连的会话断开", func() bool { return first.Status().Revision >= before+2 })
+	rev := first.Status().Revision
+	if second.takeOverSocket(stop) {
+		t.Fatal("socket 文件还在时不应接手")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := first.Status().Revision; got != rev {
+		t.Fatalf("文件还在时不应试连另一个实例（修订号 %d → %d）", rev, got)
+	}
+
+	first.SetEnabled(false)
+	if !second.takeOverSocket(stop) || second.pendingRetry() != nil {
+		t.Fatal("另一个实例关闭 MCP 后应接手并停止检查")
+	}
+	if st := second.Status().Socket.State; st != SocketListening {
+		t.Fatalf("接手后应在监听: %s", st)
+	}
+	mustCall(t, dialSocket(t, path, ""), "get_status", nil)
+
+	// second 占着时 first 重新开启，随后先关闭 MCP：second 再删掉 socket 文件，first 的检查也不接手。
+	first.SetEnabled(true)
+	stale := first.pendingRetry()
+	first.SetEnabled(false)
+	second.SetEnabled(false)
+	if !first.takeOverSocket(stale) || first.Status().Socket.State != SocketOff {
+		t.Fatalf("关闭 MCP 后检查应停止、不接手: %+v", first.Status().Socket)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("关闭 MCP 后检查不应重新监听: %v", err)
 	}
 }

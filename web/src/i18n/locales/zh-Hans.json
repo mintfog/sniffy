@@ -1376,7 +1376,7 @@
       "reveal": "允许读取凭据原文",
       "revealHint": "默认把 Cookie、Authorization 等凭据脱敏后再交给 AI 助手；开启后给出原文",
       "socket": {
-        "in_use": "MCP 已由另一个 Sniffy 实例提供，本实例不接受中继的连接。",
+        "in_use": "MCP 已由另一个 Sniffy 实例提供，本实例不接受中继的连接；它关闭 MCP 或退出后由本实例接手，异常退出时要在这里重新开启 MCP。",
         "failed": "本机 socket 没能开启，中继暂时连不上；本机 HTTP 端点不受影响。"
       },
       "relay": "中继",

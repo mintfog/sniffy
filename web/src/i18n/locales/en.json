@@ -1377,7 +1377,7 @@
       "reveal": "Allow Reading Raw Credentials",
       "revealHint": "Cookies, Authorization and other credentials are redacted before reaching AI assistants; turn this on to give them the raw values",
       "socket": {
-        "in_use": "MCP is already provided by another Sniffy instance, so this one does not accept relay connections.",
+        "in_use": "MCP is already provided by another Sniffy instance, so this one does not accept relay connections. This one takes over when that instance turns MCP off or quits; if it crashed, turn MCP off and on again here.",
         "failed": "The local socket couldn't be opened, so the relay can't connect for now. The local HTTP endpoint is not affected."
       },
       "relay": "Relay",

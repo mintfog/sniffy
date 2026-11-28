@@ -51,7 +51,7 @@ claude mcp add -s user sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
 
 Windows 上还会给出「WSL 里的 Claude Code」的配置，WSL 中的 Claude Code 由此连接 Windows 上的 Sniffy。
 
-中继只连接当前用户运行的 Sniffy。同一用户同时运行多个 Sniffy 时，只有最先开启 MCP 的那个接受中继的连接；其余的要在它关闭 MCP 后，自己重新开启 MCP 或重启才会接手。
+中继只连接当前用户运行的 Sniffy。同一用户同时运行多个 Sniffy 时，只有最先开启 MCP 的那个接受中继的连接；它关闭 MCP 或退出后，约 10 秒内由另一个开着 MCP 的实例接手。它异常退出时，要在另一个实例里重新开启 MCP 才会接手。
 
 ### 本机 HTTP 端点
 

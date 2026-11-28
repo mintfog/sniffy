@@ -168,7 +168,7 @@ test('MCP 关着时说明本机 HTTP 端点还没监听；socket 被另一个实
   useMcp.setState({ status: null })
   status = mcpStatus({ socket: { state: 'in_use', error: 'MCP 已由另一个 Sniffy 实例提供' } })
   render(<McpAccess />)
-  expect(await screen.findByRole('alert')).toHaveTextContent('MCP 已由另一个 Sniffy 实例提供，本实例不接受中继的连接。')
+  expect(await screen.findByRole('alert')).toHaveTextContent('MCP 已由另一个 Sniffy 实例提供，本实例不接受中继的连接；它关闭 MCP 或退出后由本实例接手，异常退出时要在这里重新开启 MCP。')
 })
 
 test('同时挂着的分节只订阅一份 mcp_state，全部卸载后取消', async () => {

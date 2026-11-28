@@ -51,7 +51,7 @@ claude mcp add -s user sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
 
 On Windows there is also a configuration for **Claude Code in WSL**, which lets Claude Code inside WSL connect to Sniffy on Windows.
 
-The relay connects only to a Sniffy run by the same user. If the same user runs several Sniffy instances, only the one that turned MCP on first accepts relay connections. The others take over only after it turns MCP off and they turn MCP on again or restart.
+The relay connects only to a Sniffy run by the same user. If the same user runs several Sniffy instances, only the one that turned MCP on first accepts relay connections. When it turns MCP off or quits, another instance with MCP on takes over within about 10 seconds. If it crashes, turn MCP on again in another instance for that one to take over.
 
 ### Local HTTP endpoint
 
