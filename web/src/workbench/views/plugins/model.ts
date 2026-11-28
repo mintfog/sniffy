@@ -53,6 +53,30 @@ export const LOG_TONE: Record<string, string> = {
   debug: 'text-fg-muted',
 }
 
+/** 键序无关的规整序列化，供脏检查比较（表单/JSON 两态与键序差异不应误判为已改）。 */
+export function canonSettings(v: unknown): string {
+  return JSON.stringify(v, (_k, val) =>
+    val && typeof val === 'object' && !Array.isArray(val)
+      ? Object.fromEntries(Object.keys(val as Record<string, unknown>).sort().map((k) => [k, (val as Record<string, unknown>)[k]]))
+      : val,
+  )
+}
+
+/** 配置面板展示的清单内容，键序无关；缺省值与配置面板的初值一致，后端存下的与面板提交的同样取值得到同一个结果。 */
+export function configPrint(p: Plugin): string {
+  return canonSettings([
+    p.name,
+    p.version,
+    p.author ?? '',
+    p.description,
+    p.priority ?? 100,
+    p.whitelist ?? [],
+    p.blacklist ?? [],
+    p.settings ?? {},
+    p.settingsSchema ?? [],
+  ])
+}
+
 function asStringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }

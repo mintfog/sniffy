@@ -61,6 +61,54 @@ test('有未保存的配置改动时，别处的改动不覆盖本地内容', as
   expect(screen.getByDisplayValue('本地改动')).toBeInTheDocument()
 })
 
+test('保存配置后刷新回来的是同样的内容，面板不重建，「已保存」提示与所在视图都留着', async () => {
+  const schema = [{ key: 'mode', type: 'string' }]
+  let current: Record<string, unknown> = { ...mine, settings: { mode: 'a' }, settingsSchema: schema }
+  wails.handlers.set('GetPlugins', () => [current])
+  wails.handlers.set('UpdatePluginManifest', (_id, patch) => {
+    current = { ...current, ...(patch as Record<string, unknown>) }
+    void wails.emit('plugins_changed', null)
+    return null
+  })
+  await opened()
+  fireEvent.click(screen.getByText('配置'))
+  fireEvent.click(screen.getByText('JSON'))
+  fireEvent.change(screen.getByDisplayValue('我的插件'), { target: { value: '新名字' } })
+  await act(async () => {
+    fireEvent.click(screen.getByText('应用'))
+    await new Promise(r => setTimeout(r, 30))
+  })
+  expect(await screen.findAllByText('新名字')).not.toHaveLength(0)
+  expect(screen.getByText('已保存')).toBeInTheDocument()
+  // 仍在 JSON 视图：设置是 JSON 编辑器，不是表单里的输入框。
+  expect(screen.getByLabelText('设置')).toHaveAttribute('contenteditable')
+  expect(screen.queryByDisplayValue('a')).not.toBeInTheDocument()
+})
+
+test('保存配置后输入框显示存下的值：名称留空存成插件 ID，优先级无效存成 100，首尾空白去掉', async () => {
+  let current: Record<string, unknown> = { ...mine, priority: 100 }
+  wails.handlers.set('GetPlugins', () => [current])
+  wails.handlers.set('UpdatePluginManifest', (_id, patch) => {
+    current = { ...current, ...(patch as Record<string, unknown>) }
+    void wails.emit('plugins_changed', null)
+    return null
+  })
+  await opened()
+  fireEvent.click(screen.getByText('配置'))
+  fireEvent.change(screen.getByDisplayValue('我的插件'), { target: { value: '' } })
+  fireEvent.change(screen.getByDisplayValue('100'), { target: { value: '0' } })
+  fireEvent.change(screen.getByDisplayValue('1.0.0'), { target: { value: ' 2.0.0 ' } })
+  await act(async () => {
+    fireEvent.click(screen.getByText('应用'))
+    await new Promise(r => setTimeout(r, 30))
+  })
+  expect(current).toMatchObject({ name: 'mine', priority: 100, version: '2.0.0' })
+  expect(screen.getByText('已保存')).toBeInTheDocument()
+  expect(screen.getByDisplayValue('mine')).toBeInTheDocument()
+  expect(screen.getByDisplayValue('100')).toBeInTheDocument()
+  expect(screen.getByDisplayValue('2.0.0')).toBeInTheDocument()
+})
+
 test('源码在别处改了，没有未保存的编辑时编辑器换成新源码', async () => {
   const { container } = await opened()
   source = 'function onRequest(f){ /* mcp */ }'

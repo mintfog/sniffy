@@ -9,7 +9,7 @@ import { Chip, cx, Divider, EmptyState, IconButton } from '../ui/primitives'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ResizeHandle } from '../ui/ResizeHandle'
 import { ConnIndicator, DetailBar, Sidebar, SidebarItem, SplitView, StatusFooter } from '../ui/native'
-import { LOG_CAP, type LogEntry, type Plugin, toLogs, toPlugin } from './plugins/model'
+import { configPrint, LOG_CAP, type LogEntry, type Plugin, toLogs, toPlugin } from './plugins/model'
 import { ConfigPanel, LogPanel, NewPluginModal, ScriptPanel } from './plugins/panels'
 
 type Tab = 'code' | 'config'
@@ -117,14 +117,16 @@ export function PluginsView() {
   }, [])
 
   const selected = plugins.find((p) => p.id === selectedId) ?? null
-  // 配置面板按清单内容取 key：内容在别处变了就以新值重建；有未保存的配置改动时保留本地内容。
-  const configPrint = selected
-    ? JSON.stringify([selected.name, selected.version, selected.author, selected.description, selected.priority, selected.whitelist, selected.blacklist, selected.settings, selected.settingsSchema])
-    : ''
-  const [configKey, setConfigKey] = useState(configPrint)
+  // 清单内容在别处变了，配置面板以新值重建；有未保存的配置改动时保留本地内容。shownPrint 是面板当前显示的
+  // 清单内容：面板保存后即换成存下的内容，刷新回来相同就不重建，「已保存」提示与所在视图都留着。
+  const print = selected ? configPrint(selected) : ''
+  const shownPrint = useRef(print)
+  const [configEpoch, setConfigEpoch] = useState(0)
   useEffect(() => {
-    if (!configDirtyRef.current) setConfigKey(configPrint)
-  }, [configPrint])
+    if (configDirtyRef.current || print === shownPrint.current) return
+    shownPrint.current = print
+    setConfigEpoch((n) => n + 1)
+  }, [print])
   const enabledCount = plugins.filter((p) => p.enabled).length
 
   const selectPlugin = (id: string) => {
@@ -320,7 +322,15 @@ export function PluginsView() {
                   <ScriptPanel key={`s-${selected.id}`} plugin={selected} refresh={revision} onDirtyChange={(d) => (scriptDirtyRef.current = d)} />
                 </div>
                 <div className={cx('flex min-h-0 flex-1 flex-col', tab !== 'config' && 'hidden')}>
-                  <ConfigPanel key={`c-${selected.id}-${configKey}`} plugin={selected} onSaved={load} onDirtyChange={(d) => (configDirtyRef.current = d)} />
+                  <ConfigPanel
+                    key={`c-${selected.id}-${configEpoch}`}
+                    plugin={selected}
+                    onSaved={(saved) => {
+                      shownPrint.current = saved
+                      load()
+                    }}
+                    onDirtyChange={(d) => (configDirtyRef.current = d)}
+                  />
                 </div>
               </div>
 
