@@ -110,6 +110,11 @@ type Server struct {
 	mu         sync.Mutex
 	access     Access
 	registered map[string]bool
+
+	// calls 在 MCP 关闭时取消，见 bindCalls；callsMu 保护它与 cancelCalls。
+	callsMu     sync.Mutex
+	calls       context.Context
+	cancelCalls context.CancelFunc
 }
 
 // heavySlots 是重型操作同时运行的上限。
@@ -141,9 +146,11 @@ func New(opts Options) *Server {
 		pluginRun:  make(chan struct{}, 1),
 		registered: map[string]bool{},
 	}
+	s.calls, s.cancelCalls = context.WithCancel(context.Background())
 	s.sdk = sdk.NewServer(&sdk.Implementation{Name: "sniffy", Title: "Sniffy", Version: opts.Version}, &sdk.ServerOptions{
 		Instructions: instructions,
 	})
+	s.sdk.AddReceivingMiddleware(s.bindCalls)
 	s.tools = append(s.readTools(), s.modifyTools()...)
 	s.SetAccess(opts.Access)
 	s.addResources()
@@ -153,6 +160,38 @@ func New(opts Options) *Server {
 
 // SDK 返回底层的 MCP 服务，供各接入方式建立会话。
 func (s *Server) SDK() *sdk.Server { return s.sdk }
+
+// bindCalls 让收到的请求在 MCP 关闭时取消。关闭要等进行中的调用结束：socket 会话的 Close 等它们答完，
+// 退出时 HTTP 的 Shutdown 等请求结束，而无状态 HTTP 上 2025-11-25 的请求不随 HTTP 请求取消。等待类工具
+// 最长两分钟，不取消就一直拖着关闭与退出。
+func (s *Server) bindCalls(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+		s.callsMu.Lock()
+		calls := s.calls
+		s.callsMu.Unlock()
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(calls, cancel)
+		defer stop()
+		return next(ctx, method, req)
+	}
+}
+
+// stopCalls 取消进行中的调用，之后收到的也立即取消，直到 resumeCalls。
+func (s *Server) stopCalls() {
+	s.callsMu.Lock()
+	defer s.callsMu.Unlock()
+	s.cancelCalls()
+}
+
+// resumeCalls 让之后收到的调用照常执行。
+func (s *Server) resumeCalls() {
+	s.callsMu.Lock()
+	defer s.callsMu.Unlock()
+	if s.calls.Err() != nil {
+		s.calls, s.cancelCalls = context.WithCancel(context.Background())
+	}
+}
 
 // SetAccess 更新权限并增删相应档位的工具，SDK 随之向在线的客户端推送 list_changed。
 func (s *Server) SetAccess(a Access) {

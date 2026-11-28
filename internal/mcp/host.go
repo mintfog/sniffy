@@ -36,7 +36,7 @@ type HostOptions struct {
 }
 
 // Host 按总开关启停 MCP 的接入：开着时监听本机 socket、挂上 /mcp（headless 在管理 API 上，桌面在本机
-// HTTP 端点上），关闭时取下两者，socket 上的会话随之断开（/mcp 是无状态的，没有长连的会话）。
+// HTTP 端点上），关闭时取下两者、取消进行中的调用，socket 上的会话随之断开（/mcp 是无状态的，没有长连的会话）。
 // headless 与桌面共用，设置页改了总开关立刻生效。
 type Host struct {
 	srv      *Server
@@ -129,6 +129,7 @@ func (h *Host) SetEnabled(on bool) {
 	defer h.NotifyChanged()
 	if !on {
 		h.mount(nil)
+		h.srv.stopCalls()
 		if h.sock != nil {
 			h.sock.Close()
 			h.sock = nil
@@ -137,6 +138,7 @@ func (h *Host) SetEnabled(on bool) {
 		log.Printf("MCP 已关闭")
 		return
 	}
+	h.srv.resumeCalls()
 	h.mount(h.handler)
 	a := h.srv.Access()
 	log.Printf("MCP 已开启：修改档 %s，发请求档 %s，读取凭据原文 %s，管理全部规则与插件 %s", onOffZh(a.Modify), onOffZh(a.Network), onOffZh(a.Reveal), onOffZh(a.ManageAll))

@@ -6,15 +6,21 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mintfog/sniffy/internal/core"
 )
 
 // mountRecorder 记下 Host 当前挂在 /mcp 上的处理器。
@@ -33,6 +39,18 @@ func (m *mountRecorder) mounted() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.h != nil
+}
+
+// ServeHTTP 交给当前挂上的处理器，与管理 API 的 /mcp 一样，取下后返回 404。
+func (m *mountRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	h := m.h
+	m.mu.Unlock()
+	if h == nil {
+		http.NotFound(w, r)
+		return
+	}
+	h.ServeHTTP(w, r)
 }
 
 // TestHostToggle：关闭总开关立刻取下 /mcp、关闭 socket 并断开会话，再开启又能连上。
@@ -142,5 +160,79 @@ func TestHostSocketStates(t *testing.T) {
 	h.SetEnabled(true)
 	if st := h.Status(); !st.Enabled || st.Socket.State != SocketInUse || st.Socket.Error == "" {
 		t.Fatalf("另一个实例占用时应报 in_use: %+v", st.Socket)
+	}
+}
+
+// startLongWait 发起一次要等 30 秒的 wait_for_sessions，等它开始等待后返回；调用结束时 ended 关闭。
+func startLongWait(t *testing.T, bus *core.EventBus, cs *sdk.ClientSession) (ended chan struct{}) {
+	t.Helper()
+	ended = make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, _ = cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "wait_for_sessions", Arguments: map[string]any{"timeoutSeconds": 30}})
+	}()
+	waitSubscribers(t, bus, 1)
+	return ended
+}
+
+func within(t *testing.T, what string, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s 在等进行中的 wait_for_sessions 到时限", what)
+	}
+}
+
+func runAsync(fn func()) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	return done
+}
+
+// TestHostDisableCancelsCalls：关闭 MCP 时进行中的等待类调用随之取消，socket 与 HTTP、两代协议上
+// 关闭与 HTTP 服务的 Shutdown 都不等它到时限；再开启后调用照常执行。
+func TestHostDisableCancelsCalls(t *testing.T) {
+	for _, era := range eras {
+		t.Run("socket/"+era.name, func(t *testing.T) {
+			svc := newTestService(t)
+			path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+			h := NewHost(newServer(t, svc, Access{}), HostOptions{Socket: path})
+			t.Cleanup(func() { h.SetEnabled(false) })
+			h.SetEnabled(true)
+			ended := startLongWait(t, svc.Bus(), dialSocket(t, path, era.version))
+			within(t, "关闭 MCP", runAsync(func() { h.SetEnabled(false) }))
+			within(t, "调用结束", ended)
+
+			h.SetEnabled(true)
+			mustCall(t, dialSocket(t, path, era.version), "wait_for_sessions", map[string]any{"timeoutSeconds": 1})
+		})
+		t.Run("http/"+era.name, func(t *testing.T) {
+			svc := newTestService(t)
+			var m mountRecorder
+			h := NewHost(newServer(t, svc, Access{}), HostOptions{Mount: m.mount})
+			t.Cleanup(func() { h.SetEnabled(false) })
+			h.SetEnabled(true)
+			ts := httptest.NewServer(&m)
+			t.Cleanup(ts.Close)
+			c := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil)
+			cs, err := c.Connect(context.Background(), &sdk.StreamableClientTransport{Endpoint: ts.URL, DisableStandaloneSSE: true},
+				&sdk.ClientSessionOptions{ProtocolVersion: era.version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			ended := startLongWait(t, svc.Bus(), cs)
+			within(t, "关闭 MCP 并停止 HTTP 服务", runAsync(func() {
+				h.SetEnabled(false)
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_ = ts.Config.Shutdown(ctx)
+			}))
+			within(t, "调用结束", ended)
+		})
 	}
 }
