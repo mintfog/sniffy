@@ -9,6 +9,7 @@ import { usePrefs } from '../prefs'
 import { hasBizRules } from '../lib/bizStatus'
 import { formatClock, formatDuration, formatSize, isAwaitingResponse, statusLabel, statusTone, toneText } from '../lib/format'
 import type { MarkColor, TrafficRow } from '../lib/types'
+import type { SortState } from '../lib/sortRows'
 import { ContentKindIcon, cx, MethodTag, ProcessAvatar, StatusDot, StatusSpinner } from '../ui/primitives'
 import { JumpToLatestButton } from '../ui/controls'
 import { markColor } from '../ui/styles'
@@ -122,7 +123,7 @@ const COLS: ColDef[] = [
   },
   {
     key: 'kind',
-    header: () => '',
+    header: (t) => t('traffic.col.kind'),
     width: 28,
     align: 'center',
     cell: (row) => <ContentKindIcon kind={row.contentKind} />,
@@ -262,68 +263,6 @@ const alignCls: Record<Align, string> = {
   center: 'justify-center text-center',
 }
 
-/** 列排序状态：null 表示不排序（保持后端 seq 顺序）。 */
-type SortState = { key: string; dir: 'asc' | 'desc' } | null
-
-/** 取某行在指定列上的排序值；缺字段返回 undefined，排序时恒沉底。 */
-function sortValue(row: TrafficRow, key: string): string | number | undefined {
-  switch (key) {
-    case 'status':
-      return row.status
-    case 'biz':
-      return row.biz?.code
-    case 'seq':
-      return row.seq
-    case 'kind':
-      return row.contentKind
-    case 'method':
-      return row.method
-    case 'url':
-      return row.url
-    case 'size':
-      return row.sizeBytes
-    case 'dur':
-      return row.durationMs
-    case 'clock':
-      return row.startedAt
-    case 'client':
-      return row.clientIP
-    case 'process':
-      return row.process
-    case 'proto':
-      return row.resHttpVersion || row.reqHttpVersion
-    case 'contentType':
-      return row.contentType
-    case 'statusText':
-      return row.statusText
-    case 'scheme':
-      return row.scheme
-    case 'blocked':
-      return row.blocked ? 1 : 0
-    case 'modified':
-      return row.modified ? 1 : 0
-    case 'executions':
-      return row.executions?.length ?? 1
-    default:
-      return undefined
-  }
-}
-
-/** 按 sort 生成新数组；未排序时原样返回。undefined 恒排最后，空值间按 seq 稳定。 */
-function applySort(rows: TrafficRow[], sort: SortState): TrafficRow[] {
-  if (!sort) return rows
-  const dir = sort.dir === 'asc' ? 1 : -1
-  return [...rows].sort((a, b) => {
-    const va = sortValue(a, sort.key)
-    const vb = sortValue(b, sort.key)
-    if (va === undefined && vb === undefined) return a.seq - b.seq
-    if (va === undefined) return 1
-    if (vb === undefined) return -1
-    if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir
-    return String(va).localeCompare(String(vb)) * dir
-  })
-}
-
 /** 流量列表各形态（表格 / 缩略图网格）共用的数据与交互。 */
 export interface TrafficListProps {
   rows: TrafficRow[]
@@ -347,6 +286,10 @@ interface TrafficTableProps extends TrafficListProps {
   onMarqueeSelect: (ids: ReadonlySet<string>, anchorId?: string) => void
   /** 框选结束：在收尾时校正焦点行 */
   onMarqueeEnd?: () => void
+  /** 当前排序状态（由外层管理） */
+  sort: SortState
+  /** 点击列头切换排序 */
+  onSortChange: (next: SortState) => void
 }
 
 export function TrafficTable({
@@ -361,6 +304,8 @@ export function TrafficTable({
   onMarqueeSelect,
   onMarqueeEnd,
   follow,
+  sort,
+  onSortChange,
 }: TrafficTableProps) {
   const { t } = useTranslation()
   const { ref: outerRef, width, height } = useElementSize<HTMLDivElement>()
@@ -385,8 +330,6 @@ export function TrafficTable({
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
 const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.width
-  const [sort, setSort] = useState<SortState>(null)
-  const sortedRows = useMemo(() => applySort(rows, sort), [rows, sort])
   const isVisible = (c: ColDef) => columnVisibility[c.key] ?? !c.defaultHidden
 
   const visibleCols = useMemo(
@@ -412,7 +355,7 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
   )
   const template = useMemo(
     () =>
-      visibleCols.map((c) => (c.flex ? 'minmax(160px,1fr)' : `${widthOf(c)}px`)).join(' ') + ` ${COL_PICKER_W}px`,
+      visibleCols.map((c) => (c.flex ? 'minmax(160px,1fr)' : `${liveWidths[c.key] ?? columnWidths[c.key] ?? c.width}px`)).join(' ') + ` ${COL_PICKER_W}px`,
     [visibleCols, columnWidths, liveWidths],
   )
 
@@ -427,11 +370,9 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
 
   // 点击列头切换排序：升序 → 降序 → 取消。
   const toggleSort = (key: string) => {
-    setSort((prev) => {
-      if (!prev || prev.key !== key) return { key, dir: 'asc' }
-      if (prev.dir === 'asc') return { key, dir: 'desc' }
-      return null
-    })
+    if (!sort || sort.key !== key) { onSortChange({ key, dir: 'asc' }); return }
+    if (sort.dir === 'asc') { onSortChange({ key, dir: 'desc' }); return }
+    onSortChange(null)
   }
 
   // 键盘导航（↑/↓）时把焦点行滚入可视区
@@ -439,7 +380,7 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
     if (!focusedId) return
     const el = scrollRef.current
     if (!el) return
-    const idx = sortedRows.findIndex((r) => r.id === focusedId)
+    const idx = rows.findIndex((r) => r.id === focusedId)
     if (idx < 0) return
     const rowTop = HEADER_H + idx * rowH
     const rowBottom = rowTop + rowH
@@ -466,8 +407,8 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
   const lastRangeRef = useRef('')
 
   // 以 ref 暴露最新值给稳定回调 / raf 循环
-  const rowsRef = useRef(sortedRows)
-  rowsRef.current = sortedRows
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
   const rowHRef = useRef(rowH)
   rowHRef.current = rowH
   const selectedIdsRef = useRef(selectedIds)
@@ -663,10 +604,10 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
   )
 
   const bodyH = Math.max(0, height - HEADER_H)
-  const totalH = sortedRows.length * rowH
+  const totalH = rows.length * rowH
   const start = Math.max(0, Math.floor((scrollTop - HEADER_H) / rowH) - OVERSCAN)
-  const end = Math.min(sortedRows.length, Math.ceil((scrollTop - HEADER_H + bodyH) / rowH) + OVERSCAN)
-  const slice = start < end ? sortedRows.slice(start, end) : []
+  const end = Math.min(rows.length, Math.ceil((scrollTop - HEADER_H + bodyH) / rowH) + OVERSCAN)
+  const slice = start < end ? rows.slice(start, end) : []
 
   const reorderColumn = (from: string, to: string) => {
   const order = [...columnOrder]
@@ -702,7 +643,7 @@ const endResize = (e: React.PointerEvent) => {
   if (!d) return
   const w = Math.max(MIN_W, d.startW + (e.clientX - d.startX))
   setPrefs({ columnWidths: { ...columnWidths, [d.key]: w } })  // 落盘持久化
-  setLiveWidths((prev) => { const { [d.key]: _, ...rest } = prev; return rest })
+  setLiveWidths((prev) => { const rest = { ...prev }; delete rest[d.key]; return rest })
   resizeRef.current = null
   ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
 }
@@ -760,7 +701,7 @@ const endResize = (e: React.PointerEvent) => {
                   onPointerUp={endResize}
                   onDragStart={(e) => e.preventDefault()}   // 关键：阻止手柄触发列重排拖拽
                   className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize select-none hover:bg-info/40"
-                  title="拖动调整列宽"
+                  title={t('traffic.col.resizeHint')}
                 />
               )}
             </div>
@@ -770,7 +711,7 @@ const endResize = (e: React.PointerEvent) => {
             <button
               type="button"
               onClick={() => setPickerOpen((o) => !o)}
-              title="显示 / 隐藏列"
+              title={t('traffic.col.pickerHint')}
               className="flex h-5 w-5 items-center justify-center rounded-wb-sm text-fg-muted hover:bg-hover hover:text-fg"
             >
               <Columns className="h-4 w-4" />

@@ -1548,6 +1548,7 @@
       "contentType": "類型",
       "duration": "耗時",
       "executions": "次數",
+      "kind": "種類",
       "method": "方法",
       "modified": "改寫",
       "process": "處理程序",
@@ -1556,7 +1557,9 @@
       "size": "大小",
       "status": "狀態",
       "statusText": "狀態文字",
-      "time": "時間"
+      "time": "時間",
+      "resizeHint": "拖動調整欄寬",
+      "pickerHint": "顯示 / 隱藏欄"
     },
     "jumpToLatest": "最新",
     "modified": "已被規則或外掛修改"

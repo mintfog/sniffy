@@ -1548,6 +1548,7 @@
       "contentType": "类型",
       "duration": "耗时",
       "executions": "次数",
+      "kind": "种类",
       "method": "方法",
       "modified": "改写",
       "process": "进程",
@@ -1556,7 +1557,9 @@
       "size": "大小",
       "status": "状态",
       "statusText": "状态文本",
-      "time": "时间"
+      "time": "时间",
+      "resizeHint": "拖动调整列宽",
+      "pickerHint": "显示 / 隐藏列"
     },
     "jumpToLatest": "最新",
     "modified": "已被规则或插件修改"

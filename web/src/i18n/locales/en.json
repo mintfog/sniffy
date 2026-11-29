@@ -1549,6 +1549,7 @@
       "contentType": "Type",
       "duration": "Duration",
       "executions": "Count",
+      "kind": "Kind",
       "method": "Method",
       "modified": "Edited",
       "process": "Process",
@@ -1557,7 +1558,9 @@
       "size": "Size",
       "status": "Status",
       "statusText": "Status text",
-      "time": "Time"
+      "time": "Time",
+      "resizeHint": "Drag to resize column",
+      "pickerHint": "Show / hide columns"
     },
     "jumpToLatest": "Latest",
     "modified": "Modified by a rule or plugin"
