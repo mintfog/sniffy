@@ -8,7 +8,6 @@ package mcp
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -283,7 +282,7 @@ func TestBreakpointOwnershipOutlivesRule(t *testing.T) {
 // TestBreakpointsEndWithSocketSession 经 socket 建的断点在客户端断开时删除；无状态会话建的只靠 TTL。
 func TestBreakpointsEndWithSocketSession(t *testing.T) {
 	fx := newBreakpointFixture(t, Access{Modify: true})
-	l, err := fx.s.ListenSocket(filepath.Join(t.TempDir(), "sniffy", "mcp.sock"))
+	l, err := fx.s.ListenSocket(socketPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

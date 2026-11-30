@@ -720,6 +720,73 @@ test('套用已保存的筛选替换芯片与搜索条件，并展开搜索行',
   usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
 })
 
+test('AI 助手页的记录定位会话：被筛选挡住时清掉筛选再选中，会话已不在时说明', async () => {
+  usePrefs.getState().set({
+    savedFilters: [
+      { id: 'f1', name: '只看 JSON', chips: {}, conditions: [{ field: 'path', op: 'endsWith', value: '.json' }], logic: 'and' },
+    ],
+  })
+  wails.handlers.set('GetSessions', () => ({
+    data: [imageSession('a.png', 'image/png'), imageSession('b.json', 'application/json')],
+    total: 2,
+  }))
+  const call = { time: '2026-10-08T10:00:00Z', client: 'Claude Code', transport: 'socket', args: '{}', result: 'ok' }
+  wails.handlers.set('GetMCPActivity', () => [
+    { ...call, tool: 'send_request', objects: ['a.png'] },
+    { ...call, time: '2026-10-08T10:00:01Z', tool: 'resolve_breakpoint', objects: ['gone'] },
+  ])
+  const user = userEvent.setup()
+  const openMcp = async () => {
+    await user.click(screen.getByRole('button', { name: '视图' }))
+    await user.click(await screen.findByText('AI 助手（MCP）'))
+  }
+  render(<Workbench />)
+  await waitFor(() => expect(screen.getAllByText('/a.png').length).toBeGreaterThan(0))
+  await user.click(screen.getByRole('button', { name: '已保存的筛选' }))
+  await user.click(screen.getByRole('menuitem', { name: '只看 JSON' }))
+  await waitFor(() => expect(screen.queryAllByText('/a.png')).toHaveLength(0))
+
+  await openMcp()
+  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByText('send_request'))
+  await user.click(screen.getByRole('button', { name: '定位会话 a.png' }))
+  await waitFor(() => expect(document.querySelector('.wb-traffic-row-focused')).toHaveTextContent('/a.png'))
+  expect(screen.getByRole('textbox', { name: '搜索流量' })).toHaveValue('')
+
+  await openMcp()
+  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByText('resolve_breakpoint'))
+  await user.click(screen.getByRole('button', { name: '定位会话 gone' }))
+  expect(await screen.findByText('这条会话已不在列表里（可能已被删除或清空）。')).toBeVisible()
+  usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
+})
+
+test('AI 助手页的记录查看断点时标出这条断点规则，经菜单再回断点页时不再标出', async () => {
+  wails.handlers.set('GetBreakRules', () => [
+    { id: 'bp-1', url: 'https://a.example/*', onRequest: true, onResponse: false, enabled: true },
+    { id: 'bp-2', url: 'https://b.example/*', onRequest: true, onResponse: false, enabled: true },
+  ])
+  wails.handlers.set('GetMCPActivity', () => [
+    { time: '2026-10-08T10:00:00Z', client: 'Claude Code', transport: 'socket', args: '{}', result: 'ok', tool: 'add_breakpoint', objects: ['bp-2'] },
+  ])
+  const user = userEvent.setup()
+  const openView = async (label: string) => {
+    await user.click(screen.getByRole('button', { name: '视图' }))
+    await user.click(await screen.findByText(label))
+  }
+  render(<Workbench />)
+  await openView('AI 助手（MCP）')
+  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByText('add_breakpoint'))
+  await user.click(screen.getByRole('button', { name: '查看断点 bp-2' }))
+  expect((await screen.findByDisplayValue('https://b.example/*')).closest('[aria-current]')).not.toBeNull()
+  expect(screen.getByDisplayValue('https://a.example/*').closest('[aria-current]')).toBeNull()
+
+  await openView('AI 助手（MCP）')
+  await openView('断点')
+  expect((await screen.findByDisplayValue('https://b.example/*')).closest('[aria-current]')).toBeNull()
+})
+
 test('录制开关与清空在别处发生时，工作台跟着后端的事件更新', async () => {
   render(<Workbench />)
   await waitFor(() => expect(useAppStore.getState().isRecording).toBe(true))

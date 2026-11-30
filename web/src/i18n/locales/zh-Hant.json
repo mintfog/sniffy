@@ -689,7 +689,8 @@
     "plugins": "外掛",
     "rules": "重寫規則",
     "settings": "設定",
-    "traffic": "流量"
+    "traffic": "流量",
+    "mcp": "AI 助手（MCP）"
   },
   "jsonViewer": {
     "itemCount": "{{count}} 項",
@@ -737,6 +738,11 @@
     "title": "找不到頁面"
   },
   "plugins": {
+    "missing": {
+      "title": "找不到外掛",
+      "message": "外掛 {{id}} 已刪除或不存在。",
+      "close": "關閉"
+    },
     "config": {
       "apply": "套用",
       "author": "作者",
@@ -1257,17 +1263,7 @@
       "bizStatus": "業務狀態碼",
       "bizStatusHint": "從 JSON 回應擷取",
       "tun": "TUN 模式",
-      "tunHint": "不走系統代理的程式也能擷取",
-      "mcpAccess": "MCP 接入",
-      "mcpAccessHint": "讓 AI 助手經 MCP 檢視與操作擷取到的流量",
-      "mcpRelay": "中繼",
-      "mcpRelayHint": "用戶端透過中繼連線 Sniffy",
-      "mcpHttp": "本機 HTTP 端點",
-      "mcpHttpHint": "供只支援 HTTP 的用戶端連線",
-      "mcpConfigs": "用戶端設定",
-      "mcpConfigsHint": "複製到各用戶端的 MCP 設定裡",
-      "mcpOnline": "線上的用戶端",
-      "mcpActivity": "MCP 活動"
+      "tunHint": "不走系統代理的程式也能擷取"
     },
     "tun": {
       "note": "在「代理」選單中啟用；沒有管理員權限時，啟用需要授權。啟用期間全機 TCP 流量經虛擬網卡進入 Sniffy，ping 外網不通（暫不支援 ICMP）。",
@@ -1367,73 +1363,9 @@
     },
     "mcp": {
       "title": "AI 助手（MCP）",
-      "enabled": "開啟 MCP",
-      "enabledHint": "開啟後 AI 助手可以檢視擷取到的工作階段、內文與狀態；關閉時立即中斷全部用戶端",
-      "allowModify": "允許修改",
-      "allowModifyHint": "允許 AI 助手建立與修改規則、外掛和中斷點",
-      "allowNetwork": "允許傳送請求",
-      "allowNetworkHint": "允許 AI 助手經 Sniffy 發出新的請求或重送工作階段",
-      "reveal": "允許讀取憑證原文",
-      "revealHint": "預設把 Cookie、Authorization 等憑證遮罩後再交給 AI 助手；開啟後提供原文",
-      "socket": {
-        "in_use": "MCP 已由另一個 Sniffy 執行個體提供，本執行個體不接受中繼的連線；它關閉 MCP 或結束後由本執行個體接手，異常結束時要在這裡重新開啟 MCP。",
-        "failed": "本機 socket 未能開啟，中繼暫時連不上；本機 HTTP 端點不受影響。"
-      },
-      "relay": "中繼",
-      "relayPath": "安裝位置",
-      "relayStates": {
-        "missing": "尚未安裝。安裝後用戶端設定裡寫這個固定路徑，Sniffy 升級時自動更新",
-        "current": "已安裝，與目前版本一致",
-        "outdated": "已安裝，但與目前版本不一致，下次啟動時自動更新，也可以現在重新安裝",
-        "installed": "已安裝"
-      },
-      "relayNotBundled": "這個建置沒有附帶中繼，請使用正式發行的安裝程式或壓縮檔",
-      "install": "安裝中繼",
-      "reinstall": "重新安裝",
-      "http": "開啟本機 HTTP 端點",
-      "httpHint": "只監聽 127.0.0.1，以管理 API 的 token 驗證；需要從其他電腦連線時請用 headless 版",
-      "httpPort": "連接埠",
-      "httpPortHint": "修改後立即換到新連接埠",
-      "httpPortInvalid": "請輸入 1–65535 的整數",
-      "httpNeedsMcp": "開啟 MCP 後才會監聽。",
-      "httpErrors": {
-        "address_in_use": "連接埠 {{port}} 已被佔用，請換一個連接埠。",
-        "permission_denied": "沒有權限監聽連接埠 {{port}}，請換一個連接埠。",
-        "listen_failed": "本機 HTTP 端點未能開啟。"
-      },
-      "httpUrl": "位址",
-      "copy": "複製",
-      "copied": "已複製",
-      "copyUrl": "複製位址",
-      "copyToken": "複製 token",
-      "copyConfig": "複製 {{client}} 的設定",
-      "configsNeedRelay": "安裝中繼後這裡會提供各用戶端的設定。",
-      "clients": {
-        "claudeCode": "Claude Code",
-        "claudeDesktop": "Claude Desktop、Cursor",
-        "vscode": "VS Code",
-        "wsl": "WSL 裡的 Claude Code",
-        "http": "HTTP（.mcp.json，token 從環境變數 SNIFFY_API_TOKEN 讀取）"
-      },
-      "online": "線上的用戶端",
-      "onlineHint": "經中繼連線的用戶端；HTTP 端點的請求各自獨立，不在這裡列出",
-      "disconnectAll": "全部中斷",
-      "noClients": "沒有線上的用戶端",
-      "unnamed": "未回報名稱的用戶端",
-      "unknownProgram": "未知程式",
-      "clientLine": "{{program}} · 處理程序 {{pid}} · 最近活動 {{active}}",
-      "manageAll": "允許管理全部規則與外掛",
-      "manageAllHint": "預設 AI 助手只能修改、刪除它自己建立的規則與外掛，你建立的對它唯讀；開啟後不再區分",
-      "activity": "MCP 活動",
-      "activityHint": "AI 助手最近的修改，保留最近 500 筆，同樣寫入記錄",
-      "noActivity": "還沒有修改紀錄",
-      "activityLine": "{{client}} · {{transport}} · 物件 {{objects}}",
-      "pid": "處理程序 {{pid}}",
-      "activityResult": {
-        "ok": "成功",
-        "error": "失敗",
-        "declined": "已拒絕"
-      }
+      "open": "AI 助手頁",
+      "openHint": "MCP 的接入、權限、活動紀錄與工具都在主視窗左側欄的「AI 助手（MCP）」頁",
+      "openButton": "開啟 AI 助手頁"
     }
   },
   "standalone": {
@@ -1458,7 +1390,8 @@
     "selectedLabel": "已選",
     "showLabel": "顯示",
     "updateAvailable": "新版本 {{version}}",
-    "updateDownloading": "正在下載更新 {{percent}}%"
+    "updateDownloading": "正在下載更新 {{percent}}%",
+    "mcp": "MCP · {{count}} 在線"
   },
   "titleBar": {
     "status": {
@@ -1833,7 +1766,8 @@
       "urlEncode": "URL 編碼",
       "view": "檢視",
       "certGuide": "根憑證安裝指南",
-      "tun": "TUN 模式"
+      "tun": "TUN 模式",
+      "mcp": "AI 助手（MCP）"
     },
     "resendConfirm": {
       "title": "批次重送",
@@ -1911,5 +1845,321 @@
     "saveHint": "儲存目前的快捷篩選與搜尋條件，之後可一鍵套用",
     "saveTitle": "儲存篩選",
     "title": "已儲存的篩選"
+  },
+  "mcp": {
+    "title": "AI 助手（MCP）",
+    "enable": "開啟 MCP",
+    "selfCheck": "環境自檢",
+    "copy": "複製",
+    "copied": "已複製",
+    "state": {
+      "off": "未開啟",
+      "running": "執行中",
+      "online": "{{count}} 在線",
+      "inUse": "由另一個 Sniffy 提供",
+      "failed": "socket 未開啟"
+    },
+    "tabs": {
+      "overview": "設定與總覽",
+      "activity": "活動紀錄",
+      "tools": "工具與物件"
+    },
+    "tabCount": {
+      "activity": "（{{count}}）",
+      "activityFailed": "（{{count}} · <bad>{{failed}} 失敗</bad>）",
+      "tools": "（{{available}}/{{total}}）"
+    },
+    "notice": {
+      "off": "MCP 未開啟。開啟後，設定好的用戶端即可經中繼連線 Sniffy。",
+      "in_use": "MCP 已由另一個 Sniffy 執行個體提供，本執行個體不接受中繼的連線；它關閉 MCP 或結束後由本執行個體接手，異常結束時要在這裡重新開啟 MCP。",
+      "failed": "本機 socket 未能開啟，中繼暫時連不上；本機 HTTP 端點不受影響。"
+    },
+    "clients": {
+      "claudeCode": "Claude Code",
+      "cursor": "Cursor",
+      "claudeDesktop": "Claude Desktop",
+      "vscode": "VS Code",
+      "codex": "Codex",
+      "other": "WSL / HTTP"
+    },
+    "online": {
+      "title": "線上用戶端（{{count}}）",
+      "list": "線上用戶端",
+      "disconnectAll": "全部中斷",
+      "none": "沒有線上的用戶端",
+      "hint": "經中繼連線的用戶端列在這裡；HTTP 端點的請求各自獨立，不在這裡列出",
+      "unnamed": "未回報名稱的用戶端",
+      "unknownProgram": "未知程式",
+      "line": "PID {{pid}} · {{active}}"
+    },
+    "setup": {
+      "title": "接入用戶端",
+      "detect": "自動偵測本機設定",
+      "redetect": "重新偵測",
+      "configured": "已寫入",
+      "detecting": "正在偵測本機設定…",
+      "detectFailed": "無法偵測本機設定。",
+      "state": {
+        "absent": "未偵測到 {{client}}（{{path}}）",
+        "missing": "偵測到本機設定 {{path}}（未寫入）",
+        "current": "已寫入 {{path}}",
+        "differs": "{{path}} 裡的 sniffy 不是目前的中繼",
+        "unreadable": "讀不了 {{path}}，請手動新增"
+      },
+      "write": "一鍵寫入設定",
+      "rewrite": "改為目前中繼",
+      "writing": "正在寫入…",
+      "openLink": "協定連結開啟",
+      "relayReady": "中繼已就緒",
+      "cliFound": "將執行 {{cli}}",
+      "cliMissing": "找不到 {{cli}} 命令列，請在終端機執行下方指令。",
+      "copyConfig": "複製 {{client}} 的設定",
+      "needRelay": "安裝中繼後這裡會提供設定。",
+      "step": {
+        "json": "點選上方「一鍵寫入設定」，或手動將下方設定貼到 {{path}}：",
+        "jsonManual": "將下方設定合併進 {{path}}：",
+        "command": "點選上方「一鍵寫入設定」，或在終端機執行下方指令：",
+        "commandManual": "在終端機執行下方指令：",
+        "replaceManual": "在終端機依序執行下方指令，先刪掉原本的 sniffy 再新增："
+      },
+      "modeLabel": "設定方式",
+      "mode": {
+        "manual": "手動設定",
+        "agent": "讓 AI 設定"
+      },
+      "agentHint": "複製下面這段話，傳給能修改檔案、能執行指令的 AI 助手（例如 Claude Code、Codex 或 Cursor 的 Agent），由它完成設定：",
+      "copyPrompt": "複製給 AI 的 {{client}} 設定提示詞",
+      "prompt": {
+        "intro": "請幫我把 Sniffy 的 MCP 服務設定到 {{client}}。Sniffy 是我本機執行的擷取除錯代理，{{client}} 以 stdio 方式啟動它的中繼程式來連線；中繼的絕對路徑是 {{relay}}，不帶參數，服務名稱用 sniffy。",
+        "command": "請在終端機執行下面的指令新增；如果已經有名為 sniffy 的服務，先執行 {{remove}} 刪除再新增：\n{{command}}",
+        "commandReplace": "請在終端機執行下面的指令新增；已經有名為 sniffy 的服務時，這條指令會直接取代它：\n{{command}}",
+        "file": "請把下面的設定合併進 {{path}}：檔案不存在就新建；保留檔案裡既有的其他服務、欄位和註解；已有 sniffy 時整條替換成這一項。\n{{config}}",
+        "fileUnknown": "請把下面的設定合併進 {{client}} 的使用者層級 MCP 設定檔：檔案不存在就新建；保留檔案裡既有的其他服務、欄位和註解；已有 sniffy 時整條替換成這一項。\n{{config}}",
+        "outro": "改完後告訴我改了哪個檔案或執行了什麼指令，並提醒我：{{finish}}重新連上後，呼叫 sniffy 的 get_status 工具確認能正常使用。",
+        "outroRestart": "改完後告訴我改了什麼，並提醒我重新啟動用戶端。重新連上後，呼叫 sniffy 的 get_status 工具確認能正常使用。",
+        "wsl": "請幫我在 WSL 裡把 Sniffy 的 MCP 服務設定到 Claude Code。Sniffy 執行在 Windows 上，WSL2 連不到 Windows 上的 socket，所以要經 interop 執行 Windows 端的中繼 {{relay}}，不帶參數。請在 WSL 的終端機裡執行下面的指令；如果已經有名為 sniffy 的服務，先執行 {{remove}} 刪除再新增：\n{{command}}",
+        "http": "請幫我把 Sniffy 的 MCP 服務以 HTTP 方式設定到目前專案的 .mcp.json，位址是 {{url}}。token 必須寫成環境變數 SNIFFY_API_TOKEN 的展開，不要把 token 原文寫進任何檔案；保留檔案裡既有的其他服務，已有 sniffy 時整條替換成這一項。設定如下：\n{{config}}\n另外提醒我在啟動用戶端前設定環境變數 SNIFFY_API_TOKEN，它的值在 Sniffy 的 AI 助手頁點「複製 Token」取得。"
+      },
+      "finish": {
+        "claudeCode": "重開 Claude Code，在 /mcp 裡看到 sniffy 已連線即完成。",
+        "cursor": "回到 Cursor 重新整理 MCP 清單，顯示已連線即完成。",
+        "claudeDesktop": "重新啟動 Claude Desktop，在設定的「開發者」裡看到 sniffy 即完成。",
+        "vscode": "在 VS Code 的 MCP 伺服器清單裡啟動 sniffy，顯示執行中即完成。",
+        "codex": "重開 Codex，執行 /mcp 看到 sniffy 即完成。"
+      },
+      "wsl": "WSL 裡的 Claude Code",
+      "wslHint": "WSL2 連不到 Windows 上的 socket，WSL 裡的用戶端經 interop 執行 Windows 端的中繼。",
+      "wslOnlyWindows": "只在 Windows 上需要。",
+      "http": "HTTP（.mcp.json）",
+      "httpHint": "供只支援 HTTP 的用戶端；token 從環境變數 SNIFFY_API_TOKEN 讀取，用「複製 Token」取得。",
+      "httpOff": "開啟下方「中繼與端點」裡的本機 HTTP 後提供設定。"
+    },
+    "relay": {
+      "title": "中繼與端點",
+      "path": "中繼路徑",
+      "states": {
+        "missing": "尚未安裝。安裝後用戶端設定裡寫這個固定路徑，Sniffy 升級時自動更新",
+        "current": "已安裝，與目前版本一致",
+        "outdated": "已安裝，但與目前版本不一致，下次啟動時自動更新，也可以現在重裝",
+        "installed": "已安裝"
+      },
+      "notBundled": "這個建置沒有附帶中繼，請使用正式發行的安裝程式或壓縮檔",
+      "install": "安裝中繼",
+      "reinstall": "重裝"
+    },
+    "http": {
+      "title": "本機 HTTP",
+      "toggle": "開啟本機 HTTP 端點",
+      "hint": "只監聽 127.0.0.1，以管理 API 的 token 驗證；需要從其他電腦連線時請用 headless 版",
+      "needsMcp": "開啟 MCP 後才會監聽。",
+      "port": "連接埠",
+      "portHint": "修改後立即換到新連接埠",
+      "portInvalid": "請輸入 1–65535 的整數",
+      "copyUrl": "複製位址",
+      "copyToken": "複製 Token",
+      "errors": {
+        "address_in_use": "連接埠 {{port}} 已被佔用，請換一個連接埠。",
+        "permission_denied": "沒有權限監聽連接埠 {{port}}，請換一個連接埠。",
+        "listen_failed": "本機 HTTP 端點未能開啟。"
+      }
+    },
+    "access": {
+      "title": "權限檔位",
+      "readAlways": "唯讀權限始終開啟",
+      "toolCount": "（{{count}} 項工具）",
+      "modify": "允許修改",
+      "modifyHint": "建改刪規則、外掛與中斷點，開關錄製、清空與匯出工作階段",
+      "manageAll": "管理全部規則與外掛",
+      "manageAllHint": "預設僅操作 AI 自建項，使用者自建項唯讀",
+      "network": "允許傳送請求",
+      "networkHint": "經 Sniffy 建構或重送工作階段",
+      "reveal": "讀取憑證原文",
+      "revealHint": "預設對 Cookie、Authorization 等憑證自動遮罩並附指紋"
+    },
+    "quick": {
+      "title": "上手範例與速查",
+      "docs": "完整文件",
+      "copyExample": "複製 {{name}} 的範例",
+      "prompts": {
+        "analyze_failures": {
+          "title": "排查介面錯誤",
+          "example": "幫我查最近 10 分鐘 api.example.com 失敗的請求，依原因歸類並提供修正建議"
+        },
+        "document_api": {
+          "title": "產生介面文件",
+          "example": "把擷取到的 api.example.com 介面整理成 OpenAPI 文件"
+        },
+        "mock_endpoint": {
+          "title": "產生 Mock 規則",
+          "example": "用工作階段 #42 建一條回傳 500 的 Mock 規則，30 分鐘後失效"
+        },
+        "write_plugin": {
+          "title": "撰寫試跑外掛",
+          "example": "寫個外掛給 /api/* 的請求加除錯標頭，先在最近的工作階段上試跑確認"
+        },
+        "debug_with_breakpoint": {
+          "title": "中斷點除錯",
+          "example": "給 api.example.com/v1/pay 加臨時中斷點，暫停後把金額改成 1 再放行"
+        }
+      },
+      "promptHint": "直接用自然語言描述即可；左側是對應的提示詞，用戶端裡通常以斜線指令出現，如 Claude Code 的 /mcp__sniffy__analyze_failures。",
+      "resources": "資源引用：",
+      "resourcesHint": "Claude Code 裡寫作 @sniffy:sniffy://sessions/{id}",
+      "proxy": "指令走代理：直接讓 AI 呼叫 get_status 取得代理位址與 CA 環境變數。"
+    },
+    "activity": {
+      "filter": "依結果篩選",
+      "filters": {
+        "all": "全部",
+        "ok": "成功",
+        "declined": "已拒絕",
+        "error": "失敗"
+      },
+      "search": "搜尋工具、用戶端或物件…",
+      "columns": {
+        "status": "狀態",
+        "time": "時間",
+        "tool": "工具",
+        "client": "用戶端",
+        "transport": "傳輸 / PID",
+        "objects": "涉及物件",
+        "summary": "摘要"
+      },
+      "result": {
+        "ok": "成功",
+        "error": "失敗",
+        "declined": "已拒絕"
+      },
+      "declinedSummary": "使用者在用戶端取消了確認",
+      "empty": "還沒有修改紀錄",
+      "emptyHint": "AI 助手的修改與傳送請求記在這裡，保留最近 500 筆，同樣寫入記錄",
+      "noMatch": "沒有符合條件的紀錄",
+      "detail": "紀錄詳情",
+      "pid": "PID {{pid}}",
+      "error": "錯誤：{{error}}",
+      "args": "遮罩後的參數",
+      "objects": "涉及物件：{{objects}}",
+      "locateRule": "定位規則 {{id}}",
+      "locatePlugin": "開啟外掛 {{id}}",
+      "locateBreakpoint": "檢視中斷點 {{id}}",
+      "locateSession": "定位工作階段 {{id}}",
+      "sessionGone": "這筆工作階段已不在清單中（可能已被刪除或清空）。"
+    },
+    "tools": {
+      "title": "工具（{{available}}/{{total}}）",
+      "tiers": {
+        "read": "讀取",
+        "modify": "修改",
+        "network": "傳送請求"
+      },
+      "always": "始終開啟",
+      "on": "已開啟",
+      "off": "未開啟，在「權限檔位」裡開啟",
+      "mcpOff": "MCP 未開啟",
+      "names": {
+        "get_status": "檢視狀態、代理位址與讓指令走代理的方法",
+        "search_sessions": "依條件搜尋擷取到的工作階段",
+        "get_session": "檢視一個工作階段的請求、回應與內文預覽",
+        "read_body": "分段、依 JSON 指標、依結構或正規表示式讀取內文",
+        "get_reference": "查閱外掛 API、規則欄位與擷取設定的參考文件",
+        "summarize_traffic": "彙總介面，找出慢的與失敗的",
+        "compare_sessions": "比較兩個工作階段的差異",
+        "get_messages": "讀取 WebSocket 與串流訊息，還原 SSE 裡的大模型回覆",
+        "wait_for_sessions": "等待新的工作階段",
+        "list_rules": "列出重寫規則",
+        "get_plugins": "列出或讀取外掛",
+        "test_plugin": "在擷取到的工作階段上試跑外掛，不影響即時流量",
+        "list_breakpoints": "列出中斷點與暫停中的請求",
+        "wait_for_breakpoint": "等待請求在中斷點暫停",
+        "create_rule": "建立重寫規則",
+        "update_rule": "修改重寫規則",
+        "delete_rule": "刪除重寫規則",
+        "create_plugin": "安裝 JS 外掛，新外掛預設不啟用",
+        "update_plugin": "修改或啟用外掛",
+        "delete_plugin": "刪除外掛",
+        "add_breakpoint": "新增中斷點",
+        "delete_breakpoint": "刪除中斷點",
+        "resolve_breakpoint": "放行、改包後放行、中止或延長暫停",
+        "set_recording": "開關錄製",
+        "clear_sessions": "清空擷取到的工作階段",
+        "export_har": "把工作階段匯出為 HAR 檔案",
+        "send_request": "傳送請求，或以工作階段為藍本重送"
+      }
+    },
+    "objects": {
+      "title": "AI 建立的物件（{{count}}）",
+      "hint": "預設只有這些能被 AI 改動",
+      "none": "AI 助手還沒有建立規則、外掛或中斷點。",
+      "kinds": {
+        "rule": "規則",
+        "plugin": "外掛",
+        "breakpoint": "中斷點"
+      },
+      "by": "來自 {{client}}",
+      "disabled": "未啟用",
+      "expires": "{{time}} 到期"
+    },
+    "check": {
+      "title": "環境自檢",
+      "listSeparator": "、",
+      "running": "正在檢查…",
+      "passed": "全部通過，設定好的用戶端可以連上 Sniffy。",
+      "failed": "{{count}} 項未通過",
+      "warned": "{{count}} 項需要留意",
+      "rerun": "重新檢查",
+      "close": "關閉",
+      "items": {
+        "enabled": {
+          "ok": "MCP 已開啟",
+          "fail": "MCP 未開啟"
+        },
+        "socket": {
+          "ok": "本機 socket 正在監聽",
+          "warn": "socket 由另一個 Sniffy 執行個體提供",
+          "fail": "本機 socket 未能開啟",
+          "skip": "本機 socket：MCP 開啟後檢查"
+        },
+        "relay": {
+          "ok": "中繼已安裝",
+          "warn": "中繼與目前版本不一致，建議重裝",
+          "fail": "中繼尚未安裝"
+        },
+        "handshake": {
+          "ok": "經中繼連上了 Sniffy",
+          "fail": "經中繼未能連上 Sniffy",
+          "skip": "經中繼交握：前面幾項通過後才檢查",
+          "running": "正在經中繼交握…"
+        },
+        "http": {
+          "ok": "本機 HTTP 端點正在監聽",
+          "fail": "本機 HTTP 端點沒在監聽",
+          "skip": "本機 HTTP 端點：MCP 開啟後檢查"
+        },
+        "clients": {
+          "ok": "已寫入設定的用戶端",
+          "warn": "還沒有用戶端寫入 Sniffy 的設定"
+        }
+      }
+    }
   }
 }

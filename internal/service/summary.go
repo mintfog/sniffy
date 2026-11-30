@@ -100,8 +100,7 @@ func (s *Service) SummarizeSessions(q SummaryQuery) (TrafficSummary, error) {
 	if err != nil {
 		return TrafficSummary{}, err
 	}
-	st := &scanState{budget: sq.Budget.withDefaults()}
-	st.deadline = time.Now().Add(st.budget.Time)
+	st := newScanState(sq.Budget)
 	agg := map[string]*groupStats{}
 	var out TrafficSummary
 	for _, id := range src.ids {

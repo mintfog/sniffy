@@ -5,10 +5,7 @@
 
 package service
 
-import (
-	"slices"
-	"time"
-)
+import "slices"
 
 // SessionWatch 找出开始等待之后才出现的匹配会话：创建时记下存储里已有的会话，之后每次 Poll 只看新出现的。
 // 不依赖事件的载荷，事件总线丢了事件也不会漏掉会话。不可并发使用。
@@ -64,8 +61,7 @@ func newWatcher[T queryItem, R any](ids func() []string, src querySource[T, R], 
 
 // poll 从旧到新检查没看过的会话。扫描预算用完时停下，剩下的留到下一次。
 func (w *watcher[T, R]) poll() []R {
-	st := &scanState{budget: w.budget.withDefaults()}
-	st.deadline = time.Now().Add(st.budget.Time)
+	st := newScanState(w.budget)
 	var out []R
 	scanned := 0
 	ids := w.ids()

@@ -28,6 +28,7 @@ import {
   Pause,
   PenSquare,
   Play,
+  Plug,
   Puzzle,
   QrCode,
   RefreshCw,
@@ -83,6 +84,7 @@ import { WsDetailPanel } from './views/WsDetailPanel'
 import { StreamDetailPanel } from './views/StreamDetailPanel'
 import { SettingsView } from './views/SettingsView'
 import { BreakpointsView } from './views/BreakpointsView'
+import { McpView } from './views/McpView'
 import { BreakpointEditorHost } from './views/breakpoints/BreakpointEditorHost'
 import { useBreakpointActions } from './views/breakpoints/actions'
 import { useFlowRuleMenu } from './views/flowRuleMenu'
@@ -165,7 +167,7 @@ function isTypingTarget(): boolean {
 }
 
 // 插件与重写规则使用独立窗口，主窗导航列表仅包含可切换的视图。
-const NAV_VIEWS: WorkbenchView[] = ['traffic', 'breakpoints', 'settings']
+const NAV_VIEWS: WorkbenchView[] = ['traffic', 'breakpoints', 'mcp', 'settings']
 
 export default function Workbench() {
   const { t, i18n } = useTranslation()
@@ -343,6 +345,8 @@ export default function Workbench() {
   const selectedRows = useMemo(() => rows.filter((r) => selectedIds.has(r.id)), [rows, selectedIds])
 
   // 菜单与快捷键通过 ref 读取最新数据，相关回调保持稳定引用。
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
   const filteredRef = useRef(filtered)
   filteredRef.current = filtered
   const selectedIdsRef = useRef(selectedIds)
@@ -629,6 +633,40 @@ export default function Workbench() {
     setConditions([newCondition()])
     setLogic('and')
   }, [])
+
+  /* ── AI 助手页的跳转：修改记录与对象列表里的断点与会话在主窗口里看 ── */
+  const [breakFocus, setBreakFocus] = useState<string>()
+  // 要定位的会话等它出现在列表里再选中：被筛选挡住时先清掉筛选，而搜索条件经 useDeferredValue 延后生效，
+  // 立即选中会被「选择集收敛到可见行」当成不可见清掉。
+  const [revealId, setRevealId] = useState<string>()
+  const [goneSession, setGoneSession] = useState<string>()
+  const mcpNav = useMemo(
+    () => ({
+      onBreakpoints: (id?: string) => {
+        setBreakFocus(id)
+        setView('breakpoints')
+      },
+      onSession: (id: string) => {
+        if (!rowsRef.current.some((r) => r.id === id)) {
+          setGoneSession(id)
+          return
+        }
+        if (!filteredRef.current.some((r) => r.id === id)) clearFilter()
+        setView('traffic')
+        setRevealId(id)
+      },
+    }),
+    [clearFilter],
+  )
+  useEffect(() => {
+    if (!revealId || !filtered.some((r) => r.id === revealId)) return
+    selectSingle(revealId)
+    setRevealId(undefined)
+  }, [filtered, revealId, selectSingle])
+  // 标出的断点只对这次跳转有效，离开后再回断点页时不再标出。
+  useEffect(() => {
+    if (view !== 'breakpoints') setBreakFocus(undefined)
+  }, [view])
 
   const currentFilter = useMemo<FilterState>(
     () => ({ chips: filterSel, conditions, logic }),
@@ -1299,6 +1337,7 @@ export default function Workbench() {
           { label: t('workbench.menu.rules'), shortcut: 'Alt+K', icon: Shuffle, onSelect: openRules },
           { label: t('workbench.menu.breakpoints'), shortcut: 'Alt+B', icon: CircleDot, onSelect: () => setView('breakpoints') },
           { label: t('workbench.menu.scriptsPlugins'), shortcut: 'Alt+P', icon: Puzzle, onSelect: openPlugins },
+          { label: t('workbench.menu.mcp'), icon: Plug, onSelect: () => setView('mcp') },
           { type: 'separator' },
           {
             label: t('workbench.menu.decode'),
@@ -1416,6 +1455,7 @@ export default function Workbench() {
           { label: t('workbench.menu.rules'), onSelect: openRules },
           { label: t('workbench.menu.breakpoints'), checked: view === 'breakpoints', onSelect: () => setView('breakpoints') },
           { label: t('workbench.menu.plugins'), onSelect: openPlugins },
+          { label: t('workbench.menu.mcp'), checked: view === 'mcp', onSelect: () => setView('mcp') },
           { label: t('workbench.menu.certs'), onSelect: () => openCertGuide() },
           { label: t('workbench.menu.settings'), onSelect: openSettings },
         ],
@@ -1585,7 +1625,9 @@ export default function Workbench() {
               )}
             </>
           ) : view === 'breakpoints' ? (
-            <BreakpointsView />
+            <BreakpointsView focusRuleId={breakFocus} />
+          ) : view === 'mcp' ? (
+            <McpView nav={mcpNav} />
           ) : (
             <SettingsView />
           )}
@@ -1602,6 +1644,7 @@ export default function Workbench() {
         connected={isConnected}
         pausedCount={pausedCount}
         onGoBreakpoints={() => handleNav('breakpoints')}
+        onGoMcp={() => setView('mcp')}
         onInstallCert={openInstallCert}
       />
 
@@ -1679,6 +1722,15 @@ export default function Workbench() {
           tone="error"
           okLabel={t('certs.close')}
           onClose={clearFlowRuleNotice}
+        />
+      )}
+
+      {goneSession && (
+        <InfoDialog
+          title={t('mcp.activity.locateSession', { id: goneSession })}
+          message={t('mcp.activity.sessionGone')}
+          okLabel={t('certs.close')}
+          onClose={() => setGoneSession(undefined)}
         />
       )}
 

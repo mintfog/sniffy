@@ -397,6 +397,15 @@ func TestQuerySessionsCursorAfterEviction(t *testing.T) {
 	}
 }
 
+// tickingClock 每读一次前进 1ms，扫描在读第二次钟时就超出 1ns 的耗时预算。
+func tickingClock() func() time.Time {
+	now := time.Now()
+	return func() time.Time {
+		now = now.Add(time.Millisecond)
+		return now
+	}
+}
+
 func TestQuerySessionsScanBudget(t *testing.T) {
 	s := newTestService(t)
 	base := time.Now()
@@ -474,7 +483,7 @@ func TestQuerySessionsScanBudget(t *testing.T) {
 		}
 	})
 	t.Run("耗时上限", func(t *testing.T) {
-		res, err := s.QuerySessions(SessionQuery{Conditions: cond, Budget: ScanBudget{Time: time.Nanosecond}})
+		res, err := s.QuerySessions(SessionQuery{Conditions: cond, Budget: ScanBudget{Time: time.Nanosecond, now: tickingClock()}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -483,7 +492,7 @@ func TestQuerySessionsScanBudget(t *testing.T) {
 		}
 	})
 	t.Run("只有快捷筛选时同样受耗时上限，每页至少扫一条", func(t *testing.T) {
-		q := SessionQuery{Filters: QuickFilters{Content: "text"}, Budget: ScanBudget{Time: time.Nanosecond}}
+		q := SessionQuery{Filters: QuickFilters{Content: "text"}, Budget: ScanBudget{Time: time.Nanosecond, now: tickingClock()}}
 		scanned := 0
 		for pages := 0; ; pages++ {
 			if pages == 20 {

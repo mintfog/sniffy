@@ -31,7 +31,6 @@ import { ServerCerts, type ServerCertForm } from './settings/ServerCerts'
 import { CustomPaletteEditor, PaletteChooser } from './settings/PalettePicker'
 import { BizStatusRules } from './settings/BizStatusRules'
 import { TunSettings } from './settings/TunSettings'
-import { McpAccess, McpActivity, McpClientConfigs, McpHttp, McpOnlineClients, McpRelay } from './settings/McpSettings'
 
 // 失焦保存与关闭认证必须串行下发，避免保存请求后到达而重新开启认证。
 let proxyAuthTail: Promise<unknown> = Promise.resolve()
@@ -703,67 +702,15 @@ export function SettingsView() {
       ),
     },
     {
-      id: 'mcpAccess',
+      id: 'mcp',
       category: 'mcp',
-      title: t('settings.sections.mcpAccess'),
-      description: t('settings.sections.mcpAccessHint'),
-      searchKeys: [
-        'mcp.enabled',
-        'mcp.enabledHint',
-        'mcp.allowModify',
-        'mcp.allowModifyHint',
-        'mcp.manageAll',
-        'mcp.manageAllHint',
-        'mcp.allowNetwork',
-        'mcp.allowNetworkHint',
-        'mcp.reveal',
-        'mcp.revealHint',
-      ],
-      content: <McpAccess />,
-    },
-    {
-      id: 'mcpRelay',
-      category: 'mcp',
-      title: t('settings.sections.mcpRelay'),
-      description: t('settings.sections.mcpRelayHint'),
-      searchKeys: ['mcp.relay', 'mcp.relayPath', 'mcp.install'],
-      content: <McpRelay />,
-    },
-    {
-      id: 'mcpHttp',
-      category: 'mcp',
-      title: t('settings.sections.mcpHttp'),
-      description: t('settings.sections.mcpHttpHint'),
-      searchKeys: ['mcp.http', 'mcp.httpHint', 'mcp.httpPort', 'mcp.httpUrl', 'mcp.copyToken'],
-      content: <McpHttp />,
-    },
-    {
-      id: 'mcpConfigs',
-      category: 'mcp',
-      title: t('settings.sections.mcpConfigs'),
-      description: t('settings.sections.mcpConfigsHint'),
-      searchKeys: [
-        'mcp.clients.claudeCode',
-        'mcp.clients.claudeDesktop',
-        'mcp.clients.vscode',
-        'mcp.clients.wsl',
-        'mcp.clients.http',
-      ],
-      content: <McpClientConfigs />,
-    },
-    {
-      id: 'mcpOnline',
-      category: 'mcp',
-      title: t('settings.sections.mcpOnline'),
-      searchKeys: ['mcp.online', 'mcp.onlineHint', 'mcp.disconnectAll'],
-      content: <McpOnlineClients />,
-    },
-    {
-      id: 'mcpActivity',
-      category: 'mcp',
-      title: t('settings.sections.mcpActivity'),
-      searchKeys: ['mcp.activity', 'mcp.activityHint'],
-      content: <McpActivity />,
+      title: t('settings.mcp.title'),
+      searchKeys: ['mcp.open', 'mcp.openHint'],
+      content: (
+        <SettingsField label={t('settings.mcp.open')} hint={t('settings.mcp.openHint')}>
+          <Button onClick={() => requestMainNav('mcp')}>{t('settings.mcp.openButton')}</Button>
+        </SettingsField>
+      ),
     },
     {
       id: 'appearance',

@@ -689,7 +689,8 @@
     "plugins": "Plugins",
     "rules": "Rewrite Rules",
     "settings": "Settings",
-    "traffic": "Traffic"
+    "traffic": "Traffic",
+    "mcp": "AI Assistants (MCP)"
   },
   "jsonViewer": {
     "itemCount": "{{count}} items",
@@ -737,6 +738,11 @@
     "title": "Page not found"
   },
   "plugins": {
+    "missing": {
+      "title": "Plugin not found",
+      "message": "Plugin {{id}} has been deleted or does not exist.",
+      "close": "Close"
+    },
     "config": {
       "apply": "Apply",
       "author": "Author",
@@ -1258,17 +1264,7 @@
       "bizStatus": "Business status code",
       "bizStatusHint": "Extracted from JSON responses",
       "tun": "TUN mode",
-      "tunHint": "Capture apps that bypass the system proxy",
-      "mcpAccess": "MCP access",
-      "mcpAccessHint": "Let AI assistants inspect and work with captured traffic over MCP",
-      "mcpRelay": "Relay",
-      "mcpRelayHint": "Clients connect to Sniffy through the relay",
-      "mcpHttp": "Local HTTP endpoint",
-      "mcpHttpHint": "For clients that only support HTTP",
-      "mcpConfigs": "Client configuration",
-      "mcpConfigsHint": "Copy into each client's MCP configuration",
-      "mcpOnline": "Connected clients",
-      "mcpActivity": "MCP activity"
+      "tunHint": "Capture apps that bypass the system proxy"
     },
     "tun": {
       "note": "Turn it on from the Proxy menu; without administrator privileges, turning it on requires authorization. While it is on, all TCP traffic flows into Sniffy through a virtual adapter, and ping to the internet fails (ICMP is not supported yet).",
@@ -1368,73 +1364,9 @@
     },
     "mcp": {
       "title": "AI Assistants (MCP)",
-      "enabled": "Enable MCP",
-      "enabledHint": "AI assistants can view captured sessions, bodies and status; turning it off disconnects all clients immediately",
-      "allowModify": "Allow Changes",
-      "allowModifyHint": "Let AI assistants create and change rules, plugins and breakpoints",
-      "allowNetwork": "Allow Sending Requests",
-      "allowNetworkHint": "Let AI assistants send new requests or resend sessions through Sniffy",
-      "reveal": "Allow Reading Raw Credentials",
-      "revealHint": "Cookies, Authorization and other credentials are redacted before reaching AI assistants; turn this on to give them the raw values",
-      "socket": {
-        "in_use": "MCP is already provided by another Sniffy instance, so this one does not accept relay connections. This one takes over when that instance turns MCP off or quits; if it crashed, turn MCP off and on again here.",
-        "failed": "The local socket couldn't be opened, so the relay can't connect for now. The local HTTP endpoint is not affected."
-      },
-      "relay": "Relay",
-      "relayPath": "Install Location",
-      "relayStates": {
-        "missing": "Not installed. Once installed, client configurations use this fixed path, and Sniffy keeps it updated",
-        "current": "Installed and matches this version",
-        "outdated": "Installed but doesn't match this version; it will be updated at next launch, or reinstall now",
-        "installed": "Installed"
-      },
-      "relayNotBundled": "This build doesn't include the relay. Use an official installer or archive",
-      "install": "Install Relay",
-      "reinstall": "Reinstall",
-      "http": "Enable Local HTTP Endpoint",
-      "httpHint": "Listens on 127.0.0.1 only and checks the management API token; use the headless edition to connect from other machines",
-      "httpPort": "Port",
-      "httpPortHint": "Changes take effect immediately",
-      "httpPortInvalid": "Enter a whole number from 1 to 65535",
-      "httpNeedsMcp": "Listens once MCP is enabled.",
-      "httpErrors": {
-        "address_in_use": "Port {{port}} is already in use. Choose another port.",
-        "permission_denied": "No permission to listen on port {{port}}. Choose another port.",
-        "listen_failed": "The local HTTP endpoint couldn't be opened."
-      },
-      "httpUrl": "URL",
-      "copy": "Copy",
-      "copied": "Copied",
-      "copyUrl": "Copy URL",
-      "copyToken": "Copy token",
-      "copyConfig": "Copy configuration for {{client}}",
-      "configsNeedRelay": "Install the relay to get configurations for each client.",
-      "clients": {
-        "claudeCode": "Claude Code",
-        "claudeDesktop": "Claude Desktop, Cursor",
-        "vscode": "VS Code",
-        "wsl": "Claude Code in WSL",
-        "http": "HTTP (.mcp.json, token read from the SNIFFY_API_TOKEN environment variable)"
-      },
-      "online": "Connected Clients",
-      "onlineHint": "Clients connected through the relay; HTTP endpoint requests are independent and not listed here",
-      "disconnectAll": "Disconnect All",
-      "noClients": "No clients connected",
-      "unnamed": "Unnamed client",
-      "unknownProgram": "Unknown program",
-      "clientLine": "{{program}} · PID {{pid}} · last active {{active}}",
-      "manageAll": "Allow managing all rules and plugins",
-      "manageAllHint": "By default the AI assistant can change or delete only the rules and plugins it created, and yours are read-only to it; turn on to lift this",
-      "activity": "MCP activity",
-      "activityHint": "Recent changes made by the AI assistant, last 500 kept and also written to the log",
-      "noActivity": "No changes yet",
-      "activityLine": "{{client}} · {{transport}} · objects {{objects}}",
-      "pid": "PID {{pid}}",
-      "activityResult": {
-        "ok": "OK",
-        "error": "Failed",
-        "declined": "Declined"
-      }
+      "open": "AI Assistants Page",
+      "openHint": "MCP setup, permissions, activity and tools are on the “AI Assistants (MCP)” page in the main window's sidebar",
+      "openButton": "Open AI Assistants Page"
     }
   },
   "standalone": {
@@ -1459,7 +1391,8 @@
     "selectedLabel": "Selected",
     "showLabel": "Showing",
     "updateAvailable": "Update {{version}}",
-    "updateDownloading": "Downloading update {{percent}}%"
+    "updateDownloading": "Downloading update {{percent}}%",
+    "mcp": "MCP · {{count}} connected"
   },
   "titleBar": {
     "status": {
@@ -1838,7 +1771,8 @@
       "urlEncode": "URL Encode",
       "view": "View",
       "certGuide": "Root Certificate Guide",
-      "tun": "TUN Mode"
+      "tun": "TUN Mode",
+      "mcp": "AI Assistants (MCP)"
     },
     "resendConfirm": {
       "title": "Bulk resend",
@@ -1916,5 +1850,323 @@
     "saveHint": "Saves the current quick filters and search conditions for one-click reuse",
     "saveTitle": "Save filter",
     "title": "Saved filters"
+  },
+  "mcp": {
+    "title": "AI Assistants (MCP)",
+    "enable": "Enable MCP",
+    "selfCheck": "Self-check",
+    "copy": "Copy",
+    "copied": "Copied",
+    "state": {
+      "off": "Off",
+      "running": "Running",
+      "online": "{{count}} connected",
+      "inUse": "Provided by another Sniffy",
+      "failed": "Socket not open"
+    },
+    "tabs": {
+      "overview": "Setup & Overview",
+      "activity": "Activity",
+      "tools": "Tools & Objects"
+    },
+    "tabCount": {
+      "activity": " ({{count}})",
+      "activityFailed": " ({{count}} · <bad>{{failed}} failed</bad>)",
+      "tools": " ({{available}}/{{total}})"
+    },
+    "notice": {
+      "off": "MCP is off. Turn it on and configured clients can connect to Sniffy through the relay.",
+      "in_use": "MCP is already provided by another Sniffy instance, so this one does not accept relay connections. This one takes over when that instance turns MCP off or quits; if it crashed, turn MCP off and on again here.",
+      "failed": "The local socket couldn't be opened, so the relay can't connect for now. The local HTTP endpoint is not affected."
+    },
+    "clients": {
+      "claudeCode": "Claude Code",
+      "cursor": "Cursor",
+      "claudeDesktop": "Claude Desktop",
+      "vscode": "VS Code",
+      "codex": "Codex",
+      "other": "WSL / HTTP"
+    },
+    "online": {
+      "title": "Connected Clients ({{count}})",
+      "list": "Connected clients",
+      "disconnectAll": "Disconnect All",
+      "none": "No clients connected",
+      "hint": "Clients connected through the relay are listed here; HTTP endpoint requests are independent and not listed",
+      "unnamed": "Unnamed client",
+      "unknownProgram": "Unknown program",
+      "line": "PID {{pid}} · {{active}}"
+    },
+    "setup": {
+      "title": "Connect a Client",
+      "detect": "Detects local configurations",
+      "redetect": "Detect again",
+      "configured": "Configured",
+      "detecting": "Detecting local configurations…",
+      "detectFailed": "Couldn't detect local configurations.",
+      "state": {
+        "absent": "{{client}} not found ({{path}})",
+        "missing": "Found {{path}} (Sniffy not added)",
+        "current": "Added to {{path}}",
+        "differs": "sniffy in {{path}} doesn't point to the current relay",
+        "unreadable": "Couldn't read {{path}}; add it by hand"
+      },
+      "write": "Add to Config",
+      "rewrite": "Point to Current Relay",
+      "writing": "Writing…",
+      "openLink": "Open Install Link",
+      "relayReady": "Relay ready",
+      "cliFound": "Runs {{cli}}",
+      "cliMissing": "The {{cli}} command wasn't found; run the command below in a terminal.",
+      "copyConfig": "Copy configuration for {{client}}",
+      "needRelay": "Install the relay to get the configuration here.",
+      "step": {
+        "json": "Click “Add to Config” above, or paste the configuration below into {{path}}:",
+        "jsonManual": "Merge the configuration below into {{path}}:",
+        "command": "Click “Add to Config” above, or run the command below in a terminal:",
+        "commandManual": "Run the command below in a terminal:",
+        "replaceManual": "Run the commands below in a terminal, in order: the first removes the existing sniffy, the second adds it again:"
+      },
+      "modeLabel": "Set up",
+      "mode": {
+        "manual": "Manually",
+        "agent": "With AI"
+      },
+      "agentHint": "Copy the text below and send it to an AI assistant that can edit files and run commands (such as Claude Code, Codex or Cursor's agent) to have it do the setup:",
+      "copyPrompt": "Copy the {{client}} setup prompt for AI",
+      "prompt": {
+        "intro": "Please add Sniffy's MCP server to {{client}}. Sniffy is a debugging proxy running on my machine. {{client}} connects to it by starting its relay over stdio; the relay's absolute path is {{relay}}, with no arguments. Name the server sniffy.",
+        "command": "Run the command below in a terminal to add it. If a server named sniffy already exists, run {{remove}} first:\n{{command}}",
+        "commandReplace": "Run the command below in a terminal to add it. If a server named sniffy already exists, the command replaces it:\n{{command}}",
+        "file": "Merge the configuration below into {{path}}. Create the file if it doesn't exist; keep the other servers, fields and comments already in it; if sniffy is already there, replace that entry with this one.\n{{config}}",
+        "fileUnknown": "Merge the configuration below into {{client}}'s user-level MCP configuration file. Create the file if it doesn't exist; keep the other servers, fields and comments already in it; if sniffy is already there, replace that entry with this one.\n{{config}}",
+        "outro": "When you're done, tell me which file you changed or which command you ran, and remind me: {{finish}} Once reconnected, call sniffy's get_status tool to check that it works.",
+        "outroRestart": "When you're done, tell me what you changed and remind me to restart the client. Once reconnected, call sniffy's get_status tool to check that it works.",
+        "wsl": "Please add Sniffy's MCP server to Claude Code inside WSL. Sniffy runs on Windows, and WSL2 can't reach sockets on Windows, so run the Windows relay {{relay}} through interop, with no arguments. Run the command below in a WSL terminal. If a server named sniffy already exists, run {{remove}} first:\n{{command}}",
+        "http": "Please add Sniffy's MCP server over HTTP to this project's .mcp.json, at {{url}}. The token must be written as an expansion of the SNIFFY_API_TOKEN environment variable; never write the token itself into any file. Keep the other servers already in the file, and if sniffy is already there, replace that entry. The configuration:\n{{config}}\nAlso remind me to set SNIFFY_API_TOKEN before starting the client; its value comes from “Copy Token” on Sniffy's AI Assistants page."
+      },
+      "finish": {
+        "claudeCode": "Restart Claude Code; you're done when /mcp shows sniffy as connected.",
+        "cursor": "Refresh the MCP list in Cursor; you're done when it shows connected.",
+        "claudeDesktop": "Restart Claude Desktop; you're done when sniffy appears under Settings > Developer.",
+        "vscode": "Start sniffy from the MCP server list in VS Code; you're done when it shows running.",
+        "codex": "Restart Codex; you're done when /mcp lists sniffy."
+      },
+      "wsl": "Claude Code in WSL",
+      "wslHint": "WSL2 can't reach sockets on Windows, so clients in WSL run the Windows relay through interop.",
+      "wslOnlyWindows": "Only needed on Windows.",
+      "http": "HTTP (.mcp.json)",
+      "httpHint": "For clients that only support HTTP. The token is read from the SNIFFY_API_TOKEN environment variable; get it with “Copy Token”.",
+      "httpOff": "Turn on Local HTTP under “Relay & Endpoints” below to get the configuration."
+    },
+    "relay": {
+      "title": "Relay & Endpoints",
+      "path": "Relay Path",
+      "states": {
+        "missing": "Not installed. Once installed, client configurations use this fixed path, and Sniffy keeps it updated",
+        "current": "Installed and matches this version",
+        "outdated": "Installed but doesn't match this version; it will be updated at next launch, or reinstall now",
+        "installed": "Installed"
+      },
+      "notBundled": "This build doesn't include the relay. Use an official installer or archive",
+      "install": "Install Relay",
+      "reinstall": "Reinstall"
+    },
+    "http": {
+      "title": "Local HTTP",
+      "toggle": "Enable local HTTP endpoint",
+      "hint": "Listens on 127.0.0.1 only and checks the management API token; use the headless edition to connect from other machines",
+      "needsMcp": "Listens once MCP is enabled.",
+      "port": "Port",
+      "portHint": "Changes take effect immediately",
+      "portInvalid": "Enter a whole number from 1 to 65535",
+      "copyUrl": "Copy URL",
+      "copyToken": "Copy Token",
+      "errors": {
+        "address_in_use": "Port {{port}} is already in use. Choose another port.",
+        "permission_denied": "No permission to listen on port {{port}}. Choose another port.",
+        "listen_failed": "The local HTTP endpoint couldn't be opened."
+      }
+    },
+    "access": {
+      "title": "Permissions",
+      "readAlways": "Read access is always on",
+      "toolCount_one": " ({{count}} tool)",
+      "toolCount_other": " ({{count}} tools)",
+      "modify": "Allow Changes",
+      "modifyHint": "Create, change and delete rules, plugins and breakpoints; toggle recording, clear and export sessions",
+      "manageAll": "Manage All Rules & Plugins",
+      "manageAllHint": "By default only items the AI created; yours stay read-only",
+      "network": "Allow Sending Requests",
+      "networkHint": "Build or resend sessions through Sniffy",
+      "reveal": "Read Raw Credentials",
+      "revealHint": "Cookies, Authorization and other credentials are redacted with a fingerprint by default"
+    },
+    "quick": {
+      "title": "Examples & Quick Reference",
+      "docs": "Full docs",
+      "copyExample": "Copy example for {{name}}",
+      "prompts": {
+        "analyze_failures": {
+          "title": "Debug failing requests",
+          "example": "Find the requests to api.example.com that failed in the last 10 minutes, group them by cause and suggest fixes"
+        },
+        "document_api": {
+          "title": "Document an API",
+          "example": "Turn the captured api.example.com traffic into an OpenAPI description"
+        },
+        "mock_endpoint": {
+          "title": "Mock an endpoint",
+          "example": "Use session #42 to make a mock rule that returns 500 and expires in 30 minutes"
+        },
+        "write_plugin": {
+          "title": "Write and try a plugin",
+          "example": "Write a plugin that adds a debug header to /api/* requests, and try it on recent sessions first"
+        },
+        "debug_with_breakpoint": {
+          "title": "Debug with a breakpoint",
+          "example": "Add a temporary breakpoint on api.example.com/v1/pay, change the amount to 1 when it pauses, then let it go"
+        }
+      },
+      "promptHint": "Just describe what you want. The left column shows the matching prompt, usually offered as a slash command, such as /mcp__sniffy__analyze_failures in Claude Code.",
+      "resources": "Resources: ",
+      "resourcesHint": "In Claude Code, write @sniffy:sniffy://sessions/{id}",
+      "proxy": "Route a command through Sniffy: ask the AI to call get_status for the proxy address and CA environment variables."
+    },
+    "activity": {
+      "filter": "Filter by result",
+      "filters": {
+        "all": "All",
+        "ok": "OK",
+        "declined": "Declined",
+        "error": "Failed"
+      },
+      "search": "Search tools, clients or objects…",
+      "columns": {
+        "status": "Status",
+        "time": "Time",
+        "tool": "Tool",
+        "client": "Client",
+        "transport": "Transport / PID",
+        "objects": "Objects",
+        "summary": "Summary"
+      },
+      "result": {
+        "ok": "OK",
+        "error": "Failed",
+        "declined": "Declined"
+      },
+      "declinedSummary": "The user declined in the client",
+      "empty": "No changes yet",
+      "emptyHint": "Changes and requests made by AI assistants are recorded here; the last 500 are kept and also written to the log",
+      "noMatch": "No matching entries",
+      "detail": "Entry details",
+      "pid": "PID {{pid}}",
+      "error": "Error: {{error}}",
+      "args": "Redacted arguments",
+      "objects": "Objects: {{objects}}",
+      "locateRule": "Show rule {{id}}",
+      "locatePlugin": "Open plugin {{id}}",
+      "locateBreakpoint": "Show breakpoint {{id}}",
+      "locateSession": "Show session {{id}}",
+      "sessionGone": "This session is no longer in the list (it may have been deleted or cleared)."
+    },
+    "tools": {
+      "title": "Tools ({{available}}/{{total}})",
+      "tiers": {
+        "read": "Read",
+        "modify": "Changes",
+        "network": "Sending requests"
+      },
+      "always": "Always on",
+      "on": "On",
+      "off": "Off — turn on under Permissions",
+      "mcpOff": "Off — MCP is off",
+      "names": {
+        "get_status": "Status, proxy address and how to route a command through Sniffy",
+        "search_sessions": "Search captured sessions",
+        "get_session": "One session's request, response and body previews",
+        "read_body": "Read a body in chunks, by JSON Pointer, as an outline or by regex",
+        "get_reference": "Reference for the plugin API, rule fields and capture setup",
+        "summarize_traffic": "Summarize endpoints and find slow or failing ones",
+        "compare_sessions": "Compare two sessions",
+        "get_messages": "Read WebSocket and stream messages, rebuilding LLM replies from SSE",
+        "wait_for_sessions": "Wait for new sessions",
+        "list_rules": "List rewrite rules",
+        "get_plugins": "List or read plugins",
+        "test_plugin": "Try a plugin on a captured session without touching live traffic",
+        "list_breakpoints": "List breakpoints and paused requests",
+        "wait_for_breakpoint": "Wait for a request to pause at a breakpoint",
+        "create_rule": "Create a rewrite rule",
+        "update_rule": "Change a rewrite rule",
+        "delete_rule": "Delete a rewrite rule",
+        "create_plugin": "Install a JS plugin; new plugins start disabled",
+        "update_plugin": "Change or enable a plugin",
+        "delete_plugin": "Delete a plugin",
+        "add_breakpoint": "Add a breakpoint",
+        "delete_breakpoint": "Delete a breakpoint",
+        "resolve_breakpoint": "Continue, continue edited, abort or extend a pause",
+        "set_recording": "Turn recording on or off",
+        "clear_sessions": "Clear captured sessions",
+        "export_har": "Export sessions to a HAR file",
+        "send_request": "Send a request, or resend a captured session"
+      }
+    },
+    "objects": {
+      "title": "Created by AI ({{count}})",
+      "hint": "By default only these can be changed by AI",
+      "none": "AI assistants haven't created any rules, plugins or breakpoints.",
+      "kinds": {
+        "rule": "Rules",
+        "plugin": "Plugins",
+        "breakpoint": "Breakpoints"
+      },
+      "by": "from {{client}}",
+      "disabled": "disabled",
+      "expires": "expires {{time}}"
+    },
+    "check": {
+      "title": "Self-check",
+      "listSeparator": ", ",
+      "running": "Checking…",
+      "passed": "All passed. Configured clients can connect to Sniffy.",
+      "failed": "{{count}} failed",
+      "warned_one": "{{count}} needs attention",
+      "warned_other": "{{count}} need attention",
+      "rerun": "Check Again",
+      "close": "Close",
+      "items": {
+        "enabled": {
+          "ok": "MCP is on",
+          "fail": "MCP is off"
+        },
+        "socket": {
+          "ok": "Local socket is listening",
+          "warn": "The socket is provided by another Sniffy instance",
+          "fail": "The local socket couldn't be opened",
+          "skip": "Local socket: checked once MCP is on"
+        },
+        "relay": {
+          "ok": "Relay is installed",
+          "warn": "Relay doesn't match this version; reinstall it",
+          "fail": "Relay isn't installed"
+        },
+        "handshake": {
+          "ok": "Connected to Sniffy through the relay",
+          "fail": "Couldn't connect to Sniffy through the relay",
+          "skip": "Handshake through the relay: checked once the items above pass",
+          "running": "Handshaking through the relay…"
+        },
+        "http": {
+          "ok": "Local HTTP endpoint is listening",
+          "fail": "Local HTTP endpoint isn't listening",
+          "skip": "Local HTTP endpoint: checked once MCP is on"
+        },
+        "clients": {
+          "ok": "Clients configured for Sniffy",
+          "warn": "No client is configured for Sniffy yet"
+        }
+      }
+    }
   }
 }

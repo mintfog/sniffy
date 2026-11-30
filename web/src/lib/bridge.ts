@@ -317,7 +317,7 @@ export interface MCPClient {
   lastActive: string
 }
 
-/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），设置页的「MCP 活动」列出最近 500 条。 */
+/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），AI 助手页的活动记录列出最近 500 条。 */
 export interface MCPActivityEntry {
   /** RFC 3339。 */
   time: string
@@ -335,7 +335,7 @@ export interface MCPActivityEntry {
   objects?: string[]
 }
 
-/** 设置页「AI 助手（MCP）」的状态（对应 Go 侧 desktop.MCPStatus），状态变化经 mcp_state 事件通知。 */
+/** AI 助手（MCP）页的状态（对应 Go 侧 desktop.MCPStatus），状态变化经 mcp_state 事件通知。 */
 export interface MCPStatus {
   /** 每次状态变化时递增，用于丢弃迟到的旧快照。 */
   revision: number
@@ -366,6 +366,50 @@ export interface MCPStatus {
     wslPath?: string
     error?: string
   }
+}
+
+/** MCP 的一个工具（对应 Go 侧 mcp.ToolInfo）；档位没开启的工具客户端看不到。 */
+export interface MCPTool {
+  name: string
+  title: string
+  tier: 'read' | 'modify' | 'network'
+}
+
+/** MCP 的一个提示词（对应 Go 侧 mcp.PromptInfo），客户端里通常以斜杠命令出现。 */
+export interface MCPPrompt {
+  name: string
+  title: string
+  description: string
+  arguments?: { name: string; description: string; required?: boolean }[]
+}
+
+/** MCP 提供的全部工具与提示词（对应 Go 侧 mcp.Catalog）。 */
+export interface MCPCatalog {
+  tools: MCPTool[]
+  prompts: MCPPrompt[]
+}
+
+/** 本机一个 MCP 客户端的配置状态（对应 Go 侧 clientconfig.Status）。 */
+export interface MCPClientConfig {
+  id: 'claudeCode' | 'cursor' | 'claudeDesktop' | 'vscode' | 'codex'
+  /** 配置文件，用户目录写成 ~。 */
+  path: string
+  /** absent：没找到客户端；unreadable：配置解析不了，不自动写入。 */
+  state: 'absent' | 'missing' | 'current' | 'differs' | 'unreadable'
+  /** file 直接合并写入配置文件，cli 调用客户端自己的命令行。 */
+  method: 'file' | 'cli'
+  /** 找到的客户端命令行，只在 cli 方式下有。 */
+  cli?: string
+  writable: boolean
+  error?: string
+}
+
+/** 经中继握手一次的结果（对应 Go 侧 mcp.Handshake）。 */
+export interface MCPHandshake {
+  server: string
+  version: string
+  protocol: string
+  millis: number
 }
 
 /** 全局断点开关状态（对应 Go 侧 GlobalBreakState）。 */
@@ -489,6 +533,12 @@ export const Bridge = {
   /** 本机 /mcp 校验的 token，与 headless 的管理 API 共用。 */
   getMCPToken: () => call<string>('GetMCPToken'),
   getMCPActivity: () => call<MCPActivityEntry[]>('GetMCPActivity'),
+  getMCPCatalog: () => call<MCPCatalog>('GetMCPCatalog'),
+  getMCPClientConfigs: () => call<MCPClientConfig[]>('GetMCPClientConfigs'),
+  /** 把中继写进客户端的配置，返回各客户端最新的状态。 */
+  writeMCPClientConfig: (id: MCPClientConfig['id']) => call<MCPClientConfig[]>('WriteMCPClientConfig', id),
+  /** 像客户端那样经已安装的中继握手一次。 */
+  checkMCPRelay: () => call<MCPHandshake>('CheckMCPRelay'),
 
   // 录制
   startRecording: () => call<void>('StartRecording'),

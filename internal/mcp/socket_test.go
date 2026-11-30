@@ -22,10 +22,26 @@ import (
 	"github.com/mintfog/sniffy/internal/platform"
 )
 
+// socketPath 返回测试用的 socket 路径，所在的 sniffy 目录尚未创建，测试结束时删除。t.TempDir() 的路径带着
+// 测试名，在 macOS 的临时目录下会超过 Unix socket 路径 104 字节的上限，故另建在 /tmp 下的短目录里。
+func socketPath(t *testing.T) string {
+	t.Helper()
+	base := os.TempDir()
+	if runtime.GOOS != "windows" {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "sniffy-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "sniffy", "mcp.sock")
+}
+
 // newSocket 在新建的目录里监听，返回监听器与 socket 路径。
 func newSocket(t *testing.T) (*SocketListener, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	l, err := newServer(t, newTestService(t), Access{}).ListenSocket(path)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +152,7 @@ func TestSocketReusesOwnDir(t *testing.T) {
 }
 
 func TestSocketStaleAndInUse(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil || platform.RestrictToOwner(filepath.Dir(path)) != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +180,7 @@ func TestSocketStaleAndInUse(t *testing.T) {
 
 // TestSocketKeepsOtherFiles socket 的位置上是普通文件时报错，不删它。
 func TestSocketKeepsOtherFiles(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil || platform.RestrictToOwner(filepath.Dir(path)) != nil {
 		t.Fatal(err)
 	}

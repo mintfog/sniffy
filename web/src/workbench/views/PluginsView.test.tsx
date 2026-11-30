@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { EditorView } from '@codemirror/view'
 import { beforeEach, expect, test } from 'vitest'
 import { bridgeName, resetWails, wails } from '@/test/wails'
+import { openPluginsWindow } from '../lib/windows'
 import { PluginsView } from './PluginsView'
 
 const mine = { id: 'mine', name: '我的插件', version: '1.0.0', description: '', enabled: true, whitelist: [] as string[] }
@@ -42,6 +43,61 @@ test('插件在别处增删改后按 plugins_changed 刷新，并标出 MCP 建�
   await changed()
   expect(await screen.findByText('模型写的插件')).toBeVisible()
   expect(screen.getByTitle('由 Claude Code 经 MCP 创建')).toHaveTextContent('MCP')
+})
+
+test('按 ID 定位插件：新窗口挂载时选中，开着的窗口收到定位后切换；有未保存的改动时先确认，目标已删除时不打扰', async () => {
+  wails.handlers.set('GetPlugins', () => [mine, agent])
+  await openPluginsWindow('agent')
+  render(<PluginsView />)
+  expect(await screen.findByDisplayValue('模型写的插件')).toBeInTheDocument()
+  expect(wails.call.mock.calls.find(c => c[0] === bridgeName('OpenWindow'))?.slice(1)).toEqual(['plugins', 'plugin=agent'])
+
+  await act(async () => {
+    await openPluginsWindow('mine')
+  })
+  expect(await screen.findByDisplayValue('我的插件')).toBeInTheDocument()
+
+  fireEvent.change(screen.getByDisplayValue('我的插件'), { target: { value: '本地改动' } })
+  await act(async () => {
+    await openPluginsWindow('deleted')
+  })
+  expect(await screen.findByText('插件 deleted 已删除或不存在。')).toBeVisible()
+  expect(screen.queryByText('未保存的修改')).not.toBeInTheDocument()
+  expect(screen.getByDisplayValue('本地改动')).toBeInTheDocument()
+  fireEvent.click(screen.getByText('关闭'))
+
+  await act(async () => {
+    await openPluginsWindow('agent')
+  })
+  expect(await screen.findByText('未保存的修改')).toBeVisible()
+  expect(screen.getByDisplayValue('本地改动')).toBeInTheDocument()
+  await act(async () => {
+    fireEvent.click(screen.getByText('放弃并切换'))
+  })
+  expect(await screen.findByDisplayValue('模型写的插件')).toBeInTheDocument()
+})
+
+test('确认放弃草稿时目标已被删除，不切换，草稿留着并说明', async () => {
+  let list = [mine, agent]
+  wails.handlers.set('GetPlugins', () => list)
+  await opened()
+  fireEvent.change(screen.getByDisplayValue('我的插件'), { target: { value: '本地改动' } })
+  fireEvent.click(screen.getByText('模型写的插件'))
+  expect(screen.getByText('未保存的修改')).toBeVisible()
+
+  list = [mine]
+  await changed()
+  await waitFor(() => expect(screen.queryByText('模型写的插件')).not.toBeInTheDocument())
+  fireEvent.click(screen.getByText('放弃并切换'))
+  expect(await screen.findByText('插件 agent 已删除或不存在。')).toBeVisible()
+  expect(screen.getByDisplayValue('本地改动')).toBeInTheDocument()
+})
+
+test('新窗口要定位的插件已删除时显示第一个插件并说明', async () => {
+  await openPluginsWindow('deleted')
+  render(<PluginsView />)
+  expect(await screen.findByText('插件 deleted 已删除或不存在。')).toBeVisible()
+  expect(screen.getByDisplayValue('我的插件')).toBeInTheDocument()
 })
 
 test('配置在别处改了，配置面板显示新值', async () => {

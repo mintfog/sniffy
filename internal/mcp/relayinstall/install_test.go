@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, path, content string) {
@@ -72,6 +73,57 @@ func TestInstallAndInspect(t *testing.T) {
 	tmps, _ := filepath.Glob(filepath.Join(filepath.Dir(target), ".sniffy-mcp-*"))
 	if len(tmps) != 0 {
 		t.Fatalf("不应留下临时文件: %v", tmps)
+	}
+}
+
+// TestInspector：两份中继的大小与修改时间没变时沿用上次的结论，任一份变了就重新比对。
+func TestInspector(t *testing.T) {
+	dir := t.TempDir()
+	bundled, target := filepath.Join(dir, "app", "sniffy-mcp"), filepath.Join(dir, "bin", "sniffy-mcp")
+	write(t, bundled, "v1")
+	in := NewInspector(bundled, target)
+	if st := in.Inspect(); st.State != StateMissing {
+		t.Fatalf("没装时: %+v", st)
+	}
+	if err := Install(bundled, target); err != nil {
+		t.Fatal(err)
+	}
+	if st := in.Inspect(); st.State != StateCurrent {
+		t.Fatalf("装上后: %+v", st)
+	}
+
+	// 内容变了而大小与修改时间照旧：沿用结论，说明没有重新读文件。
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, target, "v2")
+	if err := os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if st := in.Inspect(); st.State != StateCurrent {
+		t.Fatalf("文件信息没变时应沿用结论: %+v", st)
+	}
+
+	later := info.ModTime().Add(time.Second)
+	if err := os.Chtimes(target, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if st := in.Inspect(); st.State != StateOutdated {
+		t.Fatalf("已安装的变了: %+v", st)
+	}
+	write(t, bundled, "v2")
+	if err := os.Chtimes(bundled, later.Add(time.Second), later.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if st := in.Inspect(); st.State != StateCurrent {
+		t.Fatalf("随包的变了: %+v", st)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if st := in.Inspect(); st.State != StateMissing {
+		t.Fatalf("删掉后: %+v", st)
 	}
 }
 

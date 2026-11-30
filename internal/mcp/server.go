@@ -122,13 +122,14 @@ const heavySlots = 2
 
 // toolDef 是一个工具与它所在的档位。未开启档位的工具不注册，模型看不到就不会尝试。
 type toolDef struct {
-	tier tier
-	name string
-	add  func(*sdk.Server)
+	tier  tier
+	name  string
+	title string
+	add   func(*sdk.Server)
 }
 
 func defineTool[In, Out any](t tier, tool *sdk.Tool, h sdk.ToolHandlerFor[In, Out]) toolDef {
-	return toolDef{tier: t, name: tool.Name, add: func(s *sdk.Server) { sdk.AddTool(s, tool, h) }}
+	return toolDef{tier: t, name: tool.Name, title: tool.Title, add: func(s *sdk.Server) { sdk.AddTool(s, tool, h) }}
 }
 
 // New 构造 MCP 服务，按 opts.Access 注册工具。

@@ -46,7 +46,7 @@ func buildCommand(t *testing.T, pkg string) string {
 func TestRelayEndToEnd(t *testing.T) {
 	svc := newTestService(t)
 	addFlow(svc, "s1", "https://api.example.com/users")
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	l, err := newServer(t, svc, Access{}).ListenSocket(path)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestRelayWithoutSniffy(t *testing.T) {
 func TestRelayAnswersBeforeStdinEOF(t *testing.T) {
 	svc := newTestService(t)
 	addFlow(svc, "s1", "https://api.example.com/users")
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	l, err := newServer(t, svc, Access{}).ListenSocket(path)
 	if err != nil {
 		t.Fatal(err)

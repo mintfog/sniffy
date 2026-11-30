@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -61,7 +60,7 @@ func (h *Host) pendingRetry() chan struct{} {
 
 // TestHostToggle：关闭总开关立刻取下 /mcp、关闭 socket 并断开会话，再开启又能连上。
 func TestHostToggle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	var m mountRecorder
 	h := NewHost(newServer(t, newTestService(t), Access{}), HostOptions{Socket: path, Mount: m.mount})
 	t.Cleanup(func() { h.SetEnabled(false) })
@@ -113,7 +112,7 @@ func TestHostWithoutSocket(t *testing.T) {
 
 // TestHostStatus：状态里有 socket 的状态与在线的客户端，每次变化修订号递增并通知。
 func TestHostStatus(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	var notified atomic.Uint64
 	h := NewHost(newServer(t, newTestService(t), Access{}), HostOptions{
 		Socket: path, OnChange: func(r uint64) { notified.Store(r) },
@@ -205,7 +204,7 @@ func TestHostDisableCancelsCalls(t *testing.T) {
 	for _, era := range eras {
 		t.Run("socket/"+era.name, func(t *testing.T) {
 			svc := newTestService(t)
-			path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+			path := socketPath(t)
 			h := NewHost(newServer(t, svc, Access{}), HostOptions{Socket: path})
 			t.Cleanup(func() { h.SetEnabled(false) })
 			h.SetEnabled(true)
@@ -246,7 +245,7 @@ func TestHostDisableCancelsCalls(t *testing.T) {
 // TestHostTakesOverSocket：socket 被另一个实例占着时，那个实例关闭 MCP、删掉 socket 文件后由本实例接手；
 // 文件还在时不去试连它。本实例关闭 MCP 后，等着接手的检查随之停止。
 func TestHostTakesOverSocket(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	first := NewHost(newServer(t, newTestService(t), Access{}), HostOptions{Socket: path})
 	second := NewHost(newServer(t, newTestService(t), Access{}), HostOptions{Socket: path})
 	t.Cleanup(func() {

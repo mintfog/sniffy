@@ -13,7 +13,8 @@ import type { PausedFlow } from './breakpoints/model'
 /** 新增规则时的占位：带 * 通配且只匹配 example.com。 */
 const RULE_PLACEHOLDER = 'https://example.com/*'
 
-export function BreakpointsView() {
+/** focusRuleId 是要标出的断点规则，从 AI 助手页的记录与对象列表跳过来时传入。 */
+export function BreakpointsView({ focusRuleId }: { focusRuleId?: string }) {
   const { t } = useTranslation()
   const globalBreak = useGlobalBreak()
   const paused = usePausedFlows()
@@ -88,7 +89,7 @@ export function BreakpointsView() {
       </Panel>
 
       {/* 断点规则 */}
-      <RulesPanel rules={rules} onRules={setRules} />
+      <RulesPanel rules={rules} onRules={setRules} focusId={focusRuleId} />
 
       {/* 暂停的请求 */}
       <Panel
@@ -166,7 +167,7 @@ function remainingSeconds(item: PausedFlow, now: number): number {
 
 /* ───────────────────────── 规则区 ───────────────────────── */
 
-function RulesPanel({ rules, onRules }: { rules: BreakRule[]; onRules: (rs: BreakRule[]) => void }) {
+function RulesPanel({ rules, onRules, focusId }: { rules: BreakRule[]; onRules: (rs: BreakRule[]) => void; focusId?: string }) {
   const { t } = useTranslation()
   const [draftUrl, setDraftUrl] = useState<string | null>(null)
 
@@ -233,6 +234,7 @@ function RulesPanel({ rules, onRules }: { rules: BreakRule[]; onRules: (rs: Brea
           <RuleRow
             key={rule.id}
             rule={rule}
+            focused={rule.id === focusId}
             onPatch={(patch) => patchRule(rule, patch)}
             onRemove={() => removeRule(rule.id)}
           />
@@ -299,16 +301,22 @@ function DraftRuleRow({
 
 function RuleRow({
   rule,
+  focused,
   onPatch,
   onRemove,
 }: {
   rule: BreakRule
+  focused: boolean
   onPatch: (patch: Partial<BreakRule>) => void
   onRemove: () => void
 }) {
   const { t } = useTranslation()
   const [url, setUrl] = useState(rule.url)
   useEffect(() => setUrl(rule.url), [rule.url])
+  const ref = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [focused])
 
   // 失焦/回车才提交，不用防抖：防抖会把 `https://` 这种键入中间态直接下发，
   // 而不含 * 的模式按子串匹配，那一瞬间全部流量都会被按住。
@@ -322,7 +330,11 @@ function RuleRow({
   }
 
   return (
-    <div className={cx('flex items-center gap-2.5 px-3 py-2', !rule.enabled && 'opacity-70')}>
+    <div
+      ref={ref}
+      aria-current={focused || undefined}
+      className={cx('flex items-center gap-2.5 px-3 py-2', focused && 'bg-row-selected', !rule.enabled && 'opacity-70')}
+    >
       <Toggle checked={rule.enabled} onChange={(v) => onPatch({ enabled: v })} />
       <TextInput
         value={url}

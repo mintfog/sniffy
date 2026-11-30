@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ const (
 	StateMissing = "missing"
 	// StateCurrent 表示已安装的与随包的一致。
 	StateCurrent = "current"
-	// StateOutdated 表示已安装的与随包的不一致，下次启动时替换，也可以在设置页重新安装。
+	// StateOutdated 表示已安装的与随包的不一致，下次启动时替换，也可以在 AI 助手页重新安装。
 	StateOutdated = "outdated"
 	// StateInstalled 表示已安装，但这个构建没有随包的中继可比较（开发构建）。
 	StateInstalled = "installed"
@@ -106,6 +107,56 @@ func Inspect(bundled, target string) Status {
 		st.State = StateOutdated
 	}
 	return st
+}
+
+// Inspector 在两份中继的大小与修改时间都没变时沿用上次 Inspect 的结论：比对要把两份可执行文件各读一遍
+// 算哈希，而界面在 MCP 状态每次变化时都来查询，AI 的每次修改都算一次变化。安装与替换都写出新文件，
+// 修改时间随之改变。不可并发使用。
+type Inspector struct {
+	bundled, target string
+	// files 是上次比对时 target 与 bundled 的文件信息，为空表示没有可沿用的结论。
+	files []fs.FileInfo
+	last  Status
+}
+
+// NewInspector 返回比较 bundled 与 target 的 Inspector，参数同 Inspect。
+func NewInspector(bundled, target string) *Inspector {
+	return &Inspector{bundled: bundled, target: target}
+}
+
+// Inspect 返回中继的安装状态，结论与包级的 Inspect 相同。
+func (in *Inspector) Inspect() Status {
+	files := in.stat()
+	if files != nil && slices.EqualFunc(files, in.files, sameVersion) {
+		return in.last
+	}
+	in.last = Inspect(in.bundled, in.target)
+	in.files = files
+	// 读文件出错可能只是一时的，下次重新比对。
+	if in.last.Error != "" {
+		in.files = nil
+	}
+	return in.last
+}
+
+// stat 返回 target 与 bundled 的文件信息。target 没安装时为空：这时 Inspect 不读文件，不必沿用。
+func (in *Inspector) stat() []fs.FileInfo {
+	t, err := os.Stat(in.target)
+	if err != nil {
+		return nil
+	}
+	if in.bundled == "" {
+		return []fs.FileInfo{t}
+	}
+	b, err := os.Stat(in.bundled)
+	if err != nil {
+		return nil
+	}
+	return []fs.FileInfo{t, b}
+}
+
+func sameVersion(a, b fs.FileInfo) bool {
+	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // Sync 在已安装的中继与随包的不一致时替换它，没安装过的不装。返回是否替换了。

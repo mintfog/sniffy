@@ -1,6 +1,7 @@
 import {
   Activity,
   CircleDot,
+  Plug,
   Puzzle,
   Settings,
   ShieldCheck,
@@ -10,7 +11,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { CountBadge, cx, Tooltip } from '../ui/primitives'
 
-export type WorkbenchView = 'traffic' | 'rules' | 'breakpoints' | 'plugins' | 'certs' | 'settings'
+export type WorkbenchView = 'traffic' | 'rules' | 'breakpoints' | 'plugins' | 'mcp' | 'certs' | 'settings'
 
 interface RailItem {
   key: WorkbenchView
@@ -25,6 +26,7 @@ const TOP: { key: WorkbenchView; icon: LucideIcon }[] = [
   { key: 'rules', icon: Shuffle },
   { key: 'breakpoints', icon: CircleDot },
   { key: 'plugins', icon: Puzzle },
+  { key: 'mcp', icon: Plug },
   { key: 'certs', icon: ShieldCheck },
 ]
 
@@ -66,6 +68,7 @@ export function IconRail({
     rules: t('iconRail.rules'),
     breakpoints: t('iconRail.breakpoints'),
     plugins: t('iconRail.plugins'),
+    mcp: t('iconRail.mcp'),
     certs: t('iconRail.certs'),
     settings: t('iconRail.settings'),
   }

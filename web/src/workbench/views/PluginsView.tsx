@@ -4,9 +4,11 @@ import { Events } from '@wailsio/runtime'
 import { AlertTriangle, Plus, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import { Bridge } from '@/lib/bridge'
 import { agentSource } from '../lib/rulesMap'
+import { takePluginSelection } from '../lib/windows'
 import { Button, SegTabs, Toggle } from '../ui/controls'
 import { Chip, cx, Divider, EmptyState, IconButton } from '../ui/primitives'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { InfoDialog } from '../ui/InfoDialog'
 import { ResizeHandle } from '../ui/ResizeHandle'
 import { ConnIndicator, DetailBar, Sidebar, SidebarItem, SplitView, StatusFooter } from '../ui/native'
 import { configPrint, LOG_CAP, type LogEntry, type Plugin, toLogs, toPlugin } from './plugins/model'
@@ -56,26 +58,31 @@ export function PluginsView() {
   const configDirtyRef = useRef(false)
   const isDirty = () => scriptDirtyRef.current || configDirtyRef.current
 
-  const load = useCallback(() => {
-    Bridge.getPlugins()
-      .then((list) => {
-        setReady(true)
-        if (!list) return
-        const raw = list as Record<string, unknown>[]
-        const ps = raw.map(toPlugin)
-        setPlugins(ps)
-        setSelectedId((cur) => (cur && ps.some((p) => p.id === cur) ? cur : ps[0]?.id ?? null))
-        const seeded: Record<string, LogEntry[]> = {}
-        raw.forEach((m) => {
-          const id = String(m.id ?? '')
-          if (id) seeded[id] = toLogs(m.logs)
+  const load = useCallback(
+    (): Promise<Plugin[] | undefined> =>
+      Bridge.getPlugins()
+        .then((list) => {
+          setReady(true)
+          if (!list) return undefined
+          const raw = list as Record<string, unknown>[]
+          const ps = raw.map(toPlugin)
+          setPlugins(ps)
+          setSelectedId((cur) => (cur && ps.some((p) => p.id === cur) ? cur : ps[0]?.id ?? null))
+          const seeded: Record<string, LogEntry[]> = {}
+          raw.forEach((m) => {
+            const id = String(m.id ?? '')
+            if (id) seeded[id] = toLogs(m.logs)
+          })
+          setLogs(seeded)
+          return ps
         })
-        setLogs(seeded)
-      })
-      .catch(() => setReady(false))
-  }, [])
+        .catch(() => {
+          setReady(false)
+          return undefined
+        }),
+    [],
+  )
 
-  useEffect(() => load(), [load])
 
   // 实时插件日志:console.* / notify 经 plugin_log 事件推送到此。
   useEffect(() => {
@@ -138,12 +145,45 @@ export function PluginsView() {
     setSelectedId(id)
   }
 
+  // 挂载时拉列表并处理定位请求：新窗口从 localStorage 或查询串取，开着的窗口经 plugin_select 收到。
+  // 目标可能刚由 MCP 创建、列表还没刷新，也可能已被删除：按拉到的列表确认它还在再切换，有未保存的改动时照样
+  // 先确认；不在时说明一声，不为一个不存在的目标放弃草稿。
+  const selectRef = useRef(selectPlugin)
+  selectRef.current = selectPlugin
+  const [missingId, setMissingId] = useState<string | null>(null)
+  useEffect(() => {
+    const target = takePluginSelection() || new URLSearchParams(window.location.search).get('plugin')
+    if (target) setSelectedId(target)
+    void load().then((ps) => {
+      if (target && ps && !ps.some((p) => p.id === target)) setMissingId(target)
+    })
+    const off = Events.On('plugin_select', (e: { data?: unknown }) => {
+      if (typeof e.data !== 'string' || !e.data) return
+      const id = e.data
+      takePluginSelection()
+      void load().then((ps) => {
+        if (!ps) return
+        if (ps.some((p) => p.id === id)) selectRef.current(id)
+        else setMissingId(id)
+      })
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
+  }, [load])
+
+  // 确认框开着时目标可能已被别处删掉，列表已随 plugins_changed 刷新：目标不在时说明一声，草稿留着。
   const confirmSwitch = () => {
     if (pendingSwitch == null) return
+    const id = pendingSwitch
+    setPendingSwitch(null)
+    if (!plugins.some((p) => p.id === id)) {
+      setMissingId(id)
+      return
+    }
     scriptDirtyRef.current = false
     configDirtyRef.current = false
-    setSelectedId(pendingSwitch)
-    setPendingSwitch(null)
+    setSelectedId(id)
   }
 
   const toggle = (id: string, value: boolean) => {
@@ -380,6 +420,15 @@ export function PluginsView() {
           busy={deleting}
           onConfirm={confirmDelete}
           onClose={() => !deleting && setPendingDelete(null)}
+        />
+      )}
+
+      {missingId != null && (
+        <InfoDialog
+          title={t('plugins.missing.title')}
+          message={t('plugins.missing.message', { id: missingId })}
+          okLabel={t('plugins.missing.close')}
+          onClose={() => setMissingId(null)}
         />
       )}
 

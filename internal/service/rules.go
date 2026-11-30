@@ -81,6 +81,19 @@ type ruleStore struct {
 	// expiry 在最早到期的规则到期时清理，随每次改动重新安排；nextExpiry 是它的触发时刻，没有会到期的规则时为零。
 	expiry     *time.Timer
 	nextExpiry time.Time
+	// lastStamp 是最近一次发出的改动时刻，见 stampLocked。
+	lastStamp time.Time
+}
+
+// stampLocked 返回晚于上一次的改动时刻，调用方需持有 rs.mu。Windows 的 time.Now 约 0.5–15.6ms 才走一跳，
+// 同一跳里的两次改动会拿到同一个时刻，故顺延 1ns。
+func (rs *ruleStore) stampLocked() string {
+	now := time.Now()
+	if !now.After(rs.lastStamp) {
+		now = rs.lastStamp.Add(time.Nanosecond)
+	}
+	rs.lastStamp = now
+	return now.Format(time.RFC3339Nano)
 }
 
 func newRuleStore(path string) *ruleStore {
@@ -245,7 +258,7 @@ func (rs *ruleStore) create(r *InterceptRule) *InterceptRule {
 
 // createLocked 生成 id 与时间戳并写入，调用方需持有 rs.mu。
 func (rs *ruleStore) createLocked(r *InterceptRule) *InterceptRule {
-	now := time.Now().Format(time.RFC3339Nano)
+	now := rs.stampLocked()
 	r.ID = "rule-" + flow.NewID()
 	r.CreatedAt = now
 	r.UpdatedAt = now
@@ -285,7 +298,7 @@ func (rs *ruleStore) modify(id string, edit func(existing *InterceptRule) (*Inte
 	}
 	updated.ID = id
 	updated.CreatedAt = existing.CreatedAt
-	updated.UpdatedAt = time.Now().Format(time.RFC3339Nano)
+	updated.UpdatedAt = rs.stampLocked()
 	updated.setExpiry()
 	rs.items[id] = updated
 	rs.save()
@@ -303,7 +316,7 @@ func (rs *ruleStore) toggle(id string, enabled bool) (*InterceptRule, bool) {
 		return nil, false
 	}
 	r.Enabled = enabled
-	r.UpdatedAt = time.Now().Format(time.RFC3339Nano)
+	r.UpdatedAt = rs.stampLocked()
 	rs.save()
 	rs.mu.Unlock()
 	rs.changed()

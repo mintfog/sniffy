@@ -39,7 +39,7 @@ type HostOptions struct {
 
 // Host 按总开关启停 MCP 的接入：开着时监听本机 socket、挂上 /mcp（headless 在管理 API 上，桌面在本机
 // HTTP 端点上），关闭时取下两者、取消进行中的调用，socket 上的会话随之断开（/mcp 是无状态的，没有长连的会话）。
-// headless 与桌面共用，设置页改了总开关立刻生效。
+// headless 与桌面共用，改了总开关立刻生效。
 type Host struct {
 	srv      *Server
 	opts     HostOptions
@@ -56,7 +56,7 @@ type Host struct {
 	retryStop chan struct{}
 }
 
-// Status 是设置页显示的 MCP 接入状态。Revision 随每次变化递增，供调用方丢弃迟到的旧快照。
+// Status 是 AI 助手页显示的 MCP 接入状态。Revision 随每次变化递增，供调用方丢弃迟到的旧快照。
 type Status struct {
 	Revision uint64       `json:"revision"`
 	Enabled  bool         `json:"enabled"`
@@ -122,7 +122,7 @@ func (h *Host) HTTPToken() string {
 	return h.opts.HTTP.Token()
 }
 
-// SetEnabled 打开或关闭 MCP，与当前状态相同时什么也不做。socket 起不来时记下原因供设置页显示，/mcp 照常可用。
+// SetEnabled 打开或关闭 MCP，与当前状态相同时什么也不做。socket 起不来时记下原因供 AI 助手页显示，/mcp 照常可用。
 func (h *Host) SetEnabled(on bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

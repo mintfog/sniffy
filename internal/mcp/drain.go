@@ -30,7 +30,7 @@ type drainConn struct {
 	// changed 在答复了一个请求或连接关闭时收到信号，等待方据此重新检查。
 	changed chan struct{}
 
-	// client 是客户端报上的名称与版本，lastActive 是最近一次收到消息的时间，供设置页列出在线的客户端。
+	// client 是客户端报上的名称与版本，lastActive 是最近一次收到消息的时间，供 AI 助手页列出在线的客户端。
 	client     clientImpl
 	lastActive time.Time
 	// onClient 在客户端第一次报上名称或名称变了时调用。

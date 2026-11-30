@@ -474,13 +474,13 @@ func (m *Manager) swap(id string, nl *loaded) {
 	m.rebuildPipeline()
 }
 
-// changed 通知界面插件列表变了。MCP 与界面都能改插件，界面据此重新查询。
 // failedManifest 是加载失败的插件给出的清单：只有 id 与目录里清单记下的来源，清单读不出来时来源为空。
 func (m *Manager) failedManifest(id string) Manifest {
 	man, _ := loadManifest(filepath.Join(m.dir, id))
 	return Manifest{ID: id, Name: id, CreatedBy: man.CreatedBy}
 }
 
+// changed 通知界面插件列表变了。MCP 与界面都能改插件，界面据此重新查询。
 func (m *Manager) changed() {
 	if m.emit != nil {
 		m.emit("plugins_changed", nil)

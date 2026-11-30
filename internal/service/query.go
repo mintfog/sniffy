@@ -80,6 +80,17 @@ type ScanBudget struct {
 	BodyBytesPerBody int
 	TotalBodyBytes   int64
 	Time             time.Duration
+
+	// now 是计量 Time 的时钟，为空时取 time.Now。Windows 的 time.Now 约 0.5–15.6ms 才走一跳，
+	// 测试换成每读一次就前进的时钟，才能确定地测出耗时上限。
+	now func() time.Time
+}
+
+func (b ScanBudget) clock() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
 }
 
 // DefaultScanBudget 是正文搜索的扫描预算：每条正文 256 KiB、合计 64 MiB、2 秒。
@@ -216,7 +227,13 @@ type scanState struct {
 	interrupted bool
 }
 
-func (st *scanState) timeUp() bool { return !time.Now().Before(st.deadline) }
+// newScanState 按 b 补齐默认值后开始计时。
+func newScanState(b ScanBudget) *scanState {
+	b = b.withDefaults()
+	return &scanState{budget: b, deadline: b.clock().Add(b.Time)}
+}
+
+func (st *scanState) timeUp() bool { return !st.budget.clock().Before(st.deadline) }
 
 func (st *scanState) exhausted() bool {
 	return st.bodyBytes >= st.budget.TotalBodyBytes || st.timeUp()
@@ -280,8 +297,7 @@ func runQuery[T queryItem, R any](src querySource[T, R], q SessionQuery) (QueryR
 	if err != nil {
 		return QueryResult[R]{}, err
 	}
-	st := &scanState{budget: q.Budget.withDefaults()}
-	st.deadline = time.Now().Add(st.budget.Time)
+	st := newScanState(q.Budget)
 
 	var items iter.Seq[T]
 	if sort == SortNewest || sort == SortOldest {

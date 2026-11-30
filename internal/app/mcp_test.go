@@ -9,7 +9,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +30,22 @@ func newTestHost(t *testing.T, socket string) (*service.Service, *mcp.Host) {
 	return svc, h
 }
 
+// socketPath 返回测试用的 socket 路径，所在的 sniffy 目录尚未创建，测试结束时删除。t.TempDir() 的路径带着
+// 测试名，在 macOS 的临时目录下会超过 Unix socket 路径 104 字节的上限，故另建在 /tmp 下的短目录里。
+func socketPath(t *testing.T) string {
+	t.Helper()
+	base := os.TempDir()
+	if runtime.GOOS != "windows" {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "sniffy-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "sniffy", "mcp.sock")
+}
+
 // TestApplyMCPState：档位与总开关都用到运行中的 MCP 上。
 func TestApplyMCPState(t *testing.T) {
 	_, h := newTestHost(t, "")
@@ -44,7 +62,7 @@ func TestApplyMCPState(t *testing.T) {
 // TestDisableMCPDuringToolCalls：经设置关闭 MCP 时，socket 上正在调用 get_status（要读配置）的会话
 // 不会让配置更新卡住。
 func TestDisableMCPDuringToolCalls(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sniffy", "mcp.sock")
+	path := socketPath(t)
 	svc, h := newTestHost(t, path)
 	svc.SetMCPApplier(service.MCPState{Enabled: true}, func(st service.MCPState) { ApplyMCPState(h, st) })
 	for round := range 3 {

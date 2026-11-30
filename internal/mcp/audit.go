@@ -20,7 +20,7 @@ import (
 	"github.com/mintfog/sniffy/internal/service"
 )
 
-// auditCapacity 是内存里保留的审计条目数，供设置页的「MCP 活动」列表展示。
+// auditCapacity 是内存里保留的审计条目数，供 AI 助手页的活动记录展示。
 const auditCapacity = 500
 
 // maxAuditArgsChars 是审计里参数摘要的长度上限。
