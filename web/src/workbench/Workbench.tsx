@@ -35,7 +35,6 @@ import {
   ShieldCheck,
   Shuffle,
   Smartphone,
-  Terminal,
   Trash2,
   Upload,
   Wand2,
@@ -76,6 +75,7 @@ import { SavedFilters } from './shell/SavedFilters'
 import type { FilterState } from './lib/savedFilters'
 import { StatusBar } from './shell/StatusBar'
 import { TrafficTable, type TrafficListProps } from './views/TrafficTable'
+import { applySort, type SortState } from './lib/sortRows'
 import { ImageGallery } from './views/ImageGallery'
 import { FindScope } from './views/FindScope'
 import { DetailPanel } from './views/DetailPanel'
@@ -337,14 +337,18 @@ export default function Workbench() {
     return search.filter ? search.filter(base, searchMarks) : base
   }, [rows, filterSel, search, searchMarks])
 
+  // 列排序状态（提升到 Workbench，让键盘导航/选择与表格视觉顺序对齐）
+  const [sort, setSort] = useState<SortState>(null)
+  const displayRows = useMemo(() => applySort(filtered, sort), [filtered, sort])
+
   const focusedRow = useMemo(() => rows.find((r) => r.id === focusedId), [rows, focusedId])
   // 流式 Flow（SSE / gRPC / 分块流）以普通 HTTP 行展示；关联流会话时详情面板显示消息时间线。
   const focusedHasStream = useAppStore((s) => !!focusedId && s.streamSessions.some((x) => x.id === focusedId))
   const selectedRows = useMemo(() => rows.filter((r) => selectedIds.has(r.id)), [rows, selectedIds])
 
   // 菜单与快捷键通过 ref 读取最新数据，相关回调保持稳定引用。
-  const filteredRef = useRef(filtered)
-  filteredRef.current = filtered
+  const filteredRef = useRef(displayRows)
+  filteredRef.current = displayRows
   const selectedIdsRef = useRef(selectedIds)
   selectedIdsRef.current = selectedIds
   const focusedIdRef = useRef(focusedId)
@@ -393,7 +397,7 @@ export default function Workbench() {
   // 过滤或搜索变化后，选择集收敛到当前可见行。
   useEffect(() => {
     if (selectedIds.size === 0 && !focusedId && !anchorRef.current) return
-    const visible = new Set(filtered.map((r) => r.id))
+    const visible = new Set(displayRows.map((r) => r.id))
     setSelectedIds((prev) => {
       let changed = false
       const next = new Set<string>()
@@ -405,7 +409,7 @@ export default function Workbench() {
     })
     setFocusedId((f) => (f && !visible.has(f) ? undefined : f))
     if (anchorRef.current && !visible.has(anchorRef.current)) anchorRef.current = undefined
-  }, [filtered, selectedIds, focusedId])
+  }, [displayRows, selectedIds, focusedId])
 
   // 已阅与标记按存活行回收；筛选变化保留这些状态。
   useEffect(() => {
@@ -432,11 +436,11 @@ export default function Workbench() {
   const handleRowClick = useCallback(
     (row: TrafficRow, e: ReactMouseEvent) => {
       if (e.shiftKey && anchorRef.current) {
-        const ai = filtered.findIndex((r) => r.id === anchorRef.current)
-        const bi = filtered.findIndex((r) => r.id === row.id)
+        const ai = displayRows.findIndex((r) => r.id === anchorRef.current)
+        const bi = displayRows.findIndex((r) => r.id === row.id)
         if (ai >= 0 && bi >= 0) {
           const [lo, hi] = ai < bi ? [ai, bi] : [bi, ai]
-          setSelectedIds(new Set(filtered.slice(lo, hi + 1).map((r) => r.id)))
+          setSelectedIds(new Set(displayRows.slice(lo, hi + 1).map((r) => r.id)))
           setFocusedId(row.id)
           return
         }
@@ -460,7 +464,7 @@ export default function Workbench() {
         selectSingle(row.id)
       }
     },
-    [filtered, selectedIds, selectSingle],
+    [displayRows, selectedIds, selectSingle],
   )
 
   // 焦点行（详情面板已展示）自动标记为已阅
@@ -1004,19 +1008,19 @@ export default function Workbench() {
         (gridMode && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))
       ) {
         e.preventDefault()
-        if (!filtered.length) return
+        if (!displayRows.length) return
         const vertical = e.key === 'ArrowDown' || e.key === 'ArrowUp'
         const step = gridMode && vertical ? galleryColsRef.current : 1
         const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight'
-        const last = filtered.length - 1
-        const current = filtered.findIndex((r) => r.id === focusedId)
+        const last = displayRows.length - 1
+        const current = displayRows.findIndex((r) => r.id === focusedId)
         let next = current < 0 ? (forward ? 0 : last) : current + (forward ? step : -step)
         if (next < 0 || next > last) {
           // 越界时停在原处；网格里下方还有一行但同列为空时落到末张，避免最后一行不满时 ↓ 失效。
           const hasRowBelow = Math.floor(current / step) < Math.floor(last / step)
           next = forward && hasRowBelow ? last : current
         }
-        selectSingle(filtered[next].id)
+        selectSingle(displayRows[next].id)
       } else if (e.altKey && MARK_BY_CODE[e.code]) {
         e.preventDefault()
         setMarkFor(MARK_BY_CODE[e.code])
@@ -1044,7 +1048,7 @@ export default function Workbench() {
     clear,
     selectSingle,
     setMarkFor,
-    filtered,
+    displayRows,
     view,
     gridMode,
   ])
@@ -1133,11 +1137,17 @@ export default function Workbench() {
             { type: 'separator' },
           ] as MenuNode[])
         : []),
-      { label: t('workbench.ctx.copyCurl'), shortcut: 'Ctrl+Shift+C', icon: Terminal, onSelect: () => void copyText(buildCurl(row)) },
       {
         label: t('workbench.ctx.copy'),
         icon: Copy,
         submenu: [
+          {
+            label: t('workbench.ctx.copyCurlBash'),
+            shortcut: 'Ctrl+Shift+C',
+            onSelect: () => void copyText(buildCurl(row, 'bash')),
+          },
+          { label: t('workbench.ctx.copyCurlCmd'), onSelect: () => void copyText(buildCurl(row, 'cmd')) },
+          { type: 'separator' },
           { label: many ? t('workbench.ctx.copyUrlN', { count: ids.length }) : 'URL', onSelect: () => copyFromRows((r) => r.url) },
           { label: 'Host', onSelect: () => copyFromRows((r) => r.host) },
           { label: t('workbench.ctx.copyPath'), onSelect: () => copyFromRows((r) => r.path) },
@@ -1478,7 +1488,7 @@ export default function Workbench() {
   useNativeMenu(menus, { openSettings, openAbout })
 
   const trafficListProps: TrafficListProps = {
-    rows: filtered,
+    rows: displayRows,
     focusedId,
     selectedIds,
     readIds,
@@ -1551,12 +1561,14 @@ export default function Workbench() {
                     {...trafficListProps}
                     onMarqueeSelect={handleMarqueeSelect}
                     onMarqueeEnd={handleMarqueeEnd}
+                    sort={sort}
+                    onSortChange={setSort}
                   />
                 )}
 
                 {focusedRow && (
                   <>
-                    <ResizeHandle orientation="col" onPointerDown={startResize} />
+                    <ResizeHandle orientation="col" grip onPointerDown={startResize} />
                     <div className="shrink-0" style={{ width: detailWidth }}>
                       {/* key 含面板类型：同一行切换 http、流或 ws 时重挂载，确保 portal 查找使用当前面板区域 */}
                       <FindScope key={`${focusedRow.id}:${focusedRow.kind === 'ws' ? 'ws' : focusedHasStream ? 'stream' : 'http'}`}>
