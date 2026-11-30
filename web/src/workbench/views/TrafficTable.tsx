@@ -26,6 +26,7 @@ const markBg: Record<MarkColor, string> = {
 const HEADER_H = 28
 /** 表头最右侧“列选择器”按钮的固定轨道宽（每行末尾也补一个同宽空格保持对齐）。 */
 const COL_PICKER_W = 32
+const FLEX_MIN_W = 160
 const OVERSCAN = 8
 
 /** 拖拽框选（橡皮筋多选）参数 */
@@ -57,6 +58,22 @@ interface ColDef {
 const BIZ_COL = 'biz'
 
 const COLS: ColDef[] = [
+  {
+    key: 'seq',
+    header: () => '#',
+    width: 46,
+    align: 'right',
+    hideBelow: 560,
+    // 「已修改」标在序号前而不是贴边竖条：左边缘留给当前行竖条，否则大量被改写的行会让选中失去辨识度
+    cell: (row) => (
+      <span className="flex items-center gap-1 font-mono text-2xs tabular-nums text-fg-muted">
+        {row.modified && (
+          <span title={i18n.t('traffic.modified')} className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
+        )}
+        {row.seq}
+      </span>
+    ),
+  },
   {
     key: 'status',
     header: (t) => t('traffic.col.status'),
@@ -106,25 +123,9 @@ const COLS: ColDef[] = [
     },
   },
   {
-    key: 'seq',
-    header: () => '#',
-    width: 46,
-    align: 'right',
-    hideBelow: 560,
-    // 「已修改」标在序号前而不是贴边竖条：左边缘留给当前行竖条，否则大量被改写的行会让选中失去辨识度
-    cell: (row) => (
-      <span className="flex items-center gap-1 font-mono text-2xs tabular-nums text-fg-muted">
-        {row.modified && (
-          <span title={i18n.t('traffic.modified')} className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
-        )}
-        {row.seq}
-      </span>
-    ),
-  },
-  {
     key: 'kind',
     header: (t) => t('traffic.col.kind'),
-    width: 28,
+    width: 44,
     align: 'center',
     cell: (row) => <ContentKindIcon kind={row.contentKind} />,
   },
@@ -353,11 +354,20 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
     },
     [width, bizEnabled, columnOrder, columnVisibility],
   )
-  const template = useMemo(
-    () =>
-      visibleCols.map((c) => (c.flex ? 'minmax(160px,1fr)' : `${liveWidths[c.key] ?? columnWidths[c.key] ?? c.width}px`)).join(' ') + ` ${COL_PICKER_W}px`,
-    [visibleCols, columnWidths, liveWidths],
-  )
+  // 列宽之和超过可视区时会横向滚动；表头与行容器要撑到列宽之和，否则表头背景与行底色只铺满可视区那一段。
+  const { template, tableMinW } = useMemo(() => {
+    let sum = COL_PICKER_W
+    const tracks = visibleCols.map((c) => {
+      if (c.flex) {
+        sum += FLEX_MIN_W
+        return `minmax(${FLEX_MIN_W}px,1fr)`
+      }
+      const w = liveWidths[c.key] ?? columnWidths[c.key] ?? c.width
+      sum += w
+      return `${w}px`
+    })
+    return { template: `${tracks.join(' ')} ${COL_PICKER_W}px`, tableMinW: sum }
+  }, [visibleCols, columnWidths, liveWidths])
 
   // 切换列显隐；至少保留一列，避免全部隐藏后表格空掉。
   const toggleColumn = (key: string) => {
@@ -666,7 +676,7 @@ const endResize = (e: React.PointerEvent) => {
         {/* 表头（粘附顶部，随滚动条对齐） */}
         <div
           className="sticky top-0 z-10 grid h-control-sm items-center border-b border-line bg-inset text-[12px] font-medium text-fg-muted"
-          style={{ gridTemplateColumns: template }}
+          style={{ gridTemplateColumns: template, minWidth: tableMinW }}
         >
           {visibleCols.map((c) => (
             <div
@@ -719,7 +729,11 @@ const endResize = (e: React.PointerEvent) => {
             {pickerOpen && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setPickerOpen(false)} />
-                <div className="absolute right-0 top-full z-30 mt-1 w-40 rounded-control border border-line bg-surface py-1 shadow-lg">
+                {/* 下拉框位于滚动容器内，超出容器底部会被裁掉且滚不出来，高度须限制在表头以下的可用空间 */}
+                <div
+                  className="absolute right-0 top-full z-30 mt-1 w-40 overflow-y-auto rounded-control border border-line bg-surface py-1 shadow-lg"
+                  style={{ maxHeight: Math.max(0, height - HEADER_H - 12) }}
+                >
                   {COLS.map((c) => (
                     <label
                       key={c.key}
@@ -740,7 +754,7 @@ const endResize = (e: React.PointerEvent) => {
         </div>
 
         {/* 虚拟行 */}
-        <div style={{ height: totalH, position: 'relative' }}>
+        <div style={{ height: totalH, position: 'relative', minWidth: tableMinW }}>
           <div style={{ transform: `translateY(${start * rowH}px)` }}>
             {slice.map((row) => {
               const selected = selectedIds.has(row.id)

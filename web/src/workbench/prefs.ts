@@ -167,9 +167,9 @@ const DEFAULTS: Prefs = {
   runInBackground: true,
   columnWidths: {},
   columnOrder: [
+    'seq',
     'status',
     'biz',
-    'seq',
     'kind',
     'method',
     'url',
