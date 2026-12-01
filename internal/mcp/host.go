@@ -56,7 +56,7 @@ type Host struct {
 	retryStop chan struct{}
 }
 
-// Status 是 AI 助手页显示的 MCP 接入状态。Revision 随每次变化递增，供调用方丢弃迟到的旧快照。
+// Status 是 MCP 页显示的 MCP 接入状态。Revision 随每次变化递增，供调用方丢弃迟到的旧快照。
 type Status struct {
 	Revision uint64       `json:"revision"`
 	Enabled  bool         `json:"enabled"`
@@ -122,7 +122,7 @@ func (h *Host) HTTPToken() string {
 	return h.opts.HTTP.Token()
 }
 
-// SetEnabled 打开或关闭 MCP，与当前状态相同时什么也不做。socket 起不来时记下原因供 AI 助手页显示，/mcp 照常可用。
+// SetEnabled 打开或关闭 MCP，与当前状态相同时什么也不做。socket 起不来时记下原因供 MCP 页显示，/mcp 照常可用。
 func (h *Host) SetEnabled(on bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -51,9 +51,9 @@ Precedence is **defaults < `config.json` < explicitly given command-line flags**
 
 Everything else on the proxy side (upstream proxy, decryption scope, throttling, proxy authentication, …) is configured through `config.json` or `PUT /api/config`, see the [Configuration reference](/en/docs/configuration/).
 
-## AI assistants (MCP)
+## MCP
 
-With `-mcp`, AI assistants connect over MCP: through `/mcp` on the management API, checked with the same token, or through this binary started by the client on the same machine with `-mcp-relay`, acting as the relay. MCP is read-only unless `-mcp-allow` adds `modify` or `network`. See [AI assistants (MCP)](/en/docs/mcp/#headless-service).
+With `-mcp`, AI assistants connect over MCP: through `/mcp` on the management API, checked with the same token, or through this binary started by the client on the same machine with `-mcp-relay`, acting as the relay. MCP is read-only unless `-mcp-allow` adds `modify` or `network`. See [MCP](/en/docs/mcp/#headless-service).
 
 ## Authentication
 

@@ -638,7 +638,7 @@ export default function Workbench() {
     setLogic('and')
   }, [])
 
-  /* ── AI 助手页的跳转：修改记录里的会话在主窗口里看 ── */
+  /* ── MCP 页的跳转：修改记录里的会话在主窗口里看 ── */
   // 要定位的会话等它出现在列表里再选中：被筛选挡住时先清掉筛选，而搜索条件经 useDeferredValue 延后生效，
   // 立即选中会被「选择集收敛到可见行」当成不可见清掉。
   const [revealId, setRevealId] = useState<string>()

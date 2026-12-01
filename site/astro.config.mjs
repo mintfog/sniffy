@@ -99,13 +99,13 @@ export default defineConfig({
           ],
         },
         {
-          label: "AI 助手",
-          translations: { en: "AI assistants" },
+          label: "集成",
+          translations: { en: "Integrations" },
           items: [
             {
-              label: "AI 助手（MCP）",
+              label: "MCP",
               slug: "docs/mcp",
-              translations: { en: "AI assistants (MCP)" },
+              translations: { en: "MCP" },
             },
           ],
         },

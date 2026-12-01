@@ -21,7 +21,7 @@ interface StatusBarProps {
   /** 命中断点、正被按住的请求数；>0 时常驻提示并可点击前往。 */
   pausedCount?: number
   onGoBreakpoints?: () => void
-  /** 打开 AI 助手（MCP）页；MCP 开着时状态栏常驻在线的客户端数。 */
+  /** 打开 MCP 页；MCP 开着时状态栏常驻在线的客户端数。 */
   onGoMcp?: () => void
   /** 安装根证书到本机（TUN 模式下根证书未被信任时的入口）。 */
   onInstallCert: () => void

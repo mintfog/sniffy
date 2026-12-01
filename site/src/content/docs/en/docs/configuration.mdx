@@ -128,7 +128,7 @@ For regular proxying, the buffering path caps each response at **16 MiB** of tra
 
 A response with `Content-Encoding` that exceeds the cap keeps its original encoding. Its session records the headers and the number of bytes forwarded; the body is not cached and cannot be previewed or saved. Other pass-through responses have their bodies cached and can be previewed in the detail panel.
 
-### AI assistants (MCP)
+### MCP
 
 | Field              | Type   | Default | Meaning                                                     |
 | ------------------ | ------ | ------- | ----------------------------------------------------------- |
@@ -139,7 +139,7 @@ A response with `Content-Encoding` that exceeds the cap keeps its original encod
 | `mcpHttpEnabled`   | bool   | `false` | Turn on the desktop app's local HTTP endpoint; ignored on headless |
 | `mcpHttpPort`      | number | `8899`  | Port of the local HTTP endpoint, 1–65535; ignored on headless |
 
-Changes take effect immediately. Assistants can't change these fields. On the headless service `/mcp` is served on the management API, and `-mcp` flags given explicitly take precedence over these fields at startup; later `PUT /api/config` changes still apply immediately. See [AI assistants (MCP)](/en/docs/mcp/).
+Changes take effect immediately. Assistants can't change these fields. On the headless service `/mcp` is served on the management API, and `-mcp` flags given explicitly take precedence over these fields at startup; later `PUT /api/config` changes still apply immediately. See [MCP](/en/docs/mcp/).
 
 ## Three ways to change configuration
 

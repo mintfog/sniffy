@@ -37,7 +37,7 @@ func ApplyMCPState(h *mcp.Host, st service.MCPState) {
 	h.SetEnabled(st.Enabled)
 }
 
-// StartDesktopMCP 按保存的设置启动桌面版的 MCP：本机 socket 与 127.0.0.1 上的 /mcp，之后 AI 助手页的改动即时生效。
+// StartDesktopMCP 按保存的设置启动桌面版的 MCP：本机 socket 与 127.0.0.1 上的 /mcp，之后 MCP 页的改动即时生效。
 func (a *App) StartDesktopMCP() *mcp.Host {
 	c := a.Service.Config()
 	st := service.MCPState{

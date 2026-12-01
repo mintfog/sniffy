@@ -315,7 +315,7 @@ export interface MCPClient {
   lastActive: string
 }
 
-/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），AI 助手页的活动记录列出最近 500 条。 */
+/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），MCP 页的活动记录列出最近 500 条。 */
 export interface MCPActivityEntry {
   /** RFC 3339。 */
   time: string
@@ -333,7 +333,7 @@ export interface MCPActivityEntry {
   objects?: string[]
 }
 
-/** AI 助手（MCP）页的状态（对应 Go 侧 desktop.MCPStatus），状态变化经 mcp_state 事件通知。 */
+/** MCP 页的状态（对应 Go 侧 desktop.MCPStatus），状态变化经 mcp_state 事件通知。 */
 export interface MCPStatus {
   /** 每次状态变化时递增，用于丢弃迟到的旧快照。 */
   revision: number

@@ -65,7 +65,7 @@ type socketSession struct {
 	since   time.Time
 }
 
-// Client 是 AI 助手页列出的一个在线客户端。
+// Client 是 MCP 页列出的一个在线客户端。
 type Client struct {
 	ID      uint64 `json:"id"`
 	Name    string `json:"name,omitempty"`

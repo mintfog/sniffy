@@ -20,7 +20,7 @@ function mcpRunState(status: MCPStatus): { tone: Tone; key: string } {
   return { tone: 'ok', key: 'running' }
 }
 
-/** AI 助手（MCP）页：接入与权限、AI 的修改记录、工具与 AI 创建的对象。 */
+/** MCP 页：接入与权限、AI 的修改记录、工具与 AI 创建的对象。 */
 export function McpView({ nav }: { nav: ActivityNav }) {
   const { t } = useTranslation()
   useMcpSync()

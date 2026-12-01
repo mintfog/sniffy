@@ -720,7 +720,7 @@ test('套用已保存的筛选替换芯片与搜索条件，并展开搜索行',
   usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
 })
 
-test('AI 助手页的记录定位会话：被筛选挡住时清掉筛选再选中，会话已不在时说明', async () => {
+test('MCP 页的记录定位会话：被筛选挡住时清掉筛选再选中，会话已不在时说明', async () => {
   usePrefs.getState().set({
     savedFilters: [
       { id: 'f1', name: '只看 JSON', chips: {}, conditions: [{ field: 'path', op: 'endsWith', value: '.json' }], logic: 'and' },
@@ -738,7 +738,7 @@ test('AI 助手页的记录定位会话：被筛选挡住时清掉筛选再选�
   const user = userEvent.setup()
   const openMcp = async () => {
     await user.click(screen.getByRole('button', { name: '视图' }))
-    await user.click(await screen.findByText('AI 助手（MCP）'))
+    await user.click(await screen.findByText('MCP'))
   }
   render(<Workbench />)
   await waitFor(() => expect(screen.getAllByText('/a.png').length).toBeGreaterThan(0))

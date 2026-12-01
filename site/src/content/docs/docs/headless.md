@@ -51,9 +51,9 @@ go run ./cmd/sniffy
 
 代理侧的其余设置（上游代理、解密范围、限速、代理认证等）通过 `config.json` 或 `PUT /api/config` 调整，见[配置参考](/docs/configuration/)。
 
-## AI 助手（MCP）
+## MCP
 
-加上 `-mcp` 后，AI 助手可以经 MCP 接入：经管理 API 上的 `/mcp`，用同一个 token 校验；或在同一台机器上由客户端以 `-mcp-relay` 参数启动本程序作为中继。默认只能读取，`-mcp-allow` 加上 `modify` 或 `network` 后才能修改或发请求。见 [AI 助手（MCP）](/docs/mcp/#无界面版)。
+加上 `-mcp` 后，AI 助手可以经 MCP 接入：经管理 API 上的 `/mcp`，用同一个 token 校验；或在同一台机器上由客户端以 `-mcp-relay` 参数启动本程序作为中继。默认只能读取，`-mcp-allow` 加上 `modify` 或 `network` 后才能修改或发请求。见 [MCP](/docs/mcp/#无界面版)。
 
 ## 认证
 

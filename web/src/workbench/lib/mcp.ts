@@ -35,7 +35,7 @@ interface McpState {
   clientConfigs: MCPClientConfig[] | null
 }
 
-/** AI 助手页与状态栏共享的 MCP 状态。 */
+/** MCP 页与状态栏共享的 MCP 状态。 */
 export const useMcp = create<McpState>(() => ({
   status: null,
   config: null,
@@ -163,7 +163,7 @@ const syncPage = shared(() => {
   }
 })
 
-/** AI 助手页挂这个 hook：在状态通知之外读设置、工具清单、修改记录与本机客户端配置，并定时回查最近活动。 */
+/** MCP 页挂这个 hook：在状态通知之外读设置、工具清单、修改记录与本机客户端配置，并定时回查最近活动。 */
 export function useMcpSync() {
   useEffect(watchStatus, [])
   useEffect(syncPage, [])

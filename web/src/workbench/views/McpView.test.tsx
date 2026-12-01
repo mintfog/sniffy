@@ -457,10 +457,10 @@ test('环境自检经中继握手；前置项没通过时不握手', async () =>
   expect(calls('CheckMCPRelay')).toHaveLength(2)
 })
 
-test('设置页的 AI 助手分类跳到主窗口的 AI 助手页', async () => {
+test('设置页的 MCP 分类跳到主窗口的 MCP 页', async () => {
   const user = userEvent.setup()
   render(<SettingsView />)
-  await user.click(screen.getByRole('button', { name: 'AI 助手（MCP）' }))
-  await user.click(screen.getByRole('button', { name: '打开 AI 助手页' }))
+  await user.click(screen.getByRole('button', { name: 'MCP' }))
+  await user.click(screen.getByRole('button', { name: '打开 MCP 页' }))
   expect(wails.emit).toHaveBeenCalledWith('main_nav', 'mcp')
 })

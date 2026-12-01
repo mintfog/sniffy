@@ -32,7 +32,7 @@ const (
 	StateMissing = "missing"
 	// StateCurrent 表示已安装的与随包的一致。
 	StateCurrent = "current"
-	// StateOutdated 表示已安装的与随包的不一致，下次启动时替换，也可以在 AI 助手页重新安装。
+	// StateOutdated 表示已安装的与随包的不一致，下次启动时替换，也可以在 MCP 页重新安装。
 	StateOutdated = "outdated"
 	// StateInstalled 表示已安装，但这个构建没有随包的中继可比较（开发构建）。
 	StateInstalled = "installed"

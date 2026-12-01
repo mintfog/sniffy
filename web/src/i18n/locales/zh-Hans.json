@@ -690,7 +690,7 @@
     "rules": "重写规则",
     "settings": "设置",
     "traffic": "流量",
-    "mcp": "AI 助手（MCP）"
+    "mcp": "MCP"
   },
   "jsonViewer": {
     "itemCount": "{{count}} 项",
@@ -1362,10 +1362,10 @@
       }
     },
     "mcp": {
-      "title": "AI 助手（MCP）",
-      "open": "AI 助手页",
-      "openHint": "MCP 的接入、权限、活动记录与工具都在主窗口左侧栏的「AI 助手（MCP）」页",
-      "openButton": "打开 AI 助手页"
+      "title": "MCP",
+      "open": "MCP 页",
+      "openHint": "MCP 的接入、权限、活动记录与工具都在主窗口左侧栏的「MCP」页",
+      "openButton": "打开 MCP 页"
     }
   },
   "standalone": {
@@ -1778,7 +1778,7 @@
       "view": "视图",
       "certGuide": "根证书安装引导",
       "tun": "TUN 模式",
-      "mcp": "AI 助手（MCP）"
+      "mcp": "MCP"
     },
     "resendConfirm": {
       "title": "批量重发",
@@ -1858,7 +1858,7 @@
     "title": "已保存的筛选"
   },
   "mcp": {
-    "title": "AI 助手（MCP）",
+    "title": "MCP",
     "enable": "开启 MCP",
     "selfCheck": "环境自检",
     "copy": "复制",
@@ -1949,7 +1949,7 @@
         "outro": "改完后告诉我改了哪个文件或运行了什么命令，并提醒我：{{finish}}重新连上后，调用 sniffy 的 get_status 工具确认能正常使用。",
         "outroRestart": "改完后告诉我改了什么，并提醒我重启客户端。重新连上后，调用 sniffy 的 get_status 工具确认能正常使用。",
         "wsl": "请帮我在 WSL 里把 Sniffy 的 MCP 服务配置到 Claude Code。Sniffy 运行在 Windows 上，WSL2 连不到 Windows 上的 socket，所以要经 interop 运行 Windows 侧的中继 {{relay}}，不带参数。请在 WSL 的终端里运行下面的命令；如果已经有名为 sniffy 的服务，先运行 {{remove}} 删掉再添加：\n{{command}}",
-        "http": "请帮我把 Sniffy 的 MCP 服务以 HTTP 方式配置到当前项目的 .mcp.json，地址是 {{url}}。token 必须写成环境变量 SNIFFY_API_TOKEN 的展开，不要把 token 原文写进任何文件；保留文件里已有的其他服务，已有 sniffy 时整条替换成这一项。配置如下：\n{{config}}\n另外提醒我在启动客户端前设置环境变量 SNIFFY_API_TOKEN，它的值在 Sniffy 的 AI 助手页点「复制 Token」获取。"
+        "http": "请帮我把 Sniffy 的 MCP 服务以 HTTP 方式配置到当前项目的 .mcp.json，地址是 {{url}}。token 必须写成环境变量 SNIFFY_API_TOKEN 的展开，不要把 token 原文写进任何文件；保留文件里已有的其他服务，已有 sniffy 时整条替换成这一项。配置如下：\n{{config}}\n另外提醒我在启动客户端前设置环境变量 SNIFFY_API_TOKEN，它的值在 Sniffy 的 MCP 页点「复制 Token」获取。"
       },
       "finish": {
         "claudeCode": "重开 Claude Code，在 /mcp 里看到 sniffy 已连接即完成。",

@@ -690,7 +690,7 @@
     "rules": "Rewrite Rules",
     "settings": "Settings",
     "traffic": "Traffic",
-    "mcp": "AI Assistants (MCP)"
+    "mcp": "MCP"
   },
   "jsonViewer": {
     "itemCount": "{{count}} items",
@@ -1363,10 +1363,10 @@
       }
     },
     "mcp": {
-      "title": "AI Assistants (MCP)",
-      "open": "AI Assistants Page",
-      "openHint": "MCP setup, permissions, activity and tools are on the “AI Assistants (MCP)” page in the main window's sidebar",
-      "openButton": "Open AI Assistants Page"
+      "title": "MCP",
+      "open": "MCP Page",
+      "openHint": "MCP setup, permissions, activity and tools are on the “MCP” page in the main window's sidebar",
+      "openButton": "Open MCP Page"
     }
   },
   "standalone": {
@@ -1783,7 +1783,7 @@
       "view": "View",
       "certGuide": "Root Certificate Guide",
       "tun": "TUN Mode",
-      "mcp": "AI Assistants (MCP)"
+      "mcp": "MCP"
     },
     "resendConfirm": {
       "title": "Bulk resend",
@@ -1863,7 +1863,7 @@
     "title": "Saved filters"
   },
   "mcp": {
-    "title": "AI Assistants (MCP)",
+    "title": "MCP",
     "enable": "Enable MCP",
     "selfCheck": "Self-check",
     "copy": "Copy",
@@ -1954,7 +1954,7 @@
         "outro": "When you're done, tell me which file you changed or which command you ran, and remind me: {{finish}} Once reconnected, call sniffy's get_status tool to check that it works.",
         "outroRestart": "When you're done, tell me what you changed and remind me to restart the client. Once reconnected, call sniffy's get_status tool to check that it works.",
         "wsl": "Please add Sniffy's MCP server to Claude Code inside WSL. Sniffy runs on Windows, and WSL2 can't reach sockets on Windows, so run the Windows relay {{relay}} through interop, with no arguments. Run the command below in a WSL terminal. If a server named sniffy already exists, run {{remove}} first:\n{{command}}",
-        "http": "Please add Sniffy's MCP server over HTTP to this project's .mcp.json, at {{url}}. The token must be written as an expansion of the SNIFFY_API_TOKEN environment variable; never write the token itself into any file. Keep the other servers already in the file, and if sniffy is already there, replace that entry. The configuration:\n{{config}}\nAlso remind me to set SNIFFY_API_TOKEN before starting the client; its value comes from “Copy Token” on Sniffy's AI Assistants page."
+        "http": "Please add Sniffy's MCP server over HTTP to this project's .mcp.json, at {{url}}. The token must be written as an expansion of the SNIFFY_API_TOKEN environment variable; never write the token itself into any file. Keep the other servers already in the file, and if sniffy is already there, replace that entry. The configuration:\n{{config}}\nAlso remind me to set SNIFFY_API_TOKEN before starting the client; its value comes from “Copy Token” on Sniffy's MCP page."
       },
       "finish": {
         "claudeCode": "Restart Claude Code; you're done when /mcp shows sniffy as connected.",

@@ -25,7 +25,7 @@ const clientCLITimeout = 30 * time.Second
 
 // ---- MCP（状态变化另经 mcp_state 事件推送；开关与端口走 UpdateConfig） ----
 
-// MCPStatus 是 AI 助手（MCP）页显示的状态。
+// MCPStatus 是 MCP 页显示的状态。
 type MCPStatus struct {
 	mcp.Status
 	Relay relayinstall.Status `json:"relay"`
@@ -33,7 +33,7 @@ type MCPStatus struct {
 
 // mcpRelay 维护安装到固定位置的中继。
 type mcpRelay struct {
-	mu      sync.Mutex // 串行启动时的同步、AI 助手页的安装与状态查询
+	mu      sync.Mutex // 串行启动时的同步、MCP 页的安装与状态查询
 	bundled string
 	target  string
 	err     error // 取不到安装位置的原因
@@ -103,7 +103,7 @@ func (b *Bridge) DisconnectMCPClients() MCPStatus {
 	return b.mcpStatus()
 }
 
-// GetMCPToken 返回本机 /mcp 校验的 token，供 AI 助手页复制；端点在监听时取它正在校验的那份。
+// GetMCPToken 返回本机 /mcp 校验的 token，供 MCP 页复制；端点在监听时取它正在校验的那份。
 func (b *Bridge) GetMCPToken() (string, error) {
 	if tok := b.mcp.HTTPToken(); tok != "" {
 		return tok, nil
