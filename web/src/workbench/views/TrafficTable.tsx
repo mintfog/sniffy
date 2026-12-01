@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { Lock } from 'lucide-react'
+import { ArrowDown, ArrowUp, Columns, Lock } from 'lucide-react'
 import i18n from '@/i18n'
 import { useElementSize } from '../lib/useElementSize'
 import { useFollowScroll } from '../lib/useFollowScroll'
@@ -9,6 +9,7 @@ import { usePrefs } from '../prefs'
 import { hasBizRules } from '../lib/bizStatus'
 import { formatClock, formatDuration, formatSize, isAwaitingResponse, statusLabel, statusTone, toneText } from '../lib/format'
 import type { MarkColor, TrafficRow } from '../lib/types'
+import type { SortState } from '../lib/sortRows'
 import { ContentKindIcon, cx, MethodTag, ProcessAvatar, StatusDot, StatusSpinner } from '../ui/primitives'
 import { JumpToLatestButton } from '../ui/controls'
 import { markColor } from '../ui/styles'
@@ -23,6 +24,9 @@ const markBg: Record<MarkColor, string> = {
 }
 
 const HEADER_H = 28
+/** 表头最右侧“列选择器”按钮的固定轨道宽（每行末尾也补一个同宽空格保持对齐）。 */
+const COL_PICKER_W = 32
+const FLEX_MIN_W = 160
 const OVERSCAN = 8
 
 /** 拖拽框选（橡皮筋多选）参数 */
@@ -45,6 +49,8 @@ interface ColDef {
   align?: Align
   /** 容器宽度小于该值时隐藏该列 */
   hideBelow?: number
+  /** 默认不显示，需在列选择器里手动勾选才出现。 */
+  defaultHidden?: boolean
   cell: (row: TrafficRow, read: boolean) => React.ReactNode
 }
 
@@ -52,6 +58,22 @@ interface ColDef {
 const BIZ_COL = 'biz'
 
 const COLS: ColDef[] = [
+  {
+    key: 'seq',
+    header: () => '#',
+    width: 46,
+    align: 'right',
+    hideBelow: 560,
+    // 「已修改」标在序号前而不是贴边竖条：左边缘留给当前行竖条，否则大量被改写的行会让选中失去辨识度
+    cell: (row) => (
+      <span className="flex items-center gap-1 font-mono text-2xs tabular-nums text-fg-muted">
+        {row.modified && (
+          <span title={i18n.t('traffic.modified')} className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
+        )}
+        {row.seq}
+      </span>
+    ),
+  },
   {
     key: 'status',
     header: (t) => t('traffic.col.status'),
@@ -101,25 +123,9 @@ const COLS: ColDef[] = [
     },
   },
   {
-    key: 'seq',
-    header: () => '#',
-    width: 46,
-    align: 'right',
-    hideBelow: 560,
-    // 「已修改」标在序号前而不是贴边竖条：左边缘留给当前行竖条，否则大量被改写的行会让选中失去辨识度
-    cell: (row) => (
-      <span className="flex items-center gap-1 font-mono text-2xs tabular-nums text-fg-muted">
-        {row.modified && (
-          <span title={i18n.t('traffic.modified')} className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
-        )}
-        {row.seq}
-      </span>
-    ),
-  },
-  {
     key: 'kind',
-    header: () => '',
-    width: 28,
+    header: (t) => t('traffic.col.kind'),
+    width: 44,
     align: 'center',
     cell: (row) => <ContentKindIcon kind={row.contentKind} />,
   },
@@ -190,6 +196,66 @@ const COLS: ColDef[] = [
       </span>
     ),
   },
+  // —— 以下为默认隐藏的可选列，在列选择器里按需勾选 ——
+  {
+    key: 'proto',
+    header: (t) => t('traffic.col.proto'),
+    width: 76,
+    defaultHidden: true,
+    cell: (row) => (
+      <span className="font-mono text-2xs text-fg-muted">{row.resHttpVersion || row.reqHttpVersion || '—'}</span>
+    ),
+  },
+  {
+    key: 'contentType',
+    header: (t) => t('traffic.col.contentType'),
+    width: 130,
+    hideBelow: 900,
+    defaultHidden: true,
+    cell: (row) => <span className="truncate font-mono text-2xs text-fg-muted">{row.contentType || '—'}</span>,
+  },
+  {
+    key: 'statusText',
+    header: (t) => t('traffic.col.statusText'),
+    width: 96,
+    defaultHidden: true,
+    cell: (row) => <span className="truncate text-2xs text-fg-muted">{row.statusText || '—'}</span>,
+  },
+  {
+    key: 'scheme',
+    header: (t) => t('traffic.col.scheme'),
+    width: 60,
+    defaultHidden: true,
+    cell: (row) => <span className="font-mono text-2xs uppercase text-fg-muted">{row.scheme}</span>,
+  },
+  {
+    key: 'blocked',
+    header: (t) => t('traffic.col.blocked'),
+    width: 52,
+    align: 'center',
+    defaultHidden: true,
+    cell: (row) =>
+      row.blocked ? <span className="text-danger">●</span> : <span className="text-fg-faint">—</span>,
+  },
+  {
+    key: 'modified',
+    header: (t) => t('traffic.col.modified'),
+    width: 52,
+    align: 'center',
+    defaultHidden: true,
+    cell: (row) =>
+      row.modified ? <span className="text-info">●</span> : <span className="text-fg-faint">—</span>,
+  },
+  {
+    key: 'executions',
+    header: (t) => t('traffic.col.executions'),
+    width: 52,
+    align: 'right',
+    defaultHidden: true,
+    cell: (row) => (
+      <span className="font-mono text-2xs tabular-nums text-fg-muted">{row.executions?.length ?? 1}</span>
+    ),
+  },
 ]
 
 const alignCls: Record<Align, string> = {
@@ -221,6 +287,10 @@ interface TrafficTableProps extends TrafficListProps {
   onMarqueeSelect: (ids: ReadonlySet<string>, anchorId?: string) => void
   /** 框选结束：在收尾时校正焦点行 */
   onMarqueeEnd?: () => void
+  /** 当前排序状态（由外层管理） */
+  sort: SortState
+  /** 点击列头切换排序 */
+  onSortChange: (next: SortState) => void
 }
 
 export function TrafficTable({
@@ -235,6 +305,8 @@ export function TrafficTable({
   onMarqueeSelect,
   onMarqueeEnd,
   follow,
+  sort,
+  onSortChange,
 }: TrafficTableProps) {
   const { t } = useTranslation()
   const { ref: outerRef, width, height } = useElementSize<HTMLDivElement>()
@@ -252,14 +324,66 @@ export function TrafficTable({
   })
 
   const bizEnabled = usePrefs((s) => hasBizRules(s.bizStatusRules))
+  const columnOrder = usePrefs((s) => s.columnOrder)
+  const columnWidths = usePrefs((s) => s.columnWidths)
+  const columnVisibility = usePrefs((s) => s.columnVisibility)
+  const setPrefs = usePrefs((s) => s.set)
+  const [liveWidths, setLiveWidths] = useState<Record<string, number>>({})
+  const [pickerOpen, setPickerOpen] = useState(false)
+const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.width
+  const isVisible = (c: ColDef) => columnVisibility[c.key] ?? !c.defaultHidden
+
   const visibleCols = useMemo(
-    () => COLS.filter((c) => (!c.hideBelow || width >= c.hideBelow) && (c.key !== BIZ_COL || bizEnabled)),
-    [width, bizEnabled],
+    () => {
+      const base = COLS.filter(
+        (c) =>
+          (!c.hideBelow || width >= c.hideBelow) &&
+          (c.key !== BIZ_COL || bizEnabled) &&
+          (columnVisibility[c.key] ?? !c.defaultHidden),
+      )
+      const byKey = new Map(base.map((c) => [c.key, c]))
+      const ordered: ColDef[] = []
+      // 先按用户顺序放已存在的列
+      for (const key of columnOrder) {
+        const c = byKey.get(key)
+        if (c) { ordered.push(c); byKey.delete(key) }
+      }
+      // 再追加新出现、不在顺序表里的列（比如以后新增列 / biz 列刚开启）
+      for (const c of base) if (byKey.has(c.key)) ordered.push(c)
+      return ordered
+    },
+    [width, bizEnabled, columnOrder, columnVisibility],
   )
-  const template = useMemo(
-    () => visibleCols.map((c) => (c.flex ? 'minmax(160px,1fr)' : `${c.width}px`)).join(' '),
-    [visibleCols],
-  )
+  // 列宽之和超过可视区时会横向滚动；表头与行容器要撑到列宽之和，否则表头背景与行底色只铺满可视区那一段。
+  const { template, tableMinW } = useMemo(() => {
+    let sum = COL_PICKER_W
+    const tracks = visibleCols.map((c) => {
+      if (c.flex) {
+        sum += FLEX_MIN_W
+        return `minmax(${FLEX_MIN_W}px,1fr)`
+      }
+      const w = liveWidths[c.key] ?? columnWidths[c.key] ?? c.width
+      sum += w
+      return `${w}px`
+    })
+    return { template: `${tracks.join(' ')} ${COL_PICKER_W}px`, tableMinW: sum }
+  }, [visibleCols, columnWidths, liveWidths])
+
+  // 切换列显隐；至少保留一列，避免全部隐藏后表格空掉。
+  const toggleColumn = (key: string) => {
+    const c = COLS.find((x) => x.key === key)
+    if (!c) return
+    const shown = isVisible(c)
+    if (shown && visibleCols.length <= 1) return
+    setPrefs({ columnVisibility: { ...columnVisibility, [key]: !shown } })
+  }
+
+  // 点击列头切换排序：升序 → 降序 → 取消。
+  const toggleSort = (key: string) => {
+    if (!sort || sort.key !== key) { onSortChange({ key, dir: 'asc' }); return }
+    if (sort.dir === 'asc') { onSortChange({ key, dir: 'desc' }); return }
+    onSortChange(null)
+  }
 
   // 键盘导航（↑/↓）时把焦点行滚入可视区
   useEffect(() => {
@@ -495,8 +619,46 @@ export function TrafficTable({
   const end = Math.min(rows.length, Math.ceil((scrollTop - HEADER_H + bodyH) / rowH) + OVERSCAN)
   const slice = start < end ? rows.slice(start, end) : []
 
+  const reorderColumn = (from: string, to: string) => {
+  const order = [...columnOrder]
+  // 旧存档的 columnOrder 可能不含新增列：先补齐，否则这些列 indexOf<0 拖不动。
+  for (const c of COLS) if (!order.includes(c.key)) order.push(c.key)
+  const fi = order.indexOf(from)
+  if (fi < 0) return
+  order.splice(fi, 1)
+  const ti = order.indexOf(to)
+  order.splice(ti < 0 ? order.length : ti, 0, from)   // 插到目标列前面
+  setPrefs({ columnOrder: order })
+}
+
+const MIN_W = 40
+const resizeRef = useRef<{ key: string; startX: number; startW: number } | null>(null)
+
+const startResize = (c: ColDef, e: React.PointerEvent) => {
+  e.preventDefault()
+  e.stopPropagation()                       // 别触发列头重排的拖拽，也别触发框选
+  resizeRef.current = { key: c.key, startX: e.clientX, startW: widthOf(c) }
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+
+const moveResize = (e: React.PointerEvent) => {
+  const d = resizeRef.current
+  if (!d) return
+  const w = Math.max(MIN_W, d.startW + (e.clientX - d.startX))
+  setLiveWidths((prev) => ({ ...prev, [d.key]: w }))   // 实时反映
+}
+
+const endResize = (e: React.PointerEvent) => {
+  const d = resizeRef.current
+  if (!d) return
+  const w = Math.max(MIN_W, d.startW + (e.clientX - d.startX))
+  setPrefs({ columnWidths: { ...columnWidths, [d.key]: w } })  // 落盘持久化
+  setLiveWidths((prev) => { const rest = { ...prev }; delete rest[d.key]; return rest })
+  resizeRef.current = null
+  ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+}
   return (
-    <div ref={outerRef} className="relative flex min-h-0 flex-1 flex-col bg-surface">
+    <div ref={outerRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
       <div
         ref={scrollRef}
         onScroll={(e) => syncScroll(e.currentTarget)}
@@ -514,17 +676,85 @@ export function TrafficTable({
         {/* 表头（粘附顶部，随滚动条对齐） */}
         <div
           className="sticky top-0 z-10 grid h-control-sm items-center border-b border-line bg-inset text-[12px] font-medium text-fg-muted"
-          style={{ gridTemplateColumns: template }}
+          style={{ gridTemplateColumns: template, minWidth: tableMinW }}
         >
           {visibleCols.map((c) => (
-            <div key={c.key} className={cx('flex items-center px-2', alignCls[c.align ?? 'left'])}>
-              {c.header(t)}
+            <div
+              key={c.key}
+              draggable
+              onClick={() => toggleSort(c.key)}
+              onPointerDown={(e) => e.stopPropagation()}   // 关键：别触发下面的框选 marquee
+              onDragStart={(e) => e.dataTransfer.setData('text/plain', c.key)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault()
+                const from = e.dataTransfer.getData('text/plain')
+                if (from && from !== c.key) reorderColumn(from, c.key)
+              }}
+              className={cx(
+                'relative flex cursor-grab items-center gap-1 px-2 active:cursor-grabbing',
+                alignCls[c.align ?? 'left'],
+              )}
+            >
+              <span className="min-w-0 truncate">{c.header(t)}</span>
+              {sort?.key === c.key &&
+                (sort.dir === 'asc' ? (
+                  <ArrowUp className="h-3 w-3 shrink-0" />
+                ) : (
+                  <ArrowDown className="h-3 w-3 shrink-0" />
+                ))}
+              {!c.flex && (
+                <span
+                  onClick={(e) => e.stopPropagation()}   // 点手柄别触发排序
+                  onPointerDown={(e) => startResize(c, e)}
+                  onPointerMove={moveResize}
+                  onPointerUp={endResize}
+                  onDragStart={(e) => e.preventDefault()}   // 关键：阻止手柄触发列重排拖拽
+                  className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize select-none hover:bg-info/40"
+                  title={t('traffic.col.resizeHint')}
+                />
+              )}
             </div>
           ))}
+          {/* 列选择器：切换各列显隐 */}
+          <div className="relative flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => setPickerOpen((o) => !o)}
+              title={t('traffic.col.pickerHint')}
+              className="flex h-5 w-5 items-center justify-center rounded-wb-sm text-fg-muted hover:bg-hover hover:text-fg"
+            >
+              <Columns className="h-4 w-4" />
+            </button>
+            {pickerOpen && (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setPickerOpen(false)} />
+                {/* 下拉框位于滚动容器内，超出容器底部会被裁掉且滚不出来，高度须限制在表头以下的可用空间 */}
+                <div
+                  className="absolute right-0 top-full z-30 mt-1 w-40 overflow-y-auto rounded-control border border-line bg-surface py-1 shadow-lg"
+                  style={{ maxHeight: Math.max(0, height - HEADER_H - 12) }}
+                >
+                  {COLS.map((c) => (
+                    <label
+                      key={c.key}
+                      className="flex cursor-pointer items-center gap-2 px-2 py-1 text-[12px] hover:bg-hover"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isVisible(c)}
+                        onChange={() => toggleColumn(c.key)}
+                      />
+                      <span className="truncate">{c.header(t) || c.key}</span>
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {/* 虚拟行 */}
-        <div style={{ height: totalH, position: 'relative' }}>
+        <div style={{ height: totalH, position: 'relative', minWidth: tableMinW }}>
           <div style={{ transform: `translateY(${start * rowH}px)` }}>
             {slice.map((row) => {
               const selected = selectedIds.has(row.id)
@@ -571,6 +801,8 @@ export function TrafficTable({
                       {c.cell(row, isRead && !selected)}
                     </div>
                   ))}
+                  {/* 与表头列选择器轨道对齐的空占位格 */}
+                  <div />
                 </div>
               )
             })}

@@ -1569,13 +1569,23 @@
   "traffic": {
     "col": {
       "biz": "Biz code",
+      "blocked": "Blocked",
       "client": "Client",
+      "contentType": "Type",
       "duration": "Duration",
+      "executions": "Count",
+      "kind": "Kind",
       "method": "Method",
+      "modified": "Edited",
       "process": "Process",
+      "proto": "Protocol",
+      "scheme": "Scheme",
       "size": "Size",
       "status": "Status",
-      "time": "Time"
+      "statusText": "Status text",
+      "time": "Time",
+      "resizeHint": "Drag to resize column",
+      "pickerHint": "Show / hide columns"
     },
     "jumpToLatest": "Latest",
     "modified": "Modified by a rule or plugin"
@@ -1594,7 +1604,8 @@
       "breakpoint": "Breakpoint",
       "clearAll": "Clear All",
       "copy": "Copy",
-      "copyCurl": "Copy cURL",
+      "copyCurlBash": "Copy as cURL (bash)",
+      "copyCurlCmd": "Copy as cURL (cmd)",
       "copyPath": "Path",
       "copyReqBody": "Request body",
       "copyReqHeaders": "Request headers",

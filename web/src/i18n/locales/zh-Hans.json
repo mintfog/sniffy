@@ -1568,13 +1568,23 @@
   "traffic": {
     "col": {
       "biz": "业务码",
+      "blocked": "拦截",
       "client": "客户端",
+      "contentType": "类型",
       "duration": "耗时",
+      "executions": "次数",
+      "kind": "种类",
       "method": "方法",
+      "modified": "改写",
       "process": "进程",
+      "proto": "协议",
+      "scheme": "架构",
       "size": "大小",
       "status": "状态",
-      "time": "时间"
+      "statusText": "状态文本",
+      "time": "时间",
+      "resizeHint": "拖动调整列宽",
+      "pickerHint": "显示 / 隐藏列"
     },
     "jumpToLatest": "最新",
     "modified": "已被规则或插件修改"
@@ -1593,7 +1603,8 @@
       "breakpoint": "断点",
       "clearAll": "清空全部",
       "copy": "复制",
-      "copyCurl": "复制 cURL",
+      "copyCurlBash": "以 cURL (bash) 格式复制",
+      "copyCurlCmd": "以 cURL (cmd) 格式复制",
       "copyPath": "路径",
       "copyReqBody": "请求体",
       "copyReqHeaders": "请求头",
