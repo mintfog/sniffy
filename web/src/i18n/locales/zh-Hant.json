@@ -1988,9 +1988,7 @@
       "readAlways": "唯讀權限始終開啟",
       "toolCount": "（{{count}} 項工具）",
       "modify": "允許修改",
-      "modifyHint": "建改刪規則、外掛與中斷點，開關錄製、清空與匯出工作階段",
-      "manageAll": "管理全部規則與外掛",
-      "manageAllHint": "預設僅操作 AI 自建項，使用者自建項唯讀",
+      "modifyHint": "建改刪規則與外掛，包括你自己建的",
       "network": "允許傳送請求",
       "networkHint": "經 Sniffy 建構或重送工作階段",
       "reveal": "讀取憑證原文",
@@ -2016,10 +2014,6 @@
         "write_plugin": {
           "title": "撰寫試跑外掛",
           "example": "寫個外掛給 /api/* 的請求加除錯標頭，先在最近的工作階段上試跑確認"
-        },
-        "debug_with_breakpoint": {
-          "title": "中斷點除錯",
-          "example": "給 api.example.com/v1/pay 加臨時中斷點，暫停後把金額改成 1 再放行"
         }
       },
       "promptHint": "直接用自然語言描述即可；左側是對應的提示詞，用戶端裡通常以斜線指令出現，如 Claude Code 的 /mcp__sniffy__analyze_failures。",
@@ -2061,7 +2055,6 @@
       "objects": "涉及物件：{{objects}}",
       "locateRule": "定位規則 {{id}}",
       "locatePlugin": "開啟外掛 {{id}}",
-      "locateBreakpoint": "檢視中斷點 {{id}}",
       "locateSession": "定位工作階段 {{id}}",
       "sessionGone": "這筆工作階段已不在清單中（可能已被刪除或清空）。"
     },
@@ -2085,35 +2078,23 @@
         "summarize_traffic": "彙總介面，找出慢的與失敗的",
         "compare_sessions": "比較兩個工作階段的差異",
         "get_messages": "讀取 WebSocket 與串流訊息，還原 SSE 裡的大模型回覆",
-        "wait_for_sessions": "等待新的工作階段",
         "list_rules": "列出重寫規則",
         "get_plugins": "列出或讀取外掛",
         "test_plugin": "在擷取到的工作階段上試跑外掛，不影響即時流量",
-        "list_breakpoints": "列出中斷點與暫停中的請求",
-        "wait_for_breakpoint": "等待請求在中斷點暫停",
-        "create_rule": "建立重寫規則",
-        "update_rule": "修改重寫規則",
+        "save_rule": "建立或修改重寫規則",
         "delete_rule": "刪除重寫規則",
-        "create_plugin": "安裝 JS 外掛，新外掛預設不啟用",
-        "update_plugin": "修改或啟用外掛",
+        "save_plugin": "安裝或修改 JS 外掛，新外掛預設不啟用",
         "delete_plugin": "刪除外掛",
-        "add_breakpoint": "新增中斷點",
-        "delete_breakpoint": "刪除中斷點",
-        "resolve_breakpoint": "放行、改包後放行、中止或延長暫停",
-        "set_recording": "開關錄製",
-        "clear_sessions": "清空擷取到的工作階段",
-        "export_har": "把工作階段匯出為 HAR 檔案",
         "send_request": "傳送請求，或以工作階段為藍本重送"
       }
     },
     "objects": {
       "title": "AI 建立的物件（{{count}}）",
-      "hint": "預設只有這些能被 AI 改動",
-      "none": "AI 助手還沒有建立規則、外掛或中斷點。",
+      "hint": "點擊開啟",
+      "none": "AI 助手還沒有建立規則或外掛。",
       "kinds": {
         "rule": "規則",
-        "plugin": "外掛",
-        "breakpoint": "中斷點"
+        "plugin": "外掛"
       },
       "by": "來自 {{client}}",
       "disabled": "未啟用",

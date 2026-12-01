@@ -27,7 +27,7 @@ func promptText(t *testing.T, res *sdk.GetPromptResult) string {
 	return tc.Text
 }
 
-// TestPromptsListed 五个提示词都在，读取档就有，不随档位增删。
+// TestPromptsListed 四个提示词都在，读取档就有，不随档位增删。
 func TestPromptsListed(t *testing.T) {
 	cs := connect(t, newServer(t, newTestService(t), Access{}), "")
 	var names []string
@@ -38,7 +38,7 @@ func TestPromptsListed(t *testing.T) {
 		names = append(names, p.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"analyze_failures", "debug_with_breakpoint", "document_api", "mock_endpoint", "write_plugin"}; !slices.Equal(names, want) {
+	if want := []string{"analyze_failures", "document_api", "mock_endpoint", "write_plugin"}; !slices.Equal(names, want) {
 		t.Errorf("提示词 %v", names)
 	}
 }
@@ -72,7 +72,7 @@ func TestPromptArguments(t *testing.T) {
 		{"mock_endpoint", nil, "needs session_id"},
 		{"write_plugin", map[string]string{"goal": "  "}, "needs goal"},
 		{"document_api", map[string]string{"host": "a", "extra": "b"}, "no argument extra"},
-		{"debug_with_breakpoint", map[string]string{"url_pattern": strings.Repeat("a", maxPromptArgChars+1)}, "longer than"},
+		{"mock_endpoint", map[string]string{"session_id": strings.Repeat("a", maxPromptArgChars+1)}, "longer than"},
 	} {
 		if _, err := getPrompt(cs, c.name, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s %v: %v", c.name, c.args, err)

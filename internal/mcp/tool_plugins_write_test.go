@@ -25,18 +25,23 @@ func runsOnLive(fx pluginFixture) bool {
 	return live.Request.Header["X-Mcp"] != nil
 }
 
+// createPlugin 经 save_plugin 新建插件。
 func createPlugin(t *testing.T, s *Server, args map[string]any) pluginWriteOutput {
 	t.Helper()
 	cs := connect(t, s, "")
-	text, res := call(t, cs, "create_plugin", args)
+	text, res := call(t, cs, "save_plugin", args)
 	if res.IsError {
-		t.Fatalf("create_plugin: %s", text)
+		t.Fatalf("save_plugin: %s", text)
 	}
-	return structured[pluginWriteOutput](t, res)
+	out := structured[pluginWriteOutput](t, res)
+	if !out.Created {
+		t.Fatalf("应新建插件: %+v", out)
+	}
+	return out
 }
 
-// TestCreatePluginStartsDisabled 新建的插件不启用、记下来源；启用要用户在确认对话框里答应。
-func TestCreatePluginStartsDisabled(t *testing.T) {
+// TestSavePluginStartsDisabled 新建的插件默认不启用、记下来源；启用要用户在确认对话框里答应，同一 id 再保存是改动。
+func TestSavePluginStartsDisabled(t *testing.T) {
 	fx := newPluginFixture(t)
 	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
 	out := createPlugin(t, s, map[string]any{"id": "marker", "name": "Marker", "source": marker, "settings": map[string]any{"tag": "on"}})
@@ -56,20 +61,42 @@ func TestCreatePluginStartsDisabled(t *testing.T) {
 	}{{"decline", false}, {"accept", true}} {
 		a := &answering{action: c.action}
 		cs := connectWith(t, s, "", a.options())
-		text, res := call(t, cs, "update_plugin", map[string]any{"id": "marker", "enabled": true})
+		text, res := call(t, cs, "save_plugin", map[string]any{"id": "marker", "enabled": true})
 		if res.IsError == c.on || a.asked.Load() != 1 || runsOnLive(fx) != c.on {
 			t.Errorf("%s: 错误 %v %s，问了 %d 次，线上运行 %v", c.action, res.IsError, text, a.asked.Load(), runsOnLive(fx))
+		}
+		if c.on && structured[pluginWriteOutput](t, res).Created {
+			t.Error("同一 id 再保存不应算新建")
 		}
 	}
 	// 已启用时再改不用问。
 	a := &answering{action: "decline"}
 	cs := connectWith(t, s, "", a.options())
-	if text, res := call(t, cs, "update_plugin", map[string]any{"id": "marker", "enabled": true, "priority": 5}); res.IsError || a.asked.Load() != 0 {
+	if text, res := call(t, cs, "save_plugin", map[string]any{"id": "marker", "enabled": true, "priority": 5}); res.IsError || a.asked.Load() != 0 {
 		t.Errorf("已启用的插件: %s，问了 %d 次", text, a.asked.Load())
 	}
 }
 
-// TestPluginWriteRejects 构建失败、重复的 id、未知的插件都报错，并且什么都不改。
+// TestSavePluginEnabledOnCreate 新建时就启用先问用户，拒绝时不建插件。
+func TestSavePluginEnabledOnCreate(t *testing.T) {
+	fx := newPluginFixture(t)
+	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
+	args := map[string]any{"id": "marker", "name": "Marker", "source": marker, "enabled": true, "settings": map[string]any{"tag": "on"}}
+	for _, action := range []string{"decline", "accept"} {
+		a := &answering{action: action}
+		cs := connectWith(t, s, "", a.options())
+		text, res := call(t, cs, "save_plugin", args)
+		_, _, err := fx.mgr.Detail("marker")
+		if installed := err == nil; res.IsError == (action == "accept") || installed != (action == "accept") || a.asked.Load() != 1 || runsOnLive(fx) != installed {
+			t.Errorf("%s: %s，问了 %d 次，已安装 %v", action, text, a.asked.Load(), installed)
+		}
+		if msg, _ := a.last.Load().(string); !strings.Contains(msg, "Install and turn on") {
+			t.Errorf("%s: 确认文字 %q", action, msg)
+		}
+	}
+}
+
+// TestPluginWriteRejects 构建失败、新建不给源码、非法的 id、未知的插件都报错，并且什么都不改。
 func TestPluginWriteRejects(t *testing.T) {
 	fx := newPluginFixture(t)
 	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
@@ -80,9 +107,9 @@ func TestPluginWriteRejects(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"create_plugin", map[string]any{"id": "broken", "name": "B", "source": "function ("}, "does not build"},
-		{"create_plugin", map[string]any{"id": "tagger", "name": "T", "source": marker}, "already exists"},
-		{"update_plugin", map[string]any{"id": "missing", "name": "x"}, "get_plugins"},
+		{"save_plugin", map[string]any{"id": "broken", "name": "B", "source": "function ("}, "does not build"},
+		{"save_plugin", map[string]any{"id": "missing", "name": "x"}, "source is required"},
+		{"save_plugin", map[string]any{"id": "Bad ID", "source": marker}, "lowercase"},
 		{"delete_plugin", map[string]any{"id": "missing"}, "get_plugins"},
 	} {
 		if text, res := call(t, cs, c.tool, c.args); !res.IsError || !strings.Contains(text, c.want) {
@@ -96,7 +123,7 @@ func TestPluginWriteRejects(t *testing.T) {
 		t.Errorf("构建失败的插件留下了目录: %v", err)
 	}
 	out := createPlugin(t, s, map[string]any{"id": "marker", "name": "Marker", "source": marker})
-	if text, res := call(t, cs, "update_plugin", map[string]any{"id": out.ID, "source": "function (", "name": "x"}); !res.IsError || !strings.Contains(text, "does not build") {
+	if text, res := call(t, cs, "save_plugin", map[string]any{"id": out.ID, "source": "function (", "name": "x"}); !res.IsError || !strings.Contains(text, "does not build") {
 		t.Errorf("更新为构建失败的源码: %s", text)
 	}
 	if _, source, _ := fx.mgr.Detail(out.ID); source != marker {
@@ -104,26 +131,32 @@ func TestPluginWriteRejects(t *testing.T) {
 	}
 }
 
-// TestPluginOwnership 用户装的插件对 MCP 只读，用户允许管理全部后可以改动与删除。
-func TestPluginOwnership(t *testing.T) {
+// TestUserPluginChangeAsks 改动用户装的插件必须经用户答应：客户端问不了时不改，拒绝时不改，答应后改动、来源不变。
+// 删除用户的插件与删除 MCP 建的一样，客户端支持时先问。
+func TestUserPluginChangeAsks(t *testing.T) {
 	fx := newPluginFixture(t)
 	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
-	cs := connect(t, s, "")
-	for tool, args := range map[string]map[string]any{"update_plugin": {"id": "tagger", "name": "x"}, "delete_plugin": {"id": "tagger"}} {
-		if text, res := call(t, cs, tool, args); !res.IsError || !strings.Contains(text, "not created through MCP") {
-			t.Errorf("%s: %s", tool, text)
-		}
+	rename := map[string]any{"id": "tagger", "name": "Renamed"}
+	if text, res := call(t, connect(t, s, ""), "save_plugin", rename); !res.IsError || !strings.Contains(text, "can't show") {
+		t.Errorf("客户端问不了时: %s", text)
+	}
+	a := &answering{action: "decline"}
+	if _, res := call(t, connectWith(t, s, "", a.options()), "save_plugin", rename); !res.IsError || a.asked.Load() != 1 {
+		t.Errorf("拒绝时应报错，问了 %d 次", a.asked.Load())
 	}
 	if info, _, _ := fx.mgr.Detail("tagger"); info.Name != "Tagger" {
 		t.Errorf("用户的插件变了: %+v", info)
 	}
-	s.SetAccess(Access{Modify: true, ManageAll: true})
-	_, res := call(t, cs, "update_plugin", map[string]any{"id": "tagger", "name": "Renamed"})
+	a = &answering{action: "accept"}
+	_, res := call(t, connectWith(t, s, "", a.options()), "save_plugin", rename)
 	out := structured[pluginWriteOutput](t, res)
-	if out.Name != "Renamed" || out.CreatedBy != "" {
-		t.Errorf("更新结果 %+v", out)
+	if out.Name != "Renamed" || out.CreatedBy != "" || out.Created || a.asked.Load() != 1 {
+		t.Errorf("更新结果 %+v，问了 %d 次", out, a.asked.Load())
 	}
-	mustCall(t, cs, "delete_plugin", map[string]any{"id": "tagger"})
+	if msg, _ := a.last.Load().(string); !strings.Contains(msg, "which you installed") {
+		t.Errorf("确认文字 %q", msg)
+	}
+	mustCall(t, connect(t, s, ""), "delete_plugin", map[string]any{"id": "tagger"})
 	if _, _, err := fx.mgr.Detail("tagger"); err == nil {
 		t.Error("插件应已删除")
 	}
@@ -150,8 +183,8 @@ func TestPluginAuditOmitsSourceAndSettings(t *testing.T) {
 	fx := newPluginFixture(t)
 	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
 	cs := connect(t, s, "")
-	mustCall(t, cs, "create_plugin", map[string]any{"id": "marker", "name": "Marker", "source": marker, "settings": map[string]any{"apiKey": "audit-secret-9"}})
-	mustCall(t, cs, "update_plugin", map[string]any{"id": "marker", "source": marker + " // audit-secret-9", "settings": map[string]any{"apiKey": "audit-secret-9"}})
+	mustCall(t, cs, "save_plugin", map[string]any{"id": "marker", "name": "Marker", "source": marker, "settings": map[string]any{"apiKey": "audit-secret-9"}})
+	mustCall(t, cs, "save_plugin", map[string]any{"id": "marker", "source": marker + " // audit-secret-9", "settings": map[string]any{"apiKey": "audit-secret-9"}})
 	mustCall(t, cs, "delete_plugin", map[string]any{"id": "marker"})
 	got := s.Activity()
 	if len(got) != 3 {
@@ -183,7 +216,7 @@ func TestEnableFailedPluginDoesNotAsk(t *testing.T) {
 	}
 	a := &answering{action: "accept"}
 	cs := connectWith(t, s, "", a.options())
-	if text, res := call(t, cs, "update_plugin", map[string]any{"id": "marker", "enabled": true}); !res.IsError || !strings.Contains(text, "failed to load") || a.asked.Load() != 0 {
+	if text, res := call(t, cs, "save_plugin", map[string]any{"id": "marker", "enabled": true}); !res.IsError || !strings.Contains(text, "failed to load") || a.asked.Load() != 0 {
 		t.Errorf("启用加载失败的插件: %s，问了 %d 次", text, a.asked.Load())
 	}
 	if list := mustCall(t, cs, "get_plugins", nil); !strings.Contains(list, "created by mcp:test") {
@@ -197,8 +230,8 @@ func TestPluginAuditRedactsPatterns(t *testing.T) {
 	s := newPluginServer(t, newTestService(t), Access{Modify: true}, fx.mgr)
 	cs := connect(t, s, "")
 	pattern := "https://api.example.com/*?access_token=audit-secret-7"
-	mustCall(t, cs, "create_plugin", map[string]any{"id": "marker", "source": marker, "whitelist": []string{pattern}})
-	mustCall(t, cs, "update_plugin", map[string]any{"id": "marker", "blacklist": []string{pattern}})
+	mustCall(t, cs, "save_plugin", map[string]any{"id": "marker", "source": marker, "whitelist": []string{pattern}})
+	mustCall(t, cs, "save_plugin", map[string]any{"id": "marker", "blacklist": []string{pattern}})
 	for _, e := range s.Activity() {
 		if strings.Contains(e.Args, "audit-secret-7") || !strings.Contains(e.Args, "access_token=") {
 			t.Errorf("审计参数 %s", e.Args)
@@ -217,8 +250,8 @@ func TestPluginSettingsRejectShownOnlyValues(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"create_plugin", map[string]any{"id": "other", "name": "Other", "source": marker, "settings": shown}},
-		{"update_plugin", map[string]any{"id": "marker", "settings": shown}},
+		{"save_plugin", map[string]any{"id": "other", "name": "Other", "source": marker, "settings": shown}},
+		{"save_plugin", map[string]any{"id": "marker", "settings": shown}},
 	} {
 		text, res := call(t, cs, c.tool, c.args)
 		if !res.IsError || !strings.Contains(text, "redacted, withheld or cut") {

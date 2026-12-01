@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowUpRight, CircleDot, Puzzle, Shuffle, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Puzzle, Shuffle, type LucideIcon } from 'lucide-react'
 import { Bridge, type MCPTool } from '@/lib/bridge'
 import { toolAvailable, useMcp } from '../../lib/mcp'
 import { agentSource } from '../../lib/rulesMap'
@@ -15,12 +15,12 @@ const TIERS: MCPTool['tier'][] = ['read', 'modify', 'network']
 /** 内容区宽于此值时工具与对象左右并排。 */
 const TWO_COLUMN_MIN = 1100
 
-export function ToolsTab({ onBreakpoints }: { onBreakpoints: (id: string) => void }) {
+export function ToolsTab() {
   const { ref, width } = useElementSize()
   return (
     <div ref={ref} className={cx('grid items-start gap-4 p-4', width >= TWO_COLUMN_MIN ? 'grid-cols-2' : 'grid-cols-1')}>
       <ToolList />
-      <AgentObjects onBreakpoints={onBreakpoints} />
+      <AgentObjects />
     </div>
   )
 }
@@ -63,7 +63,7 @@ function ToolList() {
 }
 
 interface AgentObject {
-  kind: 'rule' | 'plugin' | 'breakpoint'
+  kind: 'rule' | 'plugin'
   id: string
   name: string
   client: string
@@ -71,20 +71,16 @@ interface AgentObject {
   expiresAt?: string
 }
 
-const KIND_ICON: Record<AgentObject['kind'], LucideIcon> = { rule: Shuffle, plugin: Puzzle, breakpoint: CircleDot }
+const KIND_ICON: Record<AgentObject['kind'], LucideIcon> = { rule: Shuffle, plugin: Puzzle }
 
-/** 经 MCP 创建的规则、插件与断点。AI 每次改动都会递增 mcp_state 的修订号，据此重新查询。 */
+/** 经 MCP 创建的规则与插件。AI 每次改动都会递增 mcp_state 的修订号，据此重新查询。 */
 function useAgentObjects(): AgentObject[] | null {
   const revision = useMcp((s) => s.status?.revision)
   const [objects, setObjects] = useState<AgentObject[] | null>(null)
   useEffect(() => {
     let alive = true
     const source = (createdBy?: string) => agentSource({ createdBy })
-    Promise.all([
-      Bridge.getRules().catch(() => []),
-      Bridge.getPlugins().catch(() => []),
-      Bridge.getBreakRules().catch(() => []),
-    ]).then(([rules, plugins, breaks]) => {
+    Promise.all([Bridge.getRules().catch(() => []), Bridge.getPlugins().catch(() => [])]).then(([rules, plugins]) => {
       if (!alive) return
       const out: AgentObject[] = []
       for (const r of rules ?? []) {
@@ -96,10 +92,6 @@ function useAgentObjects(): AgentObject[] | null {
         const client = source(p.createdBy)
         if (client) out.push({ kind: 'plugin', id: p.id, name: p.name, client, enabled: p.enabled })
       }
-      for (const b of breaks ?? []) {
-        const client = source(b.createdBy)
-        if (client) out.push({ kind: 'breakpoint', id: b.id, name: b.url, client, enabled: b.enabled, expiresAt: b.expiresAt })
-      }
       setObjects(out)
     })
     return () => {
@@ -109,18 +101,17 @@ function useAgentObjects(): AgentObject[] | null {
   return objects
 }
 
-function AgentObjects({ onBreakpoints }: { onBreakpoints: (id: string) => void }) {
+function AgentObjects() {
   const { t } = useTranslation()
   const objects = useAgentObjects()
   const open = (o: AgentObject) => {
     if (o.kind === 'rule') void openRulesWindow(o.id).catch(() => {})
-    else if (o.kind === 'plugin') void openPluginsWindow(o.id).catch(() => {})
-    else onBreakpoints(o.id)
+    else void openPluginsWindow(o.id).catch(() => {})
   }
   return (
     <Panel title={t('mcp.objects.title', { count: objects?.length ?? 0 })} right={<span className="text-[12px] text-fg-muted">{t('mcp.objects.hint')}</span>}>
       {objects && objects.length === 0 && <div className="px-4 py-3 text-[12px] text-fg-muted">{t('mcp.objects.none')}</div>}
-      {(['rule', 'plugin', 'breakpoint'] as const).map((kind) => {
+      {(['rule', 'plugin'] as const).map((kind) => {
         const group = objects?.filter((o) => o.kind === kind) ?? []
         if (group.length === 0) return null
         const Icon = KIND_ICON[kind]

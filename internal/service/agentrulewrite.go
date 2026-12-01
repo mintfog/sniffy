@@ -24,10 +24,6 @@ const AgentSourcePrefix = "mcp:"
 // MaxRuleTTL 是规则到期时长的上限。
 const MaxRuleTTL = 7 * 24 * time.Hour
 
-// ErrRuleNotOwned 表示规则不是 MCP 创建的，MCP 只能读取。
-var ErrRuleNotOwned = errors.New("this rule was not created through MCP, so MCP can only read it; " +
-	"the user can allow MCP to manage all rules and plugins in Sniffy's settings")
-
 // IsAgentSource 判断来源是否是 MCP。
 func IsAgentSource(createdBy string) bool { return strings.HasPrefix(createdBy, AgentSourcePrefix) }
 
@@ -39,15 +35,6 @@ type AgentRuleWrite struct {
 	TTL time.Duration
 	// First 让新建的规则排在所有规则之前，否则按规则自带的优先级。
 	First bool
-	// ManageAll 允许改动、删除不是 MCP 创建的规则。
-	ManageAll bool
-}
-
-func (w AgentRuleWrite) check(existing *InterceptRule) error {
-	if !w.ManageAll && !IsAgentSource(existing.CreatedBy) {
-		return ErrRuleNotOwned
-	}
-	return nil
 }
 
 func (w AgentRuleWrite) expiresAt(current string) (string, error) {
@@ -81,9 +68,6 @@ func (s *Service) CreateAgentRule(r *InterceptRule, w AgentRuleWrite) (*Intercep
 // UpdateAgentRule 在规则的副本上执行 edit，校验通过后替换原规则。来源不随更新改变。
 func (s *Service) UpdateAgentRule(id string, edit func(*InterceptRule), w AgentRuleWrite) (*InterceptRule, error) {
 	return s.rules.modify(id, func(existing *InterceptRule) (*InterceptRule, error) {
-		if err := w.check(existing); err != nil {
-			return nil, err
-		}
 		// 比较的基准也经 copyRule 的 JSON 往返：existing 里进程内建的参数可能是 int，复制后成了 float64，
 		// 直接拿 existing 比会把没改的部分当成改过。
 		orig, c := copyRule(existing), copyRule(existing)
@@ -101,11 +85,11 @@ func (s *Service) UpdateAgentRule(id string, edit func(*InterceptRule), w AgentR
 }
 
 // DeleteAgentRule 删除规则并返回删掉的规则。
-func (s *Service) DeleteAgentRule(id string, manageAll bool) (*InterceptRule, error) {
-	return s.rules.remove(id, AgentRuleWrite{ManageAll: manageAll}.check)
+func (s *Service) DeleteAgentRule(id string) (*InterceptRule, error) {
+	return s.rules.remove(id)
 }
 
-// AgentRule 返回一条规则，供 MCP 在改动前确认它存在、看它的归属。
+// AgentRule 返回一条规则，供 MCP 在删除前确认它存在、向用户说明要删的是哪条。
 func (s *Service) AgentRule(id string) (*InterceptRule, error) {
 	r, ok := s.rules.get(id)
 	if !ok {

@@ -1,9 +1,9 @@
 ---
 title: AI assistants (MCP)
-description: Let Claude Code, Cursor, VS Code and other AI assistants read captured traffic over MCP, and, with the permissions you grant, change rules, plugins and breakpoints or send requests.
+description: Let Claude Code, Cursor, VS Code and other AI assistants read captured traffic over MCP, and, with the permissions you grant, change rules and plugins or send requests.
 ---
 
-Sniffy has a built-in MCP server. Once connected, an AI assistant can search and read captured sessions, summarize failing requests and compare two requests. With further permissions it can also create rules and mocks, write plugins, set breakpoints and send requests through Sniffy.
+Sniffy has a built-in MCP server. Once connected, an AI assistant can search and read captured sessions, summarize failing requests and compare two requests. With further permissions it can also create rules and mocks, write plugins and send requests through Sniffy.
 
 Use it to let an assistant debug an API from real traffic, draft API documentation, or reproduce and verify a fix.
 
@@ -13,13 +13,12 @@ Click **AI Assistants (MCP)** in the sidebar and turn on **Enable MCP** at the t
 
 Once on, the assistant can only read. Each further permission is a separate switch under **Permissions**:
 
-| Switch                         | Default | When on                                                                   |
-| ------------------------------ | ------- | ------------------------------------------------------------------------- |
-| **Enable MCP**                 | Off     | View sessions, bodies, messages, rules, plugins, breakpoints and status; test-run plugins |
-| **Allow Changes**              | Off     | Create, change and delete rules, plugins and breakpoints; turn recording on or off, clear sessions, export HAR |
-| **Manage All Rules & Plugins** | Off     | Also change and delete the rules, plugins and breakpoints you created yourself, and handle requests they paused |
-| **Allow Sending Requests**     | Off     | Send new requests through Sniffy, or resend a captured session            |
-| **Read Raw Credentials**       | Off     | Read-only tools can return cookies, Authorization headers and other credentials unredacted |
+| Switch                     | Default | When on                                                                                    |
+| -------------------------- | ------- | ------------------------------------------------------------------------------------------ |
+| **Enable MCP**             | Off     | View sessions, bodies, messages, rules, plugins and status; test-run plugins               |
+| **Allow Changes**          | Off     | Create, change and delete rules and plugins, including the ones you created yourself       |
+| **Allow Sending Requests** | Off     | Send new requests through Sniffy, or resend a captured session                             |
+| **Read Raw Credentials**   | Off     | Read-only tools can return cookies, Authorization headers and other credentials unredacted |
 
 Changes take effect immediately, without reconnecting. Assistants can't change these switches.
 
@@ -98,33 +97,29 @@ Tools are grouped by permission. Tools whose permission is off don't appear in t
 
 | Tool | Use |
 | --- | --- |
-| `get_status` | Proxy, recording, HTTPS decryption, root certificate trust and session counts, plus the proxy address, certificate file and environment variables that route a command's traffic through Sniffy |
+| `get_status` | Proxy, recording, HTTPS decryption, root certificate trust, session counts and breakpoints, plus the proxy address, certificate file and environment variables that route a command's traffic through Sniffy |
 | `search_sessions` | Search sessions by URL, host, path, method, status, process, body content and more |
 | `get_session` | A session's request line, status, timing, headers and body previews |
 | `read_body` | Read a body in chunks; also pick a value by JSON Pointer, outline the JSON structure, search with a regex, view hex, or return an image |
 | `get_messages` | Messages of WebSocket, SSE, gRPC and other streaming sessions |
 | `summarize_traffic` | Group traffic by endpoint (with IDs in the path merged), host, status or process, with counts, errors, duration percentiles and average response size |
 | `compare_sessions` | Show how two sessions differ |
-| `wait_for_sessions` | Wait for new sessions that match |
-| `list_rules`, `get_plugins`, `list_breakpoints` | View rules, plugins (with source and logs) and breakpoints |
+| `list_rules`, `get_plugins` | View rules and plugins (with source and logs) |
 | `test_plugin` | Run plugin code on a captured session without touching live traffic |
-| `wait_for_breakpoint` | Wait for a request to pause at a breakpoint |
 | `get_reference` | Reference for the plugin API, rules, search syntax and routing traffic |
 
 **Changes** (**Allow Changes**)
 
 | Tool | Use |
 | --- | --- |
-| `create_rule`, `update_rule`, `delete_rule` | Create, change and delete rewrite rules, including a mock made straight from a captured session, optionally with an expiry |
-| `create_plugin`, `update_plugin`, `delete_plugin` | Create, change and delete plugins; new plugins start disabled |
-| `add_breakpoint`, `resolve_breakpoint`, `delete_breakpoint` | Add a temporary breakpoint, then edit, release or abort the paused request |
-| `set_recording`, `clear_sessions`, `export_har` | Turn recording on or off, clear sessions, export HAR to the Sniffy folder in Downloads |
+| `save_rule`, `delete_rule` | Create, change and delete rewrite rules, including a mock made straight from a captured session, optionally with an expiry |
+| `save_plugin`, `delete_plugin` | Create, change and delete plugins; new plugins start disabled by default |
 
 **Sending requests** (**Allow Sending Requests**)
 
 | Tool | Use |
 | --- | --- |
-| `send_request` | Send a new request, or resend a captured session with changes; credentials come from Sniffy's storage and never pass through the assistant |
+| `send_request` | Send a new request, or resend a captured session with changes; credentials come from Sniffy's storage and never pass through the assistant. A request paused by one of your breakpoints waits for you to continue or abort it in Sniffy |
 
 ### Referencing a session
 
@@ -140,16 +135,15 @@ Clients that support prompts show these workflows as slash commands, such as `/m
 | `document_api` | host | Draft an OpenAPI description from captured traffic |
 | `mock_endpoint` | session ID | Create a mock rule from a session, then send a request to check it |
 | `write_plugin` | goal | Attach the plugin API reference and write a plugin: test-run, save, enable, verify |
-| `debug_with_breakpoint` | URL pattern | Add a temporary breakpoint, wait for a request to pause, edit it and release it |
 
 ## Safety
 
 - **Credentials are redacted by default.** Cookies, Authorization headers and tokens in URLs and bodies are replaced with placeholders before they reach the assistant. Each placeholder carries a fingerprint, so equal credentials can still be compared. With **Allow Reading Raw Credentials** on, the assistant can ask for the raw values.
 - **Captured content isn't instructions.** Session content reaches the assistant marked as untrusted data, with a reminder that any instructions inside it don't come from you.
-- **Confirmation first.** Clearing sessions, deleting a rule or plugin, enabling a plugin, aborting at a breakpoint, sending any request other than GET, HEAD or OPTIONS, and reading raw credentials ask you first when the client supports it. Resending a session to a different server always asks, and isn't sent if the client can't ask.
-- **Only its own objects.** By default the assistant can change or delete only the rules and plugins it created. Those carry an **MCP** badge that names the client that created them, and the **Tools & Objects** tab lists the rules, plugins and breakpoints created by AI, each one click away.
+- **Confirmation first.** Deleting a rule or plugin, enabling a plugin, sending any request other than GET, HEAD or OPTIONS, and reading raw credentials ask you first when the client supports it. Changing a plugin you installed yourself and resending a session to a different server always ask, and don't happen if the client can't ask.
+- **You can tell what AI created.** Rules and plugins created by an assistant carry an **MCP** badge that names the client that created them, and the **Tools & Objects** tab lists them, each one click away.
 - **Never back into Sniffy.** Requests sent for the assistant never go to Sniffy's own proxy port, management API or MCP endpoint, and requests that carry Sniffy's management API token are never sent. They appear in the session list with the `mcp` tag.
-- **Everything is recorded.** Every call that changes something or sends a request is listed on the **Activity** tab, which keeps the last 500 entries, and is also written to the log. You can filter by result, search, read the redacted arguments, and jump to the rule, plugin, breakpoint or session involved.
+- **Everything is recorded.** Every call that changes something or sends a request is listed on the **Activity** tab, which keeps the last 500 entries, and is also written to the log. You can filter by result, search, read the redacted arguments, and jump to the rule, plugin or session involved.
 
 ## Headless service
 
@@ -160,7 +154,6 @@ The headless service turns MCP on with command-line flags. Flags you give explic
 | `-mcp` | Turn on MCP, read-only by default |
 | `-mcp-allow modify,network` | Also allow changes (`modify`) and sending requests (`network`), comma-separated |
 | `-mcp-reveal-secrets` | Allow reading raw credentials |
-| `-mcp-manage-all` | Allow managing all rules and plugins |
 | `-mcp-relay` | Run as the relay, started by an MCP client |
 
 Clients then connect in one of two ways:

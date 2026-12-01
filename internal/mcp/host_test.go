@@ -19,7 +19,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mintfog/sniffy/internal/core"
+	"github.com/mintfog/sniffy/internal/service"
 )
 
 // mountRecorder 记下 Host 当前挂在 /mcp 上的处理器。
@@ -168,15 +168,42 @@ func TestHostSocketStates(t *testing.T) {
 	}
 }
 
-// startLongWait 发起一次要等 30 秒的 wait_for_sessions，等它开始等待后返回；调用结束时 ended 关闭。
-func startLongWait(t *testing.T, bus *core.EventBus, cs *sdk.ClientSession) (ended chan struct{}) {
+// blockInput 是测试工具 block 的参数。
+type blockInput struct {
+	Seconds int `json:"seconds"`
+}
+
+// newBlockingServer 是多了一个读取档工具 block 的服务：调用开始时往 started 发信号，之后等到调用取消或 seconds 秒后返回。
+func newBlockingServer(t *testing.T, svc *service.Service) (s *Server, started <-chan struct{}) {
+	t.Helper()
+	s = newServer(t, svc, Access{})
+	ch := make(chan struct{}, 1)
+	block := &sdk.Tool{Name: "block", InputSchema: mustSchema[blockInput]()}
+	s.tools = append(s.tools, defineTool(tierRead, block, func(ctx context.Context, _ *sdk.CallToolRequest, in blockInput) (*sdk.CallToolResult, any, error) {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(time.Duration(in.Seconds) * time.Second):
+			return textResult("done"), nil, nil
+		}
+	}))
+	s.SetAccess(Access{})
+	return s, ch
+}
+
+// startLongCall 发起一次要等 30 秒的 block 调用，等它开始执行后返回；调用结束时 ended 关闭。
+func startLongCall(t *testing.T, started <-chan struct{}, cs *sdk.ClientSession) (ended chan struct{}) {
 	t.Helper()
 	ended = make(chan struct{})
 	go func() {
 		defer close(ended)
-		_, _ = cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "wait_for_sessions", Arguments: map[string]any{"timeoutSeconds": 30}})
+		_, _ = cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "block", Arguments: map[string]any{"seconds": 30}})
 	}()
-	waitSubscribers(t, bus, 1)
+	within(t, "调用开始", started)
 	return ended
 }
 
@@ -185,7 +212,7 @@ func within(t *testing.T, what string, done <-chan struct{}) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatalf("%s 在等进行中的 wait_for_sessions 到时限", what)
+		t.Fatalf("%s 在等进行中的调用到时限", what)
 	}
 }
 
@@ -198,27 +225,29 @@ func runAsync(fn func()) <-chan struct{} {
 	return done
 }
 
-// TestHostDisableCancelsCalls：关闭 MCP 时进行中的等待类调用随之取消，socket 与 HTTP、两代协议上
+// TestHostDisableCancelsCalls：关闭 MCP 时进行中的长调用随之取消，socket 与 HTTP、两代协议上
 // 关闭与 HTTP 服务的 Shutdown 都不等它到时限；再开启后调用照常执行。
 func TestHostDisableCancelsCalls(t *testing.T) {
 	for _, era := range eras {
 		t.Run("socket/"+era.name, func(t *testing.T) {
-			svc := newTestService(t)
+			s, started := newBlockingServer(t, newTestService(t))
 			path := socketPath(t)
-			h := NewHost(newServer(t, svc, Access{}), HostOptions{Socket: path})
+			h := NewHost(s, HostOptions{Socket: path})
 			t.Cleanup(func() { h.SetEnabled(false) })
 			h.SetEnabled(true)
-			ended := startLongWait(t, svc.Bus(), dialSocket(t, path, era.version))
+			ended := startLongCall(t, started, dialSocket(t, path, era.version))
 			within(t, "关闭 MCP", runAsync(func() { h.SetEnabled(false) }))
 			within(t, "调用结束", ended)
 
 			h.SetEnabled(true)
-			mustCall(t, dialSocket(t, path, era.version), "wait_for_sessions", map[string]any{"timeoutSeconds": 1})
+			if out := mustCall(t, dialSocket(t, path, era.version), "block", map[string]any{"seconds": 0}); out != "done" {
+				t.Errorf("再开启后的调用: %s", out)
+			}
 		})
 		t.Run("http/"+era.name, func(t *testing.T) {
-			svc := newTestService(t)
+			s, started := newBlockingServer(t, newTestService(t))
 			var m mountRecorder
-			h := NewHost(newServer(t, svc, Access{}), HostOptions{Mount: m.mount})
+			h := NewHost(s, HostOptions{Mount: m.mount})
 			t.Cleanup(func() { h.SetEnabled(false) })
 			h.SetEnabled(true)
 			ts := httptest.NewServer(&m)
@@ -230,7 +259,7 @@ func TestHostDisableCancelsCalls(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = cs.Close() })
-			ended := startLongWait(t, svc.Bus(), cs)
+			ended := startLongCall(t, started, cs)
 			within(t, "关闭 MCP 并停止 HTTP 服务", runAsync(func() {
 				h.SetEnabled(false)
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

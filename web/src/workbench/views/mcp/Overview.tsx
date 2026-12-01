@@ -533,7 +533,6 @@ function AccessTiers() {
   return (
     <Panel title={t('mcp.access.title')} right={<span className="text-[12px] text-fg-muted">{t('mcp.access.readAlways')}</span>}>
       <AccessToggle name="mcpAllowModify" label={t('mcp.access.modify')} hint={withCount('mcp.access.modifyHint', 'modify')} />
-      <AccessToggle name="mcpManageAll" label={t('mcp.access.manageAll')} hint={t('mcp.access.manageAllHint')} />
       <AccessToggle name="mcpAllowNetwork" label={t('mcp.access.network')} hint={withCount('mcp.access.networkHint', 'network')} />
       <AccessToggle name="mcpRevealSecrets" label={t('mcp.access.reveal')} hint={t('mcp.access.revealHint')} />
     </Panel>

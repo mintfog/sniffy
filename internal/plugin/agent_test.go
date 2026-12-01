@@ -22,11 +22,21 @@ import (
 
 const agentSource = `function onRequest(f){ f.headers = f.headers || {}; f.headers['X-Agent'] = '1'; }`
 
-func agentManifest(id string) Manifest {
-	return Manifest{ID: id, Name: "Agent", CreatedBy: "mcp:test", Enabled: true}
+// agentEdit 是 MCP 新建插件时的参数：名称 Agent、源码 agentSource，不启用。
+func agentEdit() PluginEdit {
+	source, name := agentSource, "Agent"
+	return PluginEdit{Source: &source, Name: &name}
 }
 
-func ownsAll(string) error { return nil }
+// createAgent 以 MCP 的来源新建插件。
+func createAgent(t *testing.T, m *Manager, id string) Info {
+	t.Helper()
+	info, created, err := m.SaveAgentPlugin(id, agentEdit(), "mcp:test", fromAgent, Consent{})
+	if err != nil || !created {
+		t.Fatalf("新建 %s: created=%v, err=%v", id, created, err)
+	}
+	return info
+}
 
 // runsLive 经线上管道发一个请求，返回 agentSource 有没有改它。
 func runsLive(pipe *pipeline.Pipeline, url string) bool {
@@ -35,13 +45,16 @@ func runsLive(pipe *pipeline.Pipeline, url string) bool {
 	return f.Request.Header["X-Agent"] != nil
 }
 
-var errNotOwned = errors.New("not owned")
+// fromAgent 按 MCP 的来源格式判断，与 service.IsAgentSource 一致。
+func fromAgent(by string) bool { return strings.HasPrefix(by, "mcp:") }
 
-func ownsAgent(by string) error {
-	if strings.HasPrefix(by, "mcp:") {
-		return nil
+// needs 返回 err 要用户答应的事，err 不是 *ConsentError 时 ok 为假。
+func needs(err error) (need Consent, ok bool) {
+	var ce *ConsentError
+	if errors.As(err, &ce) {
+		return ce.Need, true
 	}
-	return errNotOwned
+	return Consent{}, false
 }
 
 func readSource(t *testing.T, m *Manager, id string) string {
@@ -53,28 +66,59 @@ func readSource(t *testing.T, m *Manager, id string) string {
 	return string(b)
 }
 
-// TestCreateAgentPluginStartsDisabled 新建的插件总是不启用，来源随清单落盘。
-func TestCreateAgentPluginStartsDisabled(t *testing.T) {
+// TestSaveAgentPluginCreates 没有这个 id 时新建：默认不启用，来源随清单落盘；同一 id 再保存是改动。
+func TestSaveAgentPluginCreates(t *testing.T) {
 	m := newTestManager(t)
-	info, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Enabled || info.CreatedBy != "mcp:test" || info.Version != "1.0.0" || info.Priority != 100 {
+	info := createAgent(t, m, "agent")
+	if info.Enabled || info.CreatedBy != "mcp:test" || info.Name != "Agent" || info.Version != "1.0.0" || info.Priority != 100 {
 		t.Errorf("新建结果 %+v", info)
 	}
-	got, err := m.AgentPlugin("agent")
-	if err != nil || got.Enabled {
+	if got, err := m.AgentPlugin("agent"); err != nil || got.Enabled {
 		t.Errorf("运行中的插件 %+v, %v", got, err)
 	}
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); !errors.Is(err, ErrPluginExists) {
-		t.Errorf("重复的 id: %v", err)
+	version := "2.0.0"
+	info, created, err := m.SaveAgentPlugin("agent", PluginEdit{Version: &version}, "mcp:other", fromAgent, Consent{})
+	if err != nil || created || info.Version != "2.0.0" || info.CreatedBy != "mcp:test" {
+		t.Errorf("同一 id 再保存: %+v, created=%v, %v", info, created, err)
 	}
-	if _, err := m.CreateAgentPlugin(agentManifest("Bad ID"), agentSource); err == nil {
+	if _, _, err := m.SaveAgentPlugin("Bad ID", agentEdit(), "mcp:test", fromAgent, Consent{}); err == nil {
 		t.Error("非法 id 应报错")
 	}
-	if _, err := m.CreateAgentPlugin(agentManifest("big"), strings.Repeat("x", MaxSandboxSourceBytes+1)); err == nil || dirExists(filepath.Join(m.dir, "big")) {
+	big := strings.Repeat("x", MaxSandboxSourceBytes+1)
+	if _, _, err := m.SaveAgentPlugin("big", PluginEdit{Source: &big}, "mcp:test", fromAgent, Consent{}); err == nil || dirExists(filepath.Join(m.dir, "big")) {
 		t.Errorf("超长源码: %v", err)
+	}
+	name := "No source"
+	if _, _, err := m.SaveAgentPlugin("nosource", PluginEdit{Name: &name}, "mcp:test", fromAgent, Consent{}); err == nil || dirExists(filepath.Join(m.dir, "nosource")) {
+		t.Errorf("新建不给源码: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(m.dir, "stray"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.SaveAgentPlugin("stray", agentEdit(), "mcp:test", fromAgent, Consent{}); !errors.Is(err, ErrPluginDirTaken) {
+		t.Errorf("目录被占: %v", err)
+	}
+}
+
+// TestCreateEnabledNeedsConsent 新建时就启用要用户答应，答应前不建目录。
+func TestCreateEnabledNeedsConsent(t *testing.T) {
+	m := newTestManager(t)
+	edit := agentEdit()
+	on := true
+	edit.Enabled = &on
+	_, _, err := m.SaveAgentPlugin("agent", edit, "mcp:test", fromAgent, Consent{})
+	if need, ok := needs(err); !ok || need != (Consent{Enable: true}) {
+		t.Fatalf("未答应就启用: %v", err)
+	}
+	if dirExists(filepath.Join(m.dir, "agent")) {
+		t.Fatal("答应前不应建目录")
+	}
+	info, created, err := m.SaveAgentPlugin("agent", edit, "mcp:test", fromAgent, Consent{Enable: true})
+	if err != nil || !created || !info.Enabled {
+		t.Fatalf("答应后: %+v, %v", info, err)
+	}
+	if !runsLive(m.pipe, "https://api.example.com/") {
+		t.Error("启用后应在线上运行")
 	}
 }
 
@@ -82,18 +126,16 @@ func TestCreateAgentPluginStartsDisabled(t *testing.T) {
 func TestAgentPluginBuildFailureNotSaved(t *testing.T) {
 	m := newTestManager(t)
 	var be *BuildError
-	if _, err := m.CreateAgentPlugin(agentManifest("broken"), "function ("); !errors.As(err, &be) {
+	bad, name := "function (", "Renamed"
+	if _, _, err := m.SaveAgentPlugin("broken", PluginEdit{Source: &bad}, "mcp:test", fromAgent, Consent{}); !errors.As(err, &be) {
 		t.Fatalf("新建: %v", err)
 	}
 	if dirExists(filepath.Join(m.dir, "broken")) {
 		t.Error("构建失败的插件不应留下目录")
 	}
 
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-		t.Fatal(err)
-	}
-	bad, name := "function (", "Renamed"
-	if _, err := m.UpdateAgentPlugin("agent", PluginEdit{Source: &bad, Name: &name}, ownsAll, true); !errors.As(err, &be) {
+	createAgent(t, m, "agent")
+	if _, _, err := m.SaveAgentPlugin("agent", PluginEdit{Source: &bad, Name: &name}, "mcp:test", fromAgent, Consent{}); !errors.As(err, &be) {
 		t.Fatalf("更新: %v", err)
 	}
 	if got := readSource(t, m, "agent"); got != agentSource {
@@ -112,13 +154,13 @@ func TestUpdateAgentPlugin(t *testing.T) {
 	pipe := pipeline.New(nil, nil)
 	m := NewManager(pipe, t.TempDir(), nil, nil)
 	t.Cleanup(m.Close)
-	man := agentManifest("agent")
-	man.Settings = map[string]any{"k": "v"}
-	if _, err := m.CreateAgentPlugin(man, agentSource); err != nil {
+	edit := agentEdit()
+	edit.Settings = map[string]any{"k": "v"}
+	if _, _, err := m.SaveAgentPlugin("agent", edit, "mcp:test", fromAgent, Consent{}); err != nil {
 		t.Fatal(err)
 	}
 	on, prio, hosts := true, 7, []string{"https://api.example.com/*"}
-	info, err := m.UpdateAgentPlugin("agent", PluginEdit{Enabled: &on, Priority: &prio, Whitelist: &hosts}, ownsAll, true)
+	info, _, err := m.SaveAgentPlugin("agent", PluginEdit{Enabled: &on, Priority: &prio, Whitelist: &hosts}, "mcp:other", fromAgent, Consent{Enable: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,28 +175,59 @@ func TestUpdateAgentPlugin(t *testing.T) {
 	}
 }
 
-// TestAgentPluginOwnership owns 拒绝时更新与删除都不生效。
-func TestAgentPluginOwnership(t *testing.T) {
+// TestUserPluginNeedsConsent 改动用户自己装的插件要用户答应：答应前什么也不改，答应后改动且来源保持为空。
+// DeleteAgentPlugin 删除它不需要答应。
+func TestUserPluginNeedsConsent(t *testing.T) {
 	m := newTestManager(t)
 	if _, err := m.CreatePlugin(map[string]any{"id": "mine", "name": "Mine"}, agentSource); err != nil {
 		t.Fatal(err)
 	}
-	name := "x"
-	if _, err := m.UpdateAgentPlugin("mine", PluginEdit{Name: &name}, ownsAgent, true); !errors.Is(err, errNotOwned) {
-		t.Errorf("更新: %v", err)
+	name, on := "x", true
+	_, _, err := m.SaveAgentPlugin("mine", PluginEdit{Name: &name, Enabled: &on}, "mcp:test", fromAgent, Consent{})
+	if need, ok := needs(err); !ok || need != (Consent{Enable: true, UserPlugin: true}) {
+		t.Fatalf("未答应就改: %v", err)
 	}
-	if _, err := m.DeleteAgentPlugin("mine", ownsAgent); !errors.Is(err, errNotOwned) {
-		t.Errorf("删除: %v", err)
+	var ce *ConsentError
+	if errors.As(err, &ce) && ce.Current.Name != "Mine" {
+		t.Errorf("要改动的插件 %+v", ce.Current)
 	}
-	if got, err := m.AgentPlugin("mine"); err != nil || got.Name != "Mine" {
+	if got, err := m.AgentPlugin("mine"); err != nil || got.Name != "Mine" || got.Enabled {
 		t.Errorf("插件应保持原样: %+v, %v", got, err)
 	}
-	if _, err := m.DeleteAgentPlugin("missing", ownsAll); !errors.Is(err, os.ErrNotExist) {
+	info, _, err := m.SaveAgentPlugin("mine", PluginEdit{Name: &name}, "mcp:test", fromAgent, Consent{UserPlugin: true})
+	if err != nil || info.Name != "x" || info.CreatedBy != "" {
+		t.Errorf("答应后: %+v, %v", info, err)
+	}
+	if _, err := m.DeleteAgentPlugin("missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("不存在的插件: %v", err)
 	}
-	deleted, err := m.DeleteAgentPlugin("mine", ownsAll)
+	deleted, err := m.DeleteAgentPlugin("mine")
 	if err != nil || deleted.ID != "mine" || dirExists(filepath.Join(m.dir, "mine")) {
 		t.Errorf("删除 %+v, %v", deleted, err)
+	}
+}
+
+// TestForeignSourceCountsAsUserPlugin 来源不是 MCP 格式的插件（例如手写进 plugin.json 的）按用户的插件对待。
+func TestForeignSourceCountsAsUserPlugin(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(pipeline.New(nil, nil), dir, nil, nil)
+	t.Cleanup(m.Close)
+	createAgent(t, m, "hand")
+	man, err := loadManifest(filepath.Join(dir, "hand"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	man.CreatedBy = "script:deploy"
+	if err := writeManifest(filepath.Join(dir, "hand"), man); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.LoadAll(); err != nil {
+		t.Fatal(err)
+	}
+	name := "x"
+	_, _, err = m.SaveAgentPlugin("hand", PluginEdit{Name: &name}, "mcp:test", fromAgent, Consent{})
+	if need, ok := needs(err); !ok || need != (Consent{UserPlugin: true}) {
+		t.Errorf("来源不是 MCP 的插件: %v", err)
 	}
 }
 
@@ -162,9 +235,7 @@ func TestAgentPluginOwnership(t *testing.T) {
 func TestCreatedByRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(pipeline.New(nil, nil), dir, nil, nil)
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-		t.Fatal(err)
-	}
+	createAgent(t, m, "agent")
 	if err := m.UpdateManifest("agent", map[string]any{"name": "UI", "createdBy": ""}); err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +270,7 @@ func TestCreatedByRoundTrip(t *testing.T) {
 func TestFailedAgentPlugin(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(pipeline.New(nil, nil), dir, nil, nil)
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-		t.Fatal(err)
-	}
+	createAgent(t, m, "agent")
 	if err := os.WriteFile(filepath.Join(dir, "agent", "index.js"), []byte("function ("), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +283,7 @@ func TestFailedAgentPlugin(t *testing.T) {
 		t.Fatalf("加载失败的插件 %+v, %v", got, err)
 	}
 	name := "x"
-	if _, err := m.UpdateAgentPlugin("agent", PluginEdit{Name: &name}, ownsAll, true); !errors.Is(err, ErrPluginFailed) {
+	if _, _, err := m.SaveAgentPlugin("agent", PluginEdit{Name: &name}, "mcp:test", fromAgent, Consent{}); !errors.Is(err, ErrPluginFailed) {
 		t.Errorf("更新: %v", err)
 	}
 	if infos := m.Infos(); len(infos) != 1 || infos[0].CreatedBy != "mcp:test" {
@@ -223,7 +292,7 @@ func TestFailedAgentPlugin(t *testing.T) {
 	if p := find(m.ListPlugins(), "agent"); p["createdBy"] != "mcp:test" {
 		t.Errorf("界面的插件列表 %+v", p)
 	}
-	if _, err := m.DeleteAgentPlugin("agent", ownsAgent); err != nil || dirExists(filepath.Join(dir, "agent")) {
+	if _, err := m.DeleteAgentPlugin("agent"); err != nil || dirExists(filepath.Join(dir, "agent")) {
 		t.Errorf("删除: %v", err)
 	}
 }
@@ -241,10 +310,13 @@ func TestPluginsChangedEvent(t *testing.T) {
 	})
 	t.Cleanup(m.Close)
 	steps := []func() error{
-		func() error { _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); return err },
+		func() error {
+			_, _, err := m.SaveAgentPlugin("agent", agentEdit(), "mcp:test", fromAgent, Consent{})
+			return err
+		},
 		func() error {
 			on := true
-			_, err := m.UpdateAgentPlugin("agent", PluginEdit{Enabled: &on}, ownsAll, true)
+			_, _, err := m.SaveAgentPlugin("agent", PluginEdit{Enabled: &on}, "mcp:test", fromAgent, Consent{Enable: true})
 			return err
 		},
 		func() error { return m.EnablePlugin("agent", false) },
@@ -252,7 +324,7 @@ func TestPluginsChangedEvent(t *testing.T) {
 		func() error { return m.UpdateManifest("agent", map[string]any{"name": "n"}) },
 		func() error { _, err := m.CreatePlugin(map[string]any{"id": "ui"}, ""); return err },
 		func() error { return m.DeletePlugin("ui") },
-		func() error { _, err := m.DeleteAgentPlugin("agent", ownsAll); return err },
+		func() error { _, err := m.DeleteAgentPlugin("agent"); return err },
 	}
 	for i, step := range steps {
 		if err := step(); err != nil {
@@ -262,7 +334,7 @@ func TestPluginsChangedEvent(t *testing.T) {
 			t.Fatalf("第 %d 步后通知 %d 次", i, got)
 		}
 	}
-	if _, err := m.UpdateAgentPlugin("missing", PluginEdit{}, ownsAll, true); err == nil || n.Load() != int32(len(steps)) {
+	if _, _, err := m.SaveAgentPlugin("missing", PluginEdit{}, "mcp:test", fromAgent, Consent{}); err == nil || n.Load() != int32(len(steps)) {
 		t.Errorf("失败的写入不应通知: %v", err)
 	}
 }
@@ -272,9 +344,7 @@ func TestAgentPluginWriteFailureKeepsOldFiles(t *testing.T) {
 	for _, file := range []string{"index.js", "plugin.json"} {
 		t.Run(file, func(t *testing.T) {
 			m := newTestManager(t)
-			if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-				t.Fatal(err)
-			}
+			createAgent(t, m, "agent")
 			dir := filepath.Join(m.dir, "agent")
 			// 临时文件的位置被同名目录占了，写这个文件就会失败。
 			tmp := filepath.Join(dir, file+".tmp")
@@ -282,7 +352,7 @@ func TestAgentPluginWriteFailureKeepsOldFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			source, name := agentSource+"\n", "Renamed"
-			_, err := m.UpdateAgentPlugin("agent", PluginEdit{Source: &source, Name: &name}, ownsAll, true)
+			_, _, err := m.SaveAgentPlugin("agent", PluginEdit{Source: &source, Name: &name}, "mcp:test", fromAgent, Consent{})
 			if err == nil || strings.ContainsFunc(err.Error(), func(r rune) bool { return r > unicode.MaxASCII }) {
 				t.Fatalf("写不进去时应报英文错误: %v", err)
 			}
@@ -305,16 +375,14 @@ func TestAgentPluginWriteFailureKeepsOldFiles(t *testing.T) {
 // TestAgentPluginSourceUntouchedOnManifestEdit 只改清单时不重写源码。
 func TestAgentPluginSourceUntouchedOnManifestEdit(t *testing.T) {
 	m := newTestManager(t)
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-		t.Fatal(err)
-	}
+	createAgent(t, m, "agent")
 	entry := filepath.Join(m.dir, "agent", "index.js")
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(entry, old, old); err != nil {
 		t.Fatal(err)
 	}
 	name := "Renamed"
-	if _, err := m.UpdateAgentPlugin("agent", PluginEdit{Name: &name}, ownsAll, true); err != nil {
+	if _, _, err := m.SaveAgentPlugin("agent", PluginEdit{Name: &name}, "mcp:test", fromAgent, Consent{}); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(entry); err != nil || !info.ModTime().Equal(old) {
@@ -322,25 +390,24 @@ func TestAgentPluginSourceUntouchedOnManifestEdit(t *testing.T) {
 	}
 }
 
-// TestEnableNeedsConfirmation 启用关着的插件要调用方拿到确认，是否关着在管理器的锁里判断。
-func TestEnableNeedsConfirmation(t *testing.T) {
+// TestEnableNeedsConsent 启用关着的插件要用户答应，是否关着在管理器的锁里判断。
+func TestEnableNeedsConsent(t *testing.T) {
 	m := newTestManager(t)
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-		t.Fatal(err)
-	}
+	createAgent(t, m, "agent")
 	on := true
-	if _, err := m.UpdateAgentPlugin("agent", PluginEdit{Enabled: &on}, ownsAll, false); !errors.Is(err, ErrEnableUnconfirmed) {
-		t.Fatalf("未确认就启用: %v", err)
+	_, _, err := m.SaveAgentPlugin("agent", PluginEdit{Enabled: &on}, "mcp:test", fromAgent, Consent{})
+	if need, ok := needs(err); !ok || need != (Consent{Enable: true}) {
+		t.Fatalf("未答应就启用: %v", err)
 	}
 	if runsLive(m.pipe, "https://api.example.com/") {
-		t.Fatal("未确认的插件不应在线上运行")
+		t.Fatal("未答应的插件不应在线上运行")
 	}
-	if _, err := m.UpdateAgentPlugin("agent", PluginEdit{Enabled: &on}, ownsAll, true); err != nil {
+	if _, _, err := m.SaveAgentPlugin("agent", PluginEdit{Enabled: &on}, "mcp:test", fromAgent, Consent{Enable: true}); err != nil {
 		t.Fatal(err)
 	}
-	// 已经开着时不用确认。
+	// 已经开着时不用答应。
 	prio := 7
-	if _, err := m.UpdateAgentPlugin("agent", PluginEdit{Enabled: &on, Priority: &prio}, ownsAll, false); err != nil {
+	if _, _, err := m.SaveAgentPlugin("agent", PluginEdit{Enabled: &on, Priority: &prio}, "mcp:test", fromAgent, Consent{}); err != nil {
 		t.Errorf("已启用的插件: %v", err)
 	}
 }
@@ -348,11 +415,9 @@ func TestEnableNeedsConfirmation(t *testing.T) {
 // TestAgentPluginZeroPriority 优先级 0 按默认的 100 存，重启前后执行顺序一样。
 func TestAgentPluginZeroPriority(t *testing.T) {
 	m := newTestManager(t)
-	if _, err := m.CreateAgentPlugin(agentManifest("agent"), agentSource); err != nil {
-		t.Fatal(err)
-	}
+	createAgent(t, m, "agent")
 	zero := 0
-	info, err := m.UpdateAgentPlugin("agent", PluginEdit{Priority: &zero}, ownsAll, true)
+	info, _, err := m.SaveAgentPlugin("agent", PluginEdit{Priority: &zero}, "mcp:test", fromAgent, Consent{})
 	if err != nil || info.Priority != 100 {
 		t.Fatalf("优先级 %d, %v", info.Priority, err)
 	}

@@ -92,13 +92,12 @@ type AppConfig struct {
 	TunIncludeApps []string `json:"tunIncludeApps,omitempty"`
 	TunExcludeApps []string `json:"tunExcludeApps,omitempty"`
 	// MCPEnabled 开启 MCP 的读取档；MCPAllowModify、MCPAllowNetwork 另开修改档与发请求档，
-	// MCPRevealSecrets 允许读取类工具输出凭据原文，MCPManageAll 允许 MCP 改动、删除不是它创建的规则与插件。
+	// MCPRevealSecrets 允许读取类工具输出凭据原文。
 	// 只能经设置或启动参数修改，MCP 工具不改它们。
 	MCPEnabled       bool `json:"mcpEnabled"`
 	MCPAllowModify   bool `json:"mcpAllowModify"`
 	MCPAllowNetwork  bool `json:"mcpAllowNetwork"`
 	MCPRevealSecrets bool `json:"mcpRevealSecrets"`
-	MCPManageAll     bool `json:"mcpManageAll"`
 	// MCPHTTPEnabled 开启桌面版在 127.0.0.1:MCPHTTPPort 上的 /mcp；headless 的 /mcp 在管理 API 上，不看这两项。
 	MCPHTTPEnabled bool `json:"mcpHttpEnabled"`
 	MCPHTTPPort    int  `json:"mcpHttpPort"`
@@ -157,7 +156,6 @@ type ConfigView struct {
 	MCPAllowModify       bool            `json:"mcpAllowModify"`
 	MCPAllowNetwork      bool            `json:"mcpAllowNetwork"`
 	MCPRevealSecrets     bool            `json:"mcpRevealSecrets"`
-	MCPManageAll         bool            `json:"mcpManageAll"`
 	MCPHTTPEnabled       bool            `json:"mcpHttpEnabled"`
 	MCPHTTPPort          int             `json:"mcpHttpPort"`
 }
@@ -201,7 +199,6 @@ func PublicConfig(c AppConfig) ConfigView {
 		MCPAllowModify:       c.MCPAllowModify,
 		MCPAllowNetwork:      c.MCPAllowNetwork,
 		MCPRevealSecrets:     c.MCPRevealSecrets,
-		MCPManageAll:         c.MCPManageAll,
 		MCPHTTPEnabled:       c.MCPHTTPEnabled,
 		MCPHTTPPort:          c.MCPHTTPPort,
 	}
@@ -624,9 +621,6 @@ func (cs *configStore) update(patch map[string]any) AppConfig {
 	}
 	if v, ok := patch["mcpRevealSecrets"].(bool); ok {
 		cs.cfg.MCPRevealSecrets = v
-	}
-	if v, ok := patch["mcpManageAll"].(bool); ok {
-		cs.cfg.MCPManageAll = v
 	}
 	if v, ok := patch["mcpHttpEnabled"].(bool); ok {
 		cs.cfg.MCPHTTPEnabled = v

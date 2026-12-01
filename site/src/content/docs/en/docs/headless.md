@@ -43,7 +43,6 @@ After startup:
 | `-mcp`                  | off         | Turn on MCP, read-only by default                  |
 | `-mcp-allow`            | empty       | Further MCP tiers, comma-separated: `modify`, `network` |
 | `-mcp-reveal-secrets`   | off         | Allow MCP to read raw credentials                  |
-| `-mcp-manage-all`       | off         | Allow MCP to manage all rules and plugins          |
 | `-mcp-relay`            | off         | Run as the MCP relay, started by an MCP client     |
 | `-v`                    | off         | Verbose logging                                    |
 | `-version`              | —           | Print the version and exit                         |

@@ -68,9 +68,9 @@ func structured[T any](t *testing.T, res *sdk.CallToolResult) T {
 
 func createRule(t *testing.T, cs *sdk.ClientSession, args map[string]any) *service.InterceptRule {
 	t.Helper()
-	text, res := call(t, cs, "create_rule", args)
+	text, res := call(t, cs, "save_rule", args)
 	if res.IsError {
-		t.Fatalf("create_rule: %s", text)
+		t.Fatalf("save_rule: %s", text)
 	}
 	return structured[ruleWriteOutput](t, res).Rule
 }
@@ -88,7 +88,7 @@ func liveFlow() *flow.Flow {
 	return f
 }
 
-// TestCreateRuleActionsTakeEffect 每种动作经 create_rule 写入后，规则引擎在真实的请求、响应阶段照参数生效。
+// TestCreateRuleActionsTakeEffect 每种动作经 save_rule 写入后，规则引擎在真实的请求、响应阶段照参数生效。
 func TestCreateRuleActionsTakeEffect(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -174,7 +174,7 @@ func TestCreateRuleActionsTakeEffect(t *testing.T) {
 	}
 }
 
-// TestCreateRuleConditions 每种条件经 create_rule 的 dryRun 在录下的会话上按预期命中或不命中。
+// TestCreateRuleConditions 每种条件经 save_rule 的 dryRun 在录下的会话上按预期命中或不命中。
 func TestCreateRuleConditions(t *testing.T) {
 	svc := newTestService(t)
 	addFlow(svc, "f1", "https://api.example.com/v1/items?q=1", withRequestHeader("Authorization", "Bearer t"), withRequestHeader("User-Agent", "curl/8"),
@@ -205,7 +205,7 @@ func TestCreateRuleConditions(t *testing.T) {
 		if c.action == "modify_status" {
 			action["statusCode"] = 500
 		}
-		_, res := call(t, cs, "create_rule", map[string]any{"name": "probe", "dryRun": true, "conditions": []any{c.cond}, "actions": []any{action}})
+		_, res := call(t, cs, "save_rule", map[string]any{"name": "probe", "dryRun": true, "conditions": []any{c.cond}, "actions": []any{action}})
 		if res.IsError {
 			t.Fatalf("%v: %v", c.cond, res.Content)
 		}
@@ -241,7 +241,7 @@ func TestCreateRuleRejectsMistakes(t *testing.T) {
 		{map[string]any{"fromSession": map[string]any{"id": "nope", "kind": "delay", "url": "https://x"}}, "url does not apply"},
 	}
 	for _, c := range cases {
-		text, res := call(t, cs, "create_rule", c.args)
+		text, res := call(t, cs, "save_rule", c.args)
 		if !res.IsError || !strings.Contains(text, c.want) {
 			t.Errorf("%v: 应报 %q，得到 %s", c.args, c.want, text)
 		}
@@ -279,32 +279,35 @@ func TestCreateRuleFromSession(t *testing.T) {
 	}
 }
 
-// TestRuleOwnership MCP 只能改动、删除自己创建的规则，打开「管理全部」后不再区分；来源随更新保留。
-func TestRuleOwnership(t *testing.T) {
+// TestSaveRuleUpdates 给出 id 时改动那条规则：省略的字段保持原值，MCP 建的与用户建的规则改动后来源都不变；
+// fromSession 与 dryRun 只用于新建。
+func TestSaveRuleUpdates(t *testing.T) {
 	svc := newTestService(t)
 	user := svc.CreateRule(&service.InterceptRule{Name: "user", Enabled: true,
 		Conditions: []service.InterceptCondition{{Type: "url_host", Operator: "equals", Value: "a.test"}},
 		Actions:    []service.InterceptAction{{Type: "block", Enabled: true, Parameters: map[string]any{}}}})
 	s := newServer(t, svc, Access{Modify: true})
 	cs := connect(t, s, "")
-	for tool, args := range map[string]map[string]any{"update_rule": {"id": user.ID, "name": "x"}, "delete_rule": {"id": user.ID}} {
-		if text, res := call(t, cs, tool, args); !res.IsError || !strings.Contains(text, "not created through MCP") {
-			t.Errorf("%s 用户的规则: %s", tool, text)
-		}
-	}
 	mine := createRule(t, cs, map[string]any{"name": "mine", "conditions": []any{onHost("b.test")}, "actions": []any{map[string]any{"type": "block"}}, "ttlMinutes": 30})
-	_, res := call(t, cs, "update_rule", map[string]any{"id": mine.ID, "enabled": false})
+	_, res := call(t, cs, "save_rule", map[string]any{"id": mine.ID, "enabled": false})
 	updated := structured[ruleWriteOutput](t, res).Rule
 	if res.IsError || updated.Enabled || updated.Name != "mine" || updated.CreatedBy != "mcp:test" || updated.ExpiresAt != mine.ExpiresAt || mine.ExpiresAt == "" {
 		t.Errorf("更新后 %+v（原 %+v）", updated, mine)
 	}
-	_, res = call(t, cs, "update_rule", map[string]any{"id": mine.ID, "ttlMinutes": 0})
+	_, res = call(t, cs, "save_rule", map[string]any{"id": mine.ID, "ttlMinutes": 0})
 	if r := structured[ruleWriteOutput](t, res).Rule; r.ExpiresAt != "" {
 		t.Errorf("ttlMinutes 0 应取消到期: %s", r.ExpiresAt)
 	}
-	s.SetAccess(Access{Modify: true, ManageAll: true})
-	if text, res := call(t, cs, "update_rule", map[string]any{"id": user.ID, "name": "renamed"}); res.IsError {
-		t.Fatalf("管理全部时应允许: %s", text)
+	for _, args := range []map[string]any{
+		{"id": mine.ID, "dryRun": true},
+		{"id": mine.ID, "fromSession": map[string]any{"id": "f1", "kind": "mock"}},
+	} {
+		if text, res := call(t, cs, "save_rule", args); !res.IsError || !strings.Contains(text, "only to new rules") {
+			t.Errorf("%v: %s", args, text)
+		}
+	}
+	if text, res := call(t, cs, "save_rule", map[string]any{"id": user.ID, "name": "renamed"}); res.IsError {
+		t.Fatalf("改用户的规则: %s", text)
 	}
 	if r, _ := svc.AgentRule(user.ID); r.Name != "renamed" || r.CreatedBy != "" {
 		t.Errorf("用户的规则 %+v", r)
@@ -315,6 +318,9 @@ func TestRuleOwnership(t *testing.T) {
 	}
 	if text, res := call(t, cs, "delete_rule", map[string]any{"id": user.ID}); !res.IsError || !strings.Contains(text, "not found") {
 		t.Errorf("再删一次: %s", text)
+	}
+	if text, res := call(t, cs, "save_rule", map[string]any{"id": "missing", "name": "x"}); !res.IsError || !strings.Contains(text, "list_rules") {
+		t.Errorf("不存在的规则: %s", text)
 	}
 }
 
@@ -415,9 +421,9 @@ func TestAuditRecordsCalls(t *testing.T) {
 	mustCall(t, cs, "list_rules", nil)
 	rule := createRule(t, cs, map[string]any{"name": "auth", "conditions": []any{onHost("a.test")},
 		"actions": []any{map[string]any{"type": "modify_headers", "set": map[string]any{"Authorization": "Bearer s3cret-token"}}}})
-	call(t, cs, "update_rule", map[string]any{"id": "missing", "name": "x"})
+	call(t, cs, "save_rule", map[string]any{"id": "missing", "name": "x"})
 	// 动作写错时，条件里的凭据照样脱敏。
-	call(t, cs, "create_rule", map[string]any{"name": "bad", "conditions": []any{map[string]any{
+	call(t, cs, "save_rule", map[string]any{"name": "bad", "conditions": []any{map[string]any{
 		"type": "request_header", "headerName": "Authorization", "operator": "equals", "value": "Bearer s3cret-cond",
 	}}, "actions": []any{map[string]any{"type": "block", "url": "https://x"}}})
 	got := s.Activity()
@@ -432,14 +438,14 @@ func TestAuditRecordsCalls(t *testing.T) {
 		t.Fatalf("审计 %d 条，通知 %d 次: %+v", len(got), notified.Load(), got)
 	}
 	created, failed := got[1], got[0]
-	if created.Tool != "create_rule" || created.Result != AuditOK || created.Client != "test" || created.ClientVersion != "0" ||
+	if created.Tool != "save_rule" || created.Result != AuditOK || created.Client != "test" || created.ClientVersion != "0" ||
 		created.Transport != "http" || !slices.Equal(created.Objects, []string{rule.ID}) || time.Since(created.Time) > time.Minute {
 		t.Errorf("创建 %+v", created)
 	}
 	if strings.Contains(created.Args, "s3cret-token") || !strings.Contains(created.Args, "REDACTED") {
 		t.Errorf("参数应脱敏: %s", created.Args)
 	}
-	if failed.Tool != "update_rule" || failed.Result != AuditError || !strings.Contains(failed.Error, "not found") || failed.Objects != nil {
+	if failed.Tool != "save_rule" || failed.Result != AuditError || !strings.Contains(failed.Error, "not found") || failed.Objects != nil {
 		t.Errorf("失败 %+v", failed)
 	}
 }
@@ -448,13 +454,12 @@ func TestAuditRecordsCalls(t *testing.T) {
 func TestModifyToolsFollowAccess(t *testing.T) {
 	s := newServer(t, newTestService(t), Access{})
 	cs := connect(t, s, "")
-	if names := toolNames(t, cs); slices.Contains(names, "create_rule") {
+	if names := toolNames(t, cs); slices.Contains(names, "save_rule") {
 		t.Fatalf("未开启修改: %v", names)
 	}
 	s.SetAccess(Access{Modify: true})
 	names := toolNames(t, cs)
-	for _, want := range []string{"create_rule", "update_rule", "delete_rule", "create_plugin", "update_plugin", "delete_plugin",
-		"add_breakpoint", "delete_breakpoint", "resolve_breakpoint", "set_recording", "clear_sessions", "export_har"} {
+	for _, want := range []string{"save_rule", "delete_rule", "save_plugin", "delete_plugin"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("开启修改后缺少 %s: %v", want, names)
 		}
@@ -479,12 +484,12 @@ func TestWriteBackRejectsShownOnlyValues(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"update_rule", map[string]any{"id": rule.ID, "actions": header("Bearer " + placeholder)}},
-		{"update_rule", map[string]any{"id": rule.ID, "conditions": []any{map[string]any{
+		{"save_rule", map[string]any{"id": rule.ID, "actions": header("Bearer " + placeholder)}},
+		{"save_rule", map[string]any{"id": rule.ID, "conditions": []any{map[string]any{
 			"type": "request_header", "headerName": "Authorization", "operator": "equals", "value": placeholder}}}},
-		{"create_rule", map[string]any{"name": "mock", "conditions": host, "actions": []any{map[string]any{
+		{"save_rule", map[string]any{"name": "mock", "conditions": host, "actions": []any{map[string]any{
 			"type": "auto_respond", "statusCode": 200, "body": `{"a":1} … [5000 bytes in all]`}}}},
-		{"create_rule", map[string]any{"name": "mock", "conditions": host, "actions": []any{map[string]any{
+		{"save_rule", map[string]any{"name": "mock", "conditions": host, "actions": []any{map[string]any{
 			"type": "auto_respond", "statusCode": 200, "body": "[withheld: 5000 bytes of binary]"}}}},
 	} {
 		text, res := call(t, cs, c.tool, c.args)

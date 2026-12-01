@@ -149,7 +149,7 @@ func (h *Host) SetEnabled(on bool) {
 	h.srv.resumeCalls()
 	h.mount(h.handler)
 	a := h.srv.Access()
-	log.Printf("MCP 已开启：修改档 %s，发请求档 %s，读取凭据原文 %s，管理全部规则与插件 %s", onOffZh(a.Modify), onOffZh(a.Network), onOffZh(a.Reveal), onOffZh(a.ManageAll))
+	log.Printf("MCP 已开启：修改档 %s，发请求档 %s，读取凭据原文 %s", onOffZh(a.Modify), onOffZh(a.Network), onOffZh(a.Reveal))
 	h.listenSocketLocked()
 }
 

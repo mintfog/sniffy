@@ -53,8 +53,8 @@ func TestApplyMCPState(t *testing.T) {
 	if got := h.Server().Access(); got != (mcp.Access{Network: true, Reveal: true}) || !h.Enabled() {
 		t.Fatalf("access %+v, enabled %v", got, h.Enabled())
 	}
-	ApplyMCPState(h, service.MCPState{AllowModify: true, ManageAll: true})
-	if got := h.Server().Access(); got != (mcp.Access{Modify: true, ManageAll: true}) || h.Enabled() {
+	ApplyMCPState(h, service.MCPState{AllowModify: true})
+	if got := h.Server().Access(); got != (mcp.Access{Modify: true}) || h.Enabled() {
 		t.Fatalf("access %+v, enabled %v", got, h.Enabled())
 	}
 }

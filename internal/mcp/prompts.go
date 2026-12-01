@@ -79,7 +79,7 @@ var prompts = []promptDef{
 		text: func(a map[string]string) string {
 			return "Mock the endpoint of the captured session " + quoteArg(a["session_id"]) + " with a Sniffy rule, then check that it works.\n\n" +
 				"1. Show the session with get_session so we both see the response that will be copied.\n" +
-				"2. Create the rule with create_rule using fromSession with that id and kind mock, and a ttlMinutes unless I ask for a lasting one. Ask me before changing the status or body.\n" +
+				"2. Create the rule with save_rule using fromSession with that id and kind mock, and a ttlMinutes unless I ask for a lasting one. Ask me before changing the status or body.\n" +
 				"3. Check it: send the same request with send_request, or ask me to repeat it in the app, then confirm with search_sessions using the mocked filter.\n" +
 				"4. Tell me the rule's name and how to remove it with delete_rule.\n\n" + needsChanges
 		},
@@ -95,24 +95,10 @@ var prompts = []promptDef{
 				"1. Read the plugin API reference attached below before writing any code; if it isn't attached, read get_reference with topic plugin_api.\n" +
 				"2. Find a captured session it should act on with search_sessions, or ask me to produce one.\n" +
 				"3. Run the code with test_plugin on that session and fix it until the result is right. Nothing on live traffic changes yet.\n" +
-				"4. Save it with create_plugin; it is installed disabled. Then turn it on with update_plugin and enabled true, which I'll confirm.\n" +
-				"5. Verify on new traffic with wait_for_sessions or search_sessions, and read its logs with get_plugins.\n\n" + needsChanges
+				"4. Save it with save_plugin; it is installed disabled. Then turn it on with save_plugin and enabled true, which I'll confirm.\n" +
+				"5. Verify on new traffic with search_sessions, and read its logs with get_plugins.\n\n" + needsChanges
 		},
 		reference: "plugin_api",
-	},
-	{
-		prompt: &sdk.Prompt{
-			Name: "debug_with_breakpoint", Title: "Debug with a breakpoint",
-			Description: "Pause matching requests with a temporary breakpoint, inspect or change them, and let them go.",
-			Arguments:   []*sdk.PromptArgument{{Name: "url_pattern", Description: "URL or pattern with * wildcards to pause on", Required: true}},
-		},
-		text: func(a map[string]string) string {
-			return "Pause the requests matching " + quoteArg(a["url_pattern"]) + " with a temporary Sniffy breakpoint so we can look at them.\n\n" +
-				"1. Add it with add_breakpoint; say whether it pauses the request, the response or both, and when it expires.\n" +
-				"2. Tell me to trigger the request, then wait with wait_for_breakpoint.\n" +
-				"3. Show me what was paused and suggest a change if one would help. Apply only what I agree to with resolve_breakpoint, or continue it unchanged.\n" +
-				"4. Delete the breakpoint with delete_breakpoint when we're done.\n\n" + needsChanges
-		},
 	},
 }
 

@@ -324,20 +324,16 @@ func (rs *ruleStore) toggle(id string, enabled bool) (*InterceptRule, bool) {
 }
 
 func (rs *ruleStore) delete(id string) {
-	rs.remove(id, func(*InterceptRule) error { return nil })
+	rs.remove(id)
 }
 
-// remove 在 check 通过后删除规则，返回删掉的规则；规则不存在时返回 ErrRuleNotFound。
-func (rs *ruleStore) remove(id string, check func(*InterceptRule) error) (*InterceptRule, error) {
+// remove 删除规则，返回删掉的规则；规则不存在时返回 ErrRuleNotFound。
+func (rs *ruleStore) remove(id string) (*InterceptRule, error) {
 	rs.mu.Lock()
 	r, ok := rs.items[id]
 	if !ok || r.expired(time.Now()) {
 		rs.mu.Unlock()
 		return nil, ErrRuleNotFound
-	}
-	if err := check(r); err != nil {
-		rs.mu.Unlock()
-		return nil, err
 	}
 	delete(rs.items, id)
 	for i, oid := range rs.order {

@@ -227,7 +227,7 @@ func TestSendRequestNeedsNetworkAccess(t *testing.T) {
 		t.Fatalf("只开修改档: %v", names)
 	}
 	s.SetAccess(Access{Network: true})
-	if names := toolNames(t, cs); !slices.Contains(names, "send_request") || slices.Contains(names, "create_rule") {
+	if names := toolNames(t, cs); !slices.Contains(names, "send_request") || slices.Contains(names, "save_rule") {
 		t.Errorf("只开发请求档: %v", names)
 	}
 }

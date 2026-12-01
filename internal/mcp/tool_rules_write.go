@@ -198,29 +198,18 @@ type fromSessionInput struct {
 	HeaderValue string         `json:"headerValue,omitempty" jsonschema:"setReqHeader: its value"`
 }
 
-type createRuleInput struct {
-	Name        string            `json:"name,omitempty" jsonschema:"required unless fromSession is given"`
-	Description string            `json:"description,omitempty"`
-	Enabled     *bool             `json:"enabled,omitempty" jsonschema:"default true"`
+type saveRuleInput struct {
+	ID          string            `json:"id,omitempty" jsonschema:"rule to change; leave out to create a new rule"`
+	Name        *string           `json:"name,omitempty" jsonschema:"required for a new rule unless fromSession is given"`
+	Description *string           `json:"description,omitempty"`
+	Enabled     *bool             `json:"enabled,omitempty" jsonschema:"a new rule is enabled by default"`
 	Logic       string            `json:"logic,omitempty" jsonschema:"how conditions combine, default and"`
-	Conditions  []conditionInput  `json:"conditions,omitempty"`
-	Actions     []actionInput     `json:"actions,omitempty"`
-	Priority    *int              `json:"priority,omitempty" jsonschema:"evaluation order, lower first; by default the rule goes before every existing rule"`
-	TTLMinutes  int               `json:"ttlMinutes,omitempty" jsonschema:"delete the rule automatically after this many minutes, at most 10080; the deadline survives a Sniffy restart"`
-	DryRun      bool              `json:"dryRun,omitempty" jsonschema:"only report which stored sessions the rule would match; nothing is created"`
-	FromSession *fromSessionInput `json:"fromSession,omitempty" jsonschema:"build the rule from a captured session instead of conditions and actions"`
-}
-
-type updateRuleInput struct {
-	ID          string           `json:"id"`
-	Name        *string          `json:"name,omitempty"`
-	Description *string          `json:"description,omitempty"`
-	Enabled     *bool            `json:"enabled,omitempty"`
-	Logic       string           `json:"logic,omitempty"`
-	Conditions  []conditionInput `json:"conditions,omitempty" jsonschema:"replace all conditions"`
-	Actions     []actionInput    `json:"actions,omitempty" jsonschema:"replace all actions"`
-	Priority    *int             `json:"priority,omitempty"`
-	TTLMinutes  *int             `json:"ttlMinutes,omitempty" jsonschema:"set a new expiry this many minutes from now, at most 10080; 0 removes the expiry"`
+	Conditions  []conditionInput  `json:"conditions,omitempty" jsonschema:"when changing a rule, replaces all its conditions"`
+	Actions     []actionInput     `json:"actions,omitempty" jsonschema:"when changing a rule, replaces all its actions"`
+	Priority    *int              `json:"priority,omitempty" jsonschema:"evaluation order, lower first; a new rule goes before every existing rule by default"`
+	TTLMinutes  *int              `json:"ttlMinutes,omitempty" jsonschema:"delete the rule automatically this many minutes from now, at most 10080; the deadline survives a Sniffy restart, and 0 removes it from an existing rule"`
+	DryRun      bool              `json:"dryRun,omitempty" jsonschema:"new rules only: report which stored sessions the rule would match without creating it"`
+	FromSession *fromSessionInput `json:"fromSession,omitempty" jsonschema:"new rules only: build the rule from a captured session instead of conditions and actions"`
 }
 
 type deleteRuleInput struct {
@@ -235,39 +224,24 @@ type ruleWriteOutput struct {
 	Deleted bool                   `json:"deleted,omitempty"`
 }
 
-const ruleSyntax = "Conditions: type (url, url_host, url_path, url_query, method, scheme, request_header, user_agent, content_type, response_status, response_header), " +
-	"operator, value; request_header and response_header need headerName; numeric operators need numbers. " +
-	"Actions and their fields: block (statusCode, message), auto_respond (statusCode, headers, body, contentType), redirect (url), modify_url (pattern, replacement), " +
-	"modify_method (method), modify_headers (set, remove), modify_body (pattern, replacement), replace_body (body, contentType), delay (milliseconds), " +
-	"and for responses modify_status (statusCode), modify_response_headers (set, remove), modify_response_body (pattern, replacement). " +
-	"block and auto_respond answer without contacting the server."
-
-var createRuleTool = &sdk.Tool{
-	Name:  "create_rule",
-	Title: "Create an intercept rule",
+var saveRuleTool = &sdk.Tool{
+	Name:  "save_rule",
+	Title: "Create or change an intercept rule",
 	Description: "Create a Sniffy rule that rewrites matching traffic: mock or block requests, redirect them, add delay, or change headers, bodies, methods and statuses. " +
-		ruleSyntax + " Alternatively fromSession builds the rule from a captured session (kind mock, block, delay, redirect or setReqHeader), with overrides such as jsonSet to change a field of the mocked body. " +
-		"dryRun shows which stored sessions it would match without creating it. Rules are saved like rules made in Sniffy, marked as created through MCP, and take effect at once; " +
-		"ttlMinutes makes a temporary rule, useful for fault injection. The result includes how many stored sessions the rule matches.",
-	InputSchema: createRuleSchema(),
-	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)},
-}
-
-var updateRuleTool = &sdk.Tool{
-	Name:  "update_rule",
-	Title: "Update an intercept rule",
-	Description: "Change a rule that was created through MCP: rename it, enable or disable it, replace its conditions or actions, change its priority or expiry. " +
-		"Fields left out keep their values. Conditions and actions are replaced as a whole, and values that list_rules shows redacted, withheld or cut can't be written back, so give them in full. " +
-		ruleSyntax + " Rules the user made in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins.",
-	InputSchema: updateRuleSchema(),
-	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
+		"block and auto_respond answer without contacting the server. The schema says which action takes which field; get_reference with topic rules explains what each condition and action does. " +
+		"Instead of conditions and actions, fromSession builds a new rule from a captured session, with overrides such as jsonSet to change a field of the mocked body, " +
+		"and dryRun shows which stored sessions a new rule would match without creating it. New rules are saved like rules made in Sniffy, marked as created through MCP; " +
+		"ttlMinutes makes a temporary rule, useful for fault injection. " +
+		"Given an id, it changes that rule instead: fields left out keep their values, conditions and actions are replaced as a whole, and values that list_rules shows redacted, withheld or cut can't be written back. " +
+		"Changes take effect on live traffic at once; for a new rule the result also says how many stored sessions it matches.",
+	InputSchema: saveRuleSchema(),
+	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
 }
 
 var deleteRuleTool = &sdk.Tool{
-	Name:  "delete_rule",
-	Title: "Delete an intercept rule",
-	Description: "Delete a rule that was created through MCP. The user is asked to confirm when the client supports it. " +
-		"Rules the user made in Sniffy are read-only unless the user allowed MCP to manage all rules and plugins.",
+	Name:        "delete_rule",
+	Title:       "Delete an intercept rule",
+	Description: "Delete a rule. The user is asked to confirm when the client supports it.",
 	InputSchema: mustSchema[deleteRuleInput](),
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
 }
@@ -283,8 +257,8 @@ func setRuleSchema(sch *jsonschema.Schema) {
 	action.Properties["milliseconds"].Maximum = new(60000.0)
 }
 
-func createRuleSchema() *jsonschema.Schema {
-	sch := mustSchema[createRuleInput]()
+func saveRuleSchema() *jsonschema.Schema {
+	sch := mustSchema[saveRuleInput]()
 	setRuleSchema(sch)
 	from := sch.Properties["fromSession"]
 	setEnum(from, "kind", service.FlowRuleMock, service.FlowRuleBlock, service.FlowRuleDelay, service.FlowRuleRedirect, service.FlowRuleSetReqHeader)
@@ -293,35 +267,48 @@ func createRuleSchema() *jsonschema.Schema {
 	return sch
 }
 
-func updateRuleSchema() *jsonschema.Schema {
-	sch := mustSchema[updateRuleInput]()
-	setRuleSchema(sch)
-	sch.Properties["ttlMinutes"].Minimum = new(0.0)
-	sch.Properties["ttlMinutes"].Maximum = new(float64(maxRuleTTLMinutes))
-	return sch
-}
-
 // logicOperator 把 and / or 换成规则里的写法，空串表示取默认的 AND。
 func logicOperator(logic string) string { return strings.ToUpper(logic) }
 
-func (in createRuleInput) rule() (*service.InterceptRule, error) {
+func (in saveRuleInput) rule() (*service.InterceptRule, error) {
 	actions, err := toActions(in.Actions)
 	if err != nil {
 		return nil, err
 	}
 	r := &service.InterceptRule{
-		Name: in.Name, Description: in.Description, Enabled: in.Enabled == nil || *in.Enabled,
-		LogicOperator: logicOperator(in.Logic), Conditions: toConditions(in.Conditions), Actions: actions,
+		Enabled: in.Enabled == nil || *in.Enabled, LogicOperator: logicOperator(in.Logic),
+		Conditions: toConditions(in.Conditions), Actions: actions,
 	}
-	if in.Priority != nil {
-		r.Priority = *in.Priority
-	}
+	setIf(&r.Name, in.Name)
+	setIf(&r.Description, in.Description)
+	setIf(&r.Priority, in.Priority)
 	return r, nil
 }
 
-func (in createRuleInput) auditSummary(r *service.AgentRedactor) string {
+// ttl 是写入的到期时长，语义同 service.AgentRuleWrite.TTL：没给时不改到期时刻，0 取消到期。
+func (in saveRuleInput) ttl() time.Duration {
+	switch {
+	case in.TTLMinutes == nil:
+		return 0
+	case *in.TTLMinutes == 0:
+		return -1
+	}
+	return time.Duration(*in.TTLMinutes) * time.Minute
+}
+
+func setIf[T any](dst *T, v *T) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+func (in saveRuleInput) auditSummary(r *service.AgentRedactor) string {
 	if in.FromSession != nil {
-		b, _ := json.Marshal(map[string]any{"fromSession": in.FromSession.ID, "kind": in.FromSession.Kind, "dryRun": in.DryRun, "ttlMinutes": in.TTLMinutes})
+		m := map[string]any{"fromSession": in.FromSession.ID, "kind": in.FromSession.Kind, "dryRun": in.DryRun}
+		if in.TTLMinutes != nil {
+			m["ttlMinutes"] = *in.TTLMinutes
+		}
+		b, _ := json.Marshal(m)
 		return string(b)
 	}
 	extra := map[string]any{}
@@ -329,28 +316,13 @@ func (in createRuleInput) auditSummary(r *service.AgentRedactor) string {
 	if err != nil {
 		extra["actions"] = "invalid"
 	}
-	rule := &service.InterceptRule{Name: in.Name, Conditions: toConditions(in.Conditions), Actions: actions}
-	if in.DryRun {
-		extra["dryRun"] = true
-	}
-	if in.TTLMinutes != 0 {
-		extra["ttlMinutes"] = in.TTLMinutes
-	}
-	return ruleSummary(rule, r, extra)
-}
-
-func (in updateRuleInput) auditSummary(r *service.AgentRedactor) string {
-	extra := map[string]any{}
-	actions, err := toActions(in.Actions)
-	if err != nil {
-		extra["actions"] = "invalid"
-	}
 	rule := &service.InterceptRule{ID: in.ID, Conditions: toConditions(in.Conditions), Actions: actions}
-	if in.Name != nil {
-		rule.Name = *in.Name
-	}
+	setIf(&rule.Name, in.Name)
 	if in.Enabled != nil {
 		extra["enabled"] = *in.Enabled
+	}
+	if in.DryRun {
+		extra["dryRun"] = true
 	}
 	if in.TTLMinutes != nil {
 		extra["ttlMinutes"] = *in.TTLMinutes
@@ -372,10 +344,17 @@ func ruleSummary(rule *service.InterceptRule, r *service.AgentRedactor, extra ma
 	return string(b)
 }
 
-func (s *Server) createRule(ctx context.Context, req *sdk.CallToolRequest, in createRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
+func (s *Server) saveRule(ctx context.Context, req *sdk.CallToolRequest, in saveRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
 	if err := checkWriteBack("the rule", in.Conditions, in.Actions, in.FromSession); err != nil {
 		return nil, ruleWriteOutput{}, err
 	}
+	if in.ID != "" {
+		return s.updateRule(ctx, in)
+	}
+	return s.createRule(ctx, req, in)
+}
+
+func (s *Server) createRule(ctx context.Context, req *sdk.CallToolRequest, in saveRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
 	rule, err := s.buildRule(in)
 	if err != nil {
 		return nil, ruleWriteOutput{}, err
@@ -387,7 +366,7 @@ func (s *Server) createRule(ctx context.Context, req *sdk.CallToolRequest, in cr
 	if in.DryRun {
 		return nil, ruleWriteOutput{Rule: s.shownRule(rule), DryRun: true, Preview: &preview}, nil
 	}
-	w := service.AgentRuleWrite{CreatedBy: createdBy(req), TTL: time.Duration(in.TTLMinutes) * time.Minute, First: in.Priority == nil}
+	w := service.AgentRuleWrite{CreatedBy: createdBy(req), TTL: in.ttl(), First: in.Priority == nil}
 	created, err := s.svc.CreateAgentRule(rule, w)
 	if err != nil {
 		return nil, ruleWriteOutput{}, err
@@ -396,52 +375,43 @@ func (s *Server) createRule(ctx context.Context, req *sdk.CallToolRequest, in cr
 	return nil, ruleWriteOutput{Rule: s.shownRule(created), Preview: &preview}, nil
 }
 
-// buildRule 按参数或会话生成待写入的规则。
-func (s *Server) buildRule(in createRuleInput) (*service.InterceptRule, error) {
+// buildRule 按参数或会话生成待新建的规则。
+func (s *Server) buildRule(in saveRuleInput) (*service.InterceptRule, error) {
 	if in.FromSession == nil {
 		return in.rule()
 	}
 	if len(in.Conditions) > 0 || len(in.Actions) > 0 || in.Logic != "" {
-		return nil, errors.New("give either fromSession or conditions and actions, not both; use update_rule afterwards to add more")
+		return nil, errors.New("give either fromSession or conditions and actions, not both; save_rule with the new rule's id adds more afterwards")
 	}
 	f := in.FromSession
 	o := service.FlowRuleOverrides{
 		Status: f.Status, Body: f.Body, JSONSet: f.JSONSet, DelayMs: f.DelayMs, URL: f.URL, HeaderName: f.HeaderName, HeaderValue: f.HeaderValue,
 	}
-	name := in.Name
-	if name == "" {
-		name = f.Kind + " from session " + f.ID
+	name := f.Kind + " from session " + f.ID
+	if in.Name != nil && *in.Name != "" {
+		name = *in.Name
 	}
 	rule, err := s.svc.AgentRuleFromFlow(f.ID, f.Kind, name, o)
 	if err != nil {
 		return nil, err
 	}
-	rule.Description = in.Description
+	setIf(&rule.Description, in.Description)
 	rule.Enabled = in.Enabled == nil || *in.Enabled
-	if in.Priority != nil {
-		rule.Priority = *in.Priority
-	}
+	setIf(&rule.Priority, in.Priority)
 	return rule, nil
 }
 
-func (s *Server) updateRule(ctx context.Context, req *sdk.CallToolRequest, in updateRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
-	if err := checkWriteBack("the rule", in.Conditions, in.Actions); err != nil {
-		return nil, ruleWriteOutput{}, err
+func (s *Server) updateRule(ctx context.Context, in saveRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
+	if in.FromSession != nil || in.DryRun {
+		return nil, ruleWriteOutput{}, errors.New("fromSession and dryRun apply only to new rules; leave out id to create one")
 	}
 	actions, err := toActions(in.Actions)
 	if err != nil {
 		return nil, ruleWriteOutput{}, err
 	}
-	w := service.AgentRuleWrite{ManageAll: s.Access().ManageAll}
-	if in.TTLMinutes != nil {
-		w.TTL = time.Duration(*in.TTLMinutes) * time.Minute
-		if *in.TTLMinutes == 0 {
-			w.TTL = -1
-		}
-	}
 	updated, err := s.svc.UpdateAgentRule(in.ID, func(r *service.InterceptRule) {
 		in.apply(r, actions)
-	}, w)
+	}, service.AgentRuleWrite{TTL: in.ttl()})
 	if err != nil {
 		return nil, ruleWriteOutput{}, ruleError(in.ID, err)
 	}
@@ -449,16 +419,10 @@ func (s *Server) updateRule(ctx context.Context, req *sdk.CallToolRequest, in up
 	return nil, ruleWriteOutput{Rule: s.shownRule(updated)}, nil
 }
 
-func (in updateRuleInput) apply(r *service.InterceptRule, actions []service.InterceptAction) {
-	if in.Name != nil {
-		r.Name = *in.Name
-	}
-	if in.Description != nil {
-		r.Description = *in.Description
-	}
-	if in.Enabled != nil {
-		r.Enabled = *in.Enabled
-	}
+func (in saveRuleInput) apply(r *service.InterceptRule, actions []service.InterceptAction) {
+	setIf(&r.Name, in.Name)
+	setIf(&r.Description, in.Description)
+	setIf(&r.Enabled, in.Enabled)
 	if in.Logic != "" {
 		r.LogicOperator = logicOperator(in.Logic)
 	}
@@ -468,17 +432,11 @@ func (in updateRuleInput) apply(r *service.InterceptRule, actions []service.Inte
 	if in.Actions != nil {
 		r.Actions = actions
 	}
-	if in.Priority != nil {
-		r.Priority = *in.Priority
-	}
+	setIf(&r.Priority, in.Priority)
 }
 
 func (s *Server) deleteRule(ctx context.Context, req *sdk.CallToolRequest, in deleteRuleInput) (*sdk.CallToolResult, ruleWriteOutput, error) {
-	manageAll := s.Access().ManageAll
 	rule, err := s.svc.AgentRule(in.ID)
-	if err == nil && !manageAll && !service.IsAgentSource(rule.CreatedBy) {
-		err = service.ErrRuleNotOwned
-	}
 	if err != nil {
 		return nil, ruleWriteOutput{}, ruleError(in.ID, err)
 	}
@@ -486,7 +444,7 @@ func (s *Server) deleteRule(ctx context.Context, req *sdk.CallToolRequest, in de
 	if ask != nil || err != nil {
 		return ask, ruleWriteOutput{}, err
 	}
-	deleted, err := s.svc.DeleteAgentRule(in.ID, manageAll)
+	deleted, err := s.svc.DeleteAgentRule(in.ID)
 	if err != nil {
 		return nil, ruleWriteOutput{}, ruleError(in.ID, err)
 	}

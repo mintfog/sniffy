@@ -249,7 +249,6 @@ func (l *SocketListener) track(ss *sdk.ServerSession, sess *socketSession) {
 	delete(l.sessions, ss)
 	l.mu.Unlock()
 	l.srv.peers.Delete(ss)
-	l.srv.endSession(ss)
 	log.Printf("MCP 客户端已断开（%s，进程 %d）", orUnknown(program), sess.pid)
 	l.onChange()
 }

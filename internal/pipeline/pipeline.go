@@ -221,14 +221,10 @@ func (p *Pipeline) maybePause(f *flow.Flow, phase flow.Phase, url string, decisi
 	if decision.Kind == flow.Abort {
 		return decision
 	}
-	ruleID := ""
-	if !pause {
-		var hit bool
-		if ruleID, hit = p.bp.breakFor(url, phase); !hit {
-			return decision
-		}
+	if !pause && !p.bp.ShouldBreakFor(url, phase) {
+		return decision
 	}
-	if p.bp.pause(f, phase, ruleID) {
+	if p.bp.Pause(f, phase) {
 		return flow.AbortDecision(0, "aborted at breakpoint")
 	}
 	return decision

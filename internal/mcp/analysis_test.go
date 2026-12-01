@@ -10,14 +10,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/mintfog/sniffy/ca"
-	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/flow"
 	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/plugin"
@@ -115,169 +110,8 @@ func TestAnalysisToolsOnBothEras(t *testing.T) {
 			if out := mustCall(t, cs, "test_plugin", map[string]any{"id": "f1", "plugin": "tagger"}); !strings.Contains(out, "+ X-Tag: from-settings") {
 				t.Errorf("test_plugin: %s", out)
 			}
-			done := make(chan string, 1)
-			go func() {
-				text, _ := call(t, cs, "wait_for_sessions", map[string]any{"timeoutSeconds": 10})
-				done <- text
-			}()
-			waitSubscribers(t, svc.Bus(), 1)
-			addFlow(svc, "f3", "https://api.example.com/v1/new")
-			select {
-			case out := <-done:
-				if !strings.Contains(out, `"f3"`) {
-					t.Errorf("wait_for_sessions: %s", out)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("wait_for_sessions 没有返回")
-			}
 		})
 	}
-}
-
-func waitSubscribers(t *testing.T, bus *core.EventBus, want int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for bus.Subscribers() != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("订阅数 %d，应为 %d", bus.Subscribers(), want)
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-func setWaitRescan(t *testing.T, d time.Duration) {
-	t.Helper()
-	orig := waitRescan
-	waitRescan = d
-	t.Cleanup(func() { waitRescan = orig })
-}
-
-type waitResult struct {
-	out waitOutput
-	res *sdk.CallToolResult
-	err error
-}
-
-func startWait(cs *sdk.ClientSession, ctx context.Context, args map[string]any, meta sdk.Meta) <-chan waitResult {
-	ch := make(chan waitResult, 1)
-	go func() {
-		res, err := cs.CallTool(ctx, &sdk.CallToolParams{Meta: meta, Name: "wait_for_sessions", Arguments: args})
-		var r waitResult
-		r.res, r.err = res, err
-		if err == nil {
-			b, _ := json.Marshal(res.StructuredContent)
-			_ = json.Unmarshal(b, &r.out)
-		}
-		ch <- r
-	}()
-	return ch
-}
-
-func await(t *testing.T, ch <-chan waitResult) waitResult {
-	t.Helper()
-	select {
-	case r := <-ch:
-		return r
-	case <-time.After(10 * time.Second):
-		t.Fatal("wait_for_sessions 没有返回")
-	}
-	return waitResult{}
-}
-
-// TestWaitForSessionsSubscribesOnlyWhileWaiting 只在等待期间订阅；事件提前唤醒，
-// 计数、过滤、进度通知与超时都生效。
-func TestWaitForSessionsSubscribesOnlyWhileWaiting(t *testing.T) {
-	setWaitRescan(t, time.Hour)
-	svc := newTestService(t)
-	addFlow(svc, "old", "https://api.example.com/old")
-	var mu sync.Mutex
-	var progress []float64
-	st, ct := sdk.NewInMemoryTransports()
-	if _, err := newServer(t, svc, Access{}).SDK().Connect(context.Background(), st, nil); err != nil {
-		t.Fatal(err)
-	}
-	c := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, &sdk.ClientOptions{
-		ProgressNotificationHandler: func(_ context.Context, req *sdk.ProgressNotificationClientRequest) {
-			mu.Lock()
-			progress = append(progress, req.Params.Progress)
-			mu.Unlock()
-		},
-	})
-	cs, err := c.Connect(context.Background(), ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-	if n := svc.Bus().Subscribers(); n != 0 {
-		t.Fatalf("等待前订阅数 %d", n)
-	}
-	ch := startWait(cs, context.Background(), map[string]any{
-		"count": 2, "conditions": []map[string]any{{"field": "path", "op": "contains", "value": "/want"}},
-	}, sdk.Meta{"progressToken": "p1"})
-	waitSubscribers(t, svc.Bus(), 1)
-	addFlow(svc, "skip", "https://api.example.com/other")
-	addFlow(svc, "w1", "https://api.example.com/want/1")
-	addFlow(svc, "w2", "https://api.example.com/want/2")
-	r := await(t, ch)
-	if r.err != nil || r.res.IsError || r.out.TimedOut || len(r.out.Sessions) != 2 || r.out.Sessions[0].ID != "w1" || r.out.Sessions[1].ID != "w2" {
-		t.Fatalf("结果 %+v %v", r.out, r.err)
-	}
-	waitSubscribers(t, svc.Bus(), 0)
-	// 客户端另起协程处理通知，最后一条进度可能晚于结果到达。
-	var got []float64
-	for deadline := time.Now().Add(time.Second); ; time.Sleep(5 * time.Millisecond) {
-		mu.Lock()
-		got = append([]float64(nil), progress...)
-		mu.Unlock()
-		if len(got) > 0 && got[len(got)-1] == 2 || time.Now().After(deadline) {
-			break
-		}
-	}
-	if len(got) == 0 || got[len(got)-1] != 2 {
-		t.Errorf("进度通知 %v", got)
-	}
-
-	start := time.Now()
-	r = await(t, startWait(cs, context.Background(), map[string]any{"timeoutSeconds": 1}, nil))
-	if r.err != nil || !r.out.TimedOut || len(r.out.Sessions) != 0 || time.Since(start) > 3*time.Second {
-		t.Errorf("超时 %+v %v，用时 %v", r.out, r.err, time.Since(start))
-	}
-	waitSubscribers(t, svc.Bus(), 0)
-}
-
-// TestWaitForSessionsRescanWithoutEvents 收不到事件时靠定时补扫找到新会话。
-func TestWaitForSessionsRescanWithoutEvents(t *testing.T) {
-	setWaitRescan(t, 20*time.Millisecond)
-	c, err := ca.NewInMemorySelfSignedCA()
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := service.New(c, nil, "", "")
-	svc.StartRecording()
-	cs := connect(t, newServer(t, svc, Access{}), "")
-	ch := startWait(cs, context.Background(), map[string]any{"timeoutSeconds": 10}, nil)
-	time.Sleep(50 * time.Millisecond)
-	addFlow(svc, "late", "https://api.example.com/late")
-	start := time.Now()
-	r := await(t, ch)
-	if r.err != nil || len(r.out.Sessions) != 1 || r.out.Sessions[0].ID != "late" || time.Since(start) > 2*time.Second {
-		t.Errorf("补扫 %+v %v", r.out, r.err)
-	}
-}
-
-// TestWaitForSessionsCancel 客户端取消时立即返回并退订。
-func TestWaitForSessionsCancel(t *testing.T) {
-	setWaitRescan(t, time.Hour)
-	svc := newTestService(t)
-	cs := connect(t, newServer(t, svc, Access{}), "")
-	ctx, cancel := context.WithCancel(context.Background())
-	ch := startWait(cs, ctx, map[string]any{"timeoutSeconds": 60}, nil)
-	waitSubscribers(t, svc.Bus(), 1)
-	cancel()
-	if r := await(t, ch); r.err == nil {
-		t.Errorf("取消后应返回错误: %+v", r.out)
-	}
-	waitSubscribers(t, svc.Bus(), 0)
 }
 
 // TestTestPluginSandbox 试运行不注册进线上管道、不改存储；超时与源码上限生效。

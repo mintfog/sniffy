@@ -104,7 +104,7 @@ export function McpView({ nav }: { nav: ActivityNav }) {
       </header>
 
       <div role="tabpanel" aria-label={t(`mcp.tabs.${tab}`)} className={cx('min-h-0 flex-1', tab === 'activity' ? 'flex flex-col' : 'overflow-auto')}>
-        {tab === 'overview' ? <Overview /> : tab === 'activity' ? <ActivityTab nav={nav} /> : <ToolsTab onBreakpoints={nav.onBreakpoints} />}
+        {tab === 'overview' ? <Overview /> : tab === 'activity' ? <ActivityTab nav={nav} /> : <ToolsTab />}
       </div>
 
       {checking && <SelfCheckDialog onClose={() => setChecking(false)} />}

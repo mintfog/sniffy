@@ -1988,9 +1988,7 @@
       "readAlways": "只读权限始终开启",
       "toolCount": "（{{count}} 项工具）",
       "modify": "允许修改",
-      "modifyHint": "建改删规则、插件与断点，开关录制、清空与导出会话",
-      "manageAll": "管理全部规则与插件",
-      "manageAllHint": "默认仅操作 AI 自建项，用户自建项只读",
+      "modifyHint": "建改删规则与插件，包括你自己建的",
       "network": "允许发请求",
       "networkHint": "经 Sniffy 构造或重发会话",
       "reveal": "读取凭据原文",
@@ -2016,10 +2014,6 @@
         "write_plugin": {
           "title": "编写试跑插件",
           "example": "写个插件给 /api/* 的请求加调试头，先在最近的会话上试跑确认"
-        },
-        "debug_with_breakpoint": {
-          "title": "断点调试",
-          "example": "给 api.example.com/v1/pay 加临时断点，暂停后把金额改成 1 再放行"
         }
       },
       "promptHint": "直接用自然语言描述即可；左侧是对应的提示词，客户端里通常以斜杠命令出现，如 Claude Code 的 /mcp__sniffy__analyze_failures。",
@@ -2061,7 +2055,6 @@
       "objects": "涉及对象：{{objects}}",
       "locateRule": "定位规则 {{id}}",
       "locatePlugin": "打开插件 {{id}}",
-      "locateBreakpoint": "查看断点 {{id}}",
       "locateSession": "定位会话 {{id}}",
       "sessionGone": "这条会话已不在列表里（可能已被删除或清空）。"
     },
@@ -2085,35 +2078,23 @@
         "summarize_traffic": "汇总接口，找出慢的与失败的",
         "compare_sessions": "对比两条会话的差异",
         "get_messages": "读取 WebSocket 与流式消息，还原 SSE 里的大模型回复",
-        "wait_for_sessions": "等待新的会话",
         "list_rules": "列出重写规则",
         "get_plugins": "列出或读取插件",
         "test_plugin": "在抓到的会话上试跑插件，不影响实时流量",
-        "list_breakpoints": "列出断点与暂停中的请求",
-        "wait_for_breakpoint": "等待请求在断点暂停",
-        "create_rule": "创建重写规则",
-        "update_rule": "修改重写规则",
+        "save_rule": "创建或修改重写规则",
         "delete_rule": "删除重写规则",
-        "create_plugin": "安装 JS 插件，新插件默认不启用",
-        "update_plugin": "修改或启用插件",
+        "save_plugin": "安装或修改 JS 插件，新插件默认不启用",
         "delete_plugin": "删除插件",
-        "add_breakpoint": "添加断点",
-        "delete_breakpoint": "删除断点",
-        "resolve_breakpoint": "放行、改包后放行、中止或延长暂停",
-        "set_recording": "开关录制",
-        "clear_sessions": "清空抓到的会话",
-        "export_har": "把会话导出为 HAR 文件",
         "send_request": "发出请求，或以会话为蓝本重发"
       }
     },
     "objects": {
       "title": "AI 创建的对象（{{count}}）",
-      "hint": "默认只有这些能被 AI 改动",
-      "none": "AI 助手还没有创建规则、插件或断点。",
+      "hint": "点击打开",
+      "none": "AI 助手还没有创建规则或插件。",
       "kinds": {
         "rule": "规则",
-        "plugin": "插件",
-        "breakpoint": "断点"
+        "plugin": "插件"
       },
       "by": "来自 {{client}}",
       "disabled": "未启用",

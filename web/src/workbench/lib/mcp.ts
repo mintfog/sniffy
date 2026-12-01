@@ -21,7 +21,6 @@ export type McpConfig = Pick<
   | 'mcpAllowModify'
   | 'mcpAllowNetwork'
   | 'mcpRevealSecrets'
-  | 'mcpManageAll'
   | 'mcpHttpEnabled'
   | 'mcpHttpPort'
 >
@@ -140,7 +139,6 @@ const syncPage = shared(() => {
           mcpAllowModify: c.mcpAllowModify,
           mcpAllowNetwork: c.mcpAllowNetwork,
           mcpRevealSecrets: c.mcpRevealSecrets,
-          mcpManageAll: c.mcpManageAll,
           mcpHttpEnabled: c.mcpHttpEnabled,
           mcpHttpPort: c.mcpHttpPort,
         },

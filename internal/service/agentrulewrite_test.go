@@ -133,7 +133,7 @@ func TestRulesChangedEvent(t *testing.T) {
 	expect("MCP 新建")
 }
 
-// TestUpdateAgentRuleChecks 改动不合法时不落盘；到期时长不能超过上限；归属检查在锁内做。
+// TestUpdateAgentRuleChecks 改动不合法时不落盘；到期时长不能超过上限；用户建的规则可以改与删，改后来源不变。
 func TestUpdateAgentRuleChecks(t *testing.T) {
 	svc := newTestService(t)
 	r, _ := svc.CreateAgentRule(agentRule("mine"), AgentRuleWrite{CreatedBy: "mcp:x"})
@@ -160,22 +160,21 @@ func TestUpdateAgentRuleChecks(t *testing.T) {
 		t.Error("超过上限的到期时长应报错")
 	}
 	user := svc.CreateRule(agentRule("user"))
-	if _, err := svc.UpdateAgentRule(user.ID, func(*InterceptRule) {}, AgentRuleWrite{}); !errors.Is(err, ErrRuleNotOwned) {
-		t.Errorf("err = %v", err)
+	if got, err := svc.UpdateAgentRule(user.ID, func(c *InterceptRule) { c.Enabled = false }, AgentRuleWrite{CreatedBy: "mcp:x"}); err != nil || got.Enabled || got.CreatedBy != "" {
+		t.Errorf("改用户规则: %+v, err = %v", got, err)
 	}
-	if _, err := svc.DeleteAgentRule(user.ID, false); !errors.Is(err, ErrRuleNotOwned) {
-		t.Errorf("err = %v", err)
+	if _, err := svc.DeleteAgentRule(user.ID); err != nil {
+		t.Errorf("删用户规则: err = %v", err)
 	}
-	if _, err := svc.DeleteAgentRule("missing", true); !errors.Is(err, ErrRuleNotFound) {
+	if _, err := svc.DeleteAgentRule("missing"); !errors.Is(err, ErrRuleNotFound) {
 		t.Errorf("err = %v", err)
 	}
 }
 
-// TestUpdateAgentRuleChecksOnlyEdits 管理全部规则时，用户规则里 MCP 写不出、引擎照常执行的值不妨碍模型改启停与名称；
+// TestUpdateAgentRuleChecksOnlyEdits 用户规则里 MCP 写不出、引擎照常执行的值不妨碍模型改启停与名称；
 // 模型改写的条件与动作照样按 MCP 的要求检查。
 func TestUpdateAgentRuleChecksOnlyEdits(t *testing.T) {
 	svc := newTestService(t)
-	all := AgentRuleWrite{ManageAll: true}
 	delay := func(ms float64) []InterceptAction {
 		return []InterceptAction{{Type: "delay", Parameters: map[string]any{"milliseconds": ms}}}
 	}
@@ -190,7 +189,7 @@ func TestUpdateAgentRuleChecksOnlyEdits(t *testing.T) {
 		r := agentRule("user")
 		setup(r)
 		id := svc.CreateRule(r).ID
-		updated, err := svc.UpdateAgentRule(id, func(c *InterceptRule) { c.Enabled = false }, all)
+		updated, err := svc.UpdateAgentRule(id, func(c *InterceptRule) { c.Enabled = false }, AgentRuleWrite{})
 		if err != nil || updated.Enabled {
 			t.Errorf("停用%s的用户规则: err = %v", name, err)
 		}
@@ -203,7 +202,7 @@ func TestUpdateAgentRuleChecksOnlyEdits(t *testing.T) {
 		"name is required": func(c *InterceptRule) { c.Name = " " },
 	}
 	for want, edit := range edits {
-		if _, err := svc.UpdateAgentRule(id, edit, all); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := svc.UpdateAgentRule(id, edit, AgentRuleWrite{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	}

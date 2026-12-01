@@ -144,13 +144,11 @@ export interface AppConfig {
   tunExcludeApps?: string[]
   /** MCP 总开关；关闭时 socket、本机 HTTP 端点与全部会话立即关闭。 */
   mcpEnabled?: boolean
-  /** MCP 的修改档（规则、插件、断点）与发请求档。 */
+  /** MCP 的修改档（规则、插件）与发请求档。 */
   mcpAllowModify?: boolean
   mcpAllowNetwork?: boolean
   /** 允许 AI 助手读取凭据原文。 */
   mcpRevealSecrets?: boolean
-  /** 允许 MCP 改动、删除用户自建的规则与插件；否则它们对 MCP 只读。 */
-  mcpManageAll?: boolean
   /** 桌面版在 127.0.0.1:mcpHttpPort 上的 /mcp。 */
   mcpHttpEnabled?: boolean
   mcpHttpPort?: number
@@ -427,14 +425,6 @@ export interface BreakRule {
   onRequest: boolean
   onResponse: boolean
   enabled: boolean
-  /** 命中一次就停用。 */
-  once?: boolean
-  /** 只在内存里，重启后不在；AI 助手加的临时断点都是这样。 */
-  ephemeral?: boolean
-  /** 来源，经 MCP 建的形如 mcp:Claude Code。 */
-  createdBy?: string
-  /** 到期时刻（RFC 3339），到点后删除。 */
-  expiresAt?: string
 }
 
 /** 桥接 API:每个方法对应 Go 侧 Bridge 的一个导出方法。 */

@@ -133,10 +133,9 @@ Windows 上缓存位于本地应用数据目录，不参与配置目录的漫游
 | 字段               | 类型   | 默认    | 说明                                                       |
 | ------------------ | ------ | ------- | ---------------------------------------------------------- |
 | `mcpEnabled`       | bool   | `false` | 开启 MCP，开启后只能读取                                   |
-| `mcpAllowModify`   | bool   | `false` | 允许修改：规则、插件、断点、录制开关、清空会话与导出 HAR    |
+| `mcpAllowModify`   | bool   | `false` | 允许修改：建、改、删规则与插件，包括你自己创建的           |
 | `mcpAllowNetwork`  | bool   | `false` | 允许发请求                                                 |
 | `mcpRevealSecrets` | bool   | `false` | 允许读取凭据原文                                           |
-| `mcpManageAll`     | bool   | `false` | 允许管理全部规则、插件与断点，不只是 MCP 自己创建的        |
 | `mcpHttpEnabled`   | bool   | `false` | 开启桌面版的本机 HTTP 端点；headless 忽略                  |
 | `mcpHttpPort`      | number | `8899`  | 本机 HTTP 端点的端口，范围 1–65535；headless 忽略          |
 

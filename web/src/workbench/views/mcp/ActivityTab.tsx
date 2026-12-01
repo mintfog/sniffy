@@ -15,10 +15,8 @@ const RESULT_TONE = { ok: 'ok', declined: 'warn', error: 'danger' } as const
 
 const RESULT_TEXT = { ok: 'text-fg', declined: 'text-warn', error: 'text-danger' } as const
 
-/** 修改记录里对象的去处：规则与插件开各自的窗口，断点与会话在主窗口里看。 */
+/** 修改记录里对象的去处：规则与插件开各自的窗口，会话在主窗口里看。 */
 export interface ActivityNav {
-  /** id 是要标出的断点规则，不传时只打开断点页。 */
-  onBreakpoints: (id?: string) => void
   onSession: (id: string) => void
 }
 
@@ -88,10 +86,7 @@ export function ActivityTab({ nav }: { nav: ActivityNav }) {
     if (!id || (e.result === 'ok' && e.tool.startsWith('delete_'))) return null
     if (e.tool.endsWith('_rule')) return { label: t('mcp.activity.locateRule', { id }), open: () => void openRulesWindow(id).catch(() => {}) }
     if (e.tool.endsWith('_plugin')) return { label: t('mcp.activity.locatePlugin', { id }), open: () => void openPluginsWindow(id).catch(() => {}) }
-    if (e.tool === 'add_breakpoint' || e.tool === 'delete_breakpoint')
-      return { label: t('mcp.activity.locateBreakpoint', { id }), open: () => nav.onBreakpoints(id) }
-    if (e.tool === 'resolve_breakpoint' || e.tool === 'send_request')
-      return { label: t('mcp.activity.locateSession', { id }), open: () => nav.onSession(id) }
+    if (e.tool === 'send_request') return { label: t('mcp.activity.locateSession', { id }), open: () => nav.onSession(id) }
     return null
   }
 

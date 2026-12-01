@@ -8,7 +8,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strings"
 	"testing"
@@ -112,46 +111,5 @@ func TestPluginErrorsAndRunSlot(t *testing.T) {
 		t.Error("释放后应能再次试跑")
 	} else {
 		release()
-	}
-}
-
-// TestWaitTakesHeavySlotForBodySearch 按正文等待时每次扫描都占重型名额，名额一直被占时到时限照常返回。
-func TestWaitTakesHeavySlotForBodySearch(t *testing.T) {
-	setWaitRescan(t, 20*time.Millisecond)
-	svc := newTestService(t)
-	s := newServer(t, svc, Access{})
-	cs := connect(t, s, "")
-	for range cap(s.heavy) {
-		release, _ := s.acquireHeavy(context.Background())
-		defer release()
-	}
-	start := time.Now()
-	ch := startWait(cs, context.Background(), map[string]any{
-		"timeoutSeconds": 1, "conditions": []map[string]any{{"field": "resBody", "op": "contains", "value": "needle"}},
-	}, nil)
-	waitSubscribers(t, svc.Bus(), 1)
-	addFlow(svc, "f1", "https://api.example.com/", withResponseBody("text/plain", []byte("needle")))
-	r := await(t, ch)
-	if r.err != nil || !r.out.TimedOut || len(r.out.Sessions) != 0 || time.Since(start) > 2*time.Second {
-		t.Errorf("名额被占时不扫描，到时限照常返回: %+v %v，用时 %v", r.out, r.err, time.Since(start))
-	}
-}
-
-// TestWaiterFinalScan 时限到时再扫一次，刚好在最后到达的会话也算等到。
-func TestWaiterFinalScan(t *testing.T) {
-	setWaitRescan(t, time.Hour)
-	svc := newTestService(t)
-	watch, err := svc.WatchSessions(service.QueryKindHTTP, service.SessionQuery{}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := &waiter{watch: watch, count: 1, progress: func(int) {}}
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		addFlow(svc, "late", "https://api.example.com/", withMethod(http.MethodGet))
-	}()
-	w.run(context.Background(), nil, 100*time.Millisecond)
-	if w.out.TimedOut || len(w.out.Sessions) != 1 {
-		t.Errorf("最后一次扫描等到的会话不算超时: %+v", w.out)
 	}
 }

@@ -18,20 +18,6 @@ import (
 // TestMCPSettings 显式给出的参数覆盖 config.json，没给的沿用 config.json。
 func TestMCPSettings(t *testing.T) {
 	saved := service.AppConfig{MCPEnabled: true, MCPAllowModify: true, MCPRevealSecrets: true}
-	t.Run("config.json 的管理全部", func(t *testing.T) {
-		fs := flag.NewFlagSet("sniffy", flag.ContinueOnError)
-		m := registerMCPFlags(fs)
-		_ = fs.Parse(nil)
-		if _, access := m.settings(service.AppConfig{MCPManageAll: true}); !access.ManageAll {
-			t.Errorf("应沿用 config.json: %+v", access)
-		}
-		fs = flag.NewFlagSet("sniffy", flag.ContinueOnError)
-		m = registerMCPFlags(fs)
-		_ = fs.Parse([]string{"-mcp-manage-all=false"})
-		if _, access := m.settings(service.AppConfig{MCPManageAll: true}); access.ManageAll {
-			t.Errorf("参数应覆盖 config.json: %+v", access)
-		}
-	})
 	cases := []struct {
 		name   string
 		args   []string
@@ -44,7 +30,6 @@ func TestMCPSettings(t *testing.T) {
 		{"-mcp-allow 为空时两档都关", []string{"-mcp-allow="}, true, mcp.Access{Reveal: true}},
 		{"两个档位", []string{"-mcp-allow", "modify, network"}, true, mcp.Access{Modify: true, Network: true, Reveal: true}},
 		{"参数关闭原文", []string{"-mcp-reveal-secrets=false"}, true, mcp.Access{Modify: true}},
-		{"参数开启管理全部", []string{"-mcp-manage-all"}, true, mcp.Access{Modify: true, Reveal: true, ManageAll: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

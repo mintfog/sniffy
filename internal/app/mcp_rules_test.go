@@ -74,14 +74,14 @@ func newRuleHarness(t *testing.T) *ruleHarness {
 
 func (h *ruleHarness) createRule(t *testing.T, cond, action map[string]any) {
 	t.Helper()
-	res, err := h.cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "create_rule", Arguments: map[string]any{
+	res, err := h.cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "save_rule", Arguments: map[string]any{
 		"name": "e2e", "conditions": []any{cond}, "actions": []any{action},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.IsError {
-		t.Fatalf("create_rule: %v", res.Content[0].(*sdk.TextContent).Text)
+		t.Fatalf("save_rule: %v", res.Content[0].(*sdk.TextContent).Text)
 	}
 }
 
@@ -121,7 +121,7 @@ func status(f *flow.Flow) int {
 	return f.Response.Status
 }
 
-// TestRuleActionsEndToEnd 每种动作经 create_rule 写入，构造器经管道发请求，上游收到的请求与客户端收到的响应照参数改变。
+// TestRuleActionsEndToEnd 每种动作经 save_rule 写入，构造器经管道发请求，上游收到的请求与客户端收到的响应照参数改变。
 func TestRuleActionsEndToEnd(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -208,7 +208,7 @@ func TestRuleActionsEndToEnd(t *testing.T) {
 	}
 }
 
-// TestRuleConditionsEndToEnd 每种条件类型经 create_rule 写入后，管道里的请求按条件命中或不命中。
+// TestRuleConditionsEndToEnd 每种条件类型经 save_rule 写入后，管道里的请求按条件命中或不命中。
 // hit 是带认证头的 GET /v1/items?q=1，上游答 200 并带 Server 头；miss 是 POST /missing，上游答 404。
 func TestRuleConditionsEndToEnd(t *testing.T) {
 	cases := []struct {

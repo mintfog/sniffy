@@ -402,44 +402,6 @@ func TestRedactedCopyCoversEveryCredential(t *testing.T) {
 	}
 }
 
-func TestWatchSessionsSeesOnlyNewFinished(t *testing.T) {
-	s := newTestService(t)
-	putCompleted(s, "old", time.Now())
-	w, err := s.WatchSessions(QueryKindHTTP, SessionQuery{}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rows, _ := w.Poll(); len(rows) != 0 {
-		t.Fatalf("开始等待前的会话不算: %+v", rows)
-	}
-	storeFlow(s, newFlow("p1", withState(flow.StatePending)))
-	if rows, _ := w.Poll(); len(rows) != 0 {
-		t.Fatalf("默认不计进行中的会话: %+v", rows)
-	}
-	putCompleted(s, "p1", time.Now())
-	putCompleted(s, "n2", time.Now())
-	rows, _ := w.Poll()
-	if ids := []string{rowID(rows, 0), rowID(rows, 1)}; len(rows) != 2 || !slices.Equal(ids, []string{"p1", "n2"}) {
-		t.Fatalf("结束后的会话按出现顺序各算一次: %+v", rows)
-	}
-	if rows, _ := w.Poll(); len(rows) != 0 {
-		t.Fatalf("同一会话不重复计: %+v", rows)
-	}
-
-	pw, _ := s.WatchSessions(QueryKindHTTP, SessionQuery{}, true)
-	storeFlow(s, newFlow("p2", withState(flow.StatePending)))
-	if rows, _ := pw.Poll(); len(rows) != 1 || rows[0].ID != "p2" {
-		t.Fatalf("includePending 时进行中的会话也算: %+v", rows)
-	}
-}
-
-func rowID(rows []SessionRow, i int) string {
-	if i < len(rows) {
-		return rows[i].ID
-	}
-	return ""
-}
-
 // recordingHooks 记下钩子拿到的对象，并改写请求头与正文。
 type recordingHooks struct{ requests int }
 

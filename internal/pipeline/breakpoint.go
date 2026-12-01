@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net/textproto"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,10 +47,8 @@ type resumeMsg struct {
 }
 
 type paused struct {
-	flow  *flow.Flow
-	phase flow.Phase
-	// ruleID 是命中的 URL 规则，全局开关或插件要求的暂停为空。
-	ruleID string
+	flow   *flow.Flow
+	phase  flow.Phase
 	resume chan resumeMsg
 	// extend 传递续期请求；deadline 保存最新截止时刻。
 	extend chan struct{}
@@ -66,8 +63,6 @@ type BreakpointFlow struct {
 	*flow.Flow
 	// PausedUntil 是本次暂停自动失效的时刻。
 	PausedUntil time.Time `json:"pausedUntil,omitempty"`
-	// RuleID 是命中的 URL 规则，全局开关或插件要求的暂停为空。
-	RuleID string `json:"ruleId,omitempty"`
 	// Resolution 仅出现在 breakpoint_resolved 上,取值见 Resolution* 常量。
 	Resolution string `json:"resolution,omitempty"`
 	// RequestHeaders / ResponseHeaders 按线上顺序与大小写导出头部。
@@ -80,10 +75,10 @@ type BreakpointFlow struct {
 }
 
 // newBreakpointFlow 按暂停中的 flow 做一份对外快照。
-func newBreakpointFlow(p *paused, deadline time.Time) *BreakpointFlow {
-	snap := p.flow.Clone()
-	snap.PausedAt = p.phase
-	out := &BreakpointFlow{Flow: snap, PausedUntil: deadline, RuleID: p.ruleID}
+func newBreakpointFlow(f *flow.Flow, phase flow.Phase, deadline time.Time) *BreakpointFlow {
+	snap := f.Clone()
+	snap.PausedAt = phase
+	out := &BreakpointFlow{Flow: snap, PausedUntil: deadline}
 	if snap.Request != nil {
 		out.RequestHeaders = withHostRow(flow.OrderedRequestHeaders(snap.Request), snap.Request.Host)
 		out.RequestHeadersB64 = flow.HeaderPairValuesB64(out.RequestHeaders)
@@ -124,21 +119,11 @@ type BreakRule struct {
 	OnRequest  bool   `json:"onRequest"`
 	OnResponse bool   `json:"onResponse"`
 	Enabled    bool   `json:"enabled"`
-	// Once 的规则命中一次就停用。
-	Once bool `json:"once,omitempty"`
-	// Ephemeral 的规则只在内存里，不进持久化快照。
-	Ephemeral bool `json:"ephemeral,omitempty"`
-	// CreatedBy 是规则的来源，经 MCP 建的形如 mcp:Claude Code，界面建的为空。
-	CreatedBy string `json:"createdBy,omitempty"`
-	// ExpiresAt 不为零时，规则到点后不再命中，随后删除。
-	ExpiresAt time.Time `json:"expiresAt,omitzero"`
 
 	// 通配模式的编译缓存，持有 BreakpointManager.mu 时读写。
 	// reSrc 保存编译时模式串，用于检测 URL 更新后的缓存失效。
 	reSrc string
 	re    *regexp.Regexp
-	// expiry 是临时规则到期删除的计时器，提前删除时停掉。
-	expiry *time.Timer
 }
 
 // BreakpointManager 管理被断点暂停、等待 UI 放行的 flow。
@@ -208,74 +193,28 @@ func (b *BreakpointManager) ShouldBreak(phase flow.Phase) bool {
 }
 
 // ShouldBreakFor 返回给定 URL/阶段是否应触发断点:全局开关命中,
-// 或任一启用的 URL 规则匹配该 URL 且覆盖该阶段。命中 once 规则会把它用掉。
+// 或任一启用的 URL 规则匹配该 URL 且覆盖该阶段。
 func (b *BreakpointManager) ShouldBreakFor(url string, phase flow.Phase) bool {
-	_, hit := b.breakFor(url, phase)
-	return hit
-}
-
-// breakFor 同 ShouldBreakFor，另外返回命中的规则 ID（全局开关命中时为空）。
-// 命中 once 规则时在同一把锁里停用它，两个请求同时命中也只暂停一个。
-// once 只有临时规则会带，停用不落盘。
-func (b *BreakpointManager) breakFor(url string, phase flow.Phase) (ruleID string, hit bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.globalForLocked(phase) {
-		return "", true
+		return true
 	}
-	r := b.matchLocked(url, phase)
-	if r == nil {
-		return "", false
-	}
-	if r.Once {
-		r.Enabled = false
-	}
-	return r.ID, true
-}
-
-// restoreOnce 重新启用被 breakFor 用掉、却没能暂停 flow 的 once 规则。
-func (b *BreakpointManager) restoreOnce(id string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, r := range b.rules {
-		if r.ID == id && r.Once {
-			r.Enabled = true
-			return
-		}
-	}
-}
-
-// matchLocked 返回第一条命中的启用规则，调用方需持有 mu。过期的规则在删除前就不再命中。
-func (b *BreakpointManager) matchLocked(url string, phase flow.Phase) *BreakRule {
-	var now time.Time
-	for _, r := range b.rules {
-		if !r.Enabled || !r.covers(phase) {
+		if !r.Enabled {
 			continue
 		}
-		if !r.ExpiresAt.IsZero() {
-			// 只有带到期时刻的规则才取时间，普通规则的热路径上没有这次调用。
-			if now.IsZero() {
-				now = time.Now()
-			}
-			if !now.Before(r.ExpiresAt) {
-				continue
-			}
+		if phase == flow.PhaseRequest && !r.OnRequest {
+			continue
+		}
+		if phase == flow.PhaseResponse && !r.OnResponse {
+			continue
 		}
 		if r.matchesLocked(url) {
-			return r
+			return true
 		}
 	}
-	return nil
-}
-
-func (r *BreakRule) covers(phase flow.Phase) bool {
-	switch phase {
-	case flow.PhaseRequest:
-		return r.OnRequest
-	case flow.PhaseResponse:
-		return r.OnResponse
-	}
-	return true
+	return false
 }
 
 func (b *BreakpointManager) globalForLocked(phase flow.Phase) bool {
@@ -313,9 +252,6 @@ func (b *BreakpointManager) rulesSnapshotLocked() ([]*BreakRule, uint64) {
 	b.ruleVer++
 	out := make([]*BreakRule, 0, len(b.rules))
 	for _, r := range b.rules {
-		if r.Ephemeral {
-			continue
-		}
 		cp := *r
 		// 快照持久化规则字段，正则缓存作为运行期状态重新构建。
 		cp.reSrc, cp.re = "", nil
@@ -350,19 +286,6 @@ func (b *BreakpointManager) ListRules() []*BreakRule {
 		out = append(out, &cp)
 	}
 	return out
-}
-
-// RuleByID 返回指定规则的副本。
-func (b *BreakpointManager) RuleByID(id string) (*BreakRule, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, r := range b.rules {
-		if r.ID == id {
-			cp := *r
-			return &cp, true
-		}
-	}
-	return nil, false
 }
 
 // AddRule 新增一条 URL 断点规则并返回它(含生成的 ID)。
@@ -404,46 +327,6 @@ func (b *BreakpointManager) addRule(url, match string, onReq, onResp, enabled bo
 
 	b.flush(snapshot, ver)
 	return &cp
-}
-
-// TempRule 是只在内存里、到点删除的断点规则，供 MCP 使用。
-type TempRule struct {
-	URL, Match            string
-	OnRequest, OnResponse bool
-	Once                  bool
-	CreatedBy             string
-	TTL                   time.Duration
-}
-
-// ErrInvalidTTL 表示临时断点规则没有给存活时长。
-var ErrInvalidTTL = errors.New("invalid ttl")
-
-// AddTempRule 新增一条临时规则：不落盘，TTL 到了就删除。
-func (b *BreakpointManager) AddTempRule(t TempRule) (*BreakRule, error) {
-	if t.Match != "" && t.Match != BreakMatchPath && t.Match != BreakMatchHost {
-		return nil, ErrInvalidBreakMatch
-	}
-	if t.TTL <= 0 {
-		return nil, ErrInvalidTTL
-	}
-	r := &BreakRule{
-		ID:         "bp-" + flow.NewID()[:8],
-		URL:        t.URL,
-		Match:      t.Match,
-		OnRequest:  t.OnRequest,
-		OnResponse: t.OnResponse,
-		Enabled:    true,
-		Once:       t.Once,
-		Ephemeral:  true,
-		CreatedBy:  t.CreatedBy,
-		ExpiresAt:  time.Now().Add(t.TTL),
-	}
-	b.mu.Lock()
-	b.rules = append(b.rules, r)
-	r.expiry = time.AfterFunc(t.TTL, func() { b.DeleteRule(r.ID) })
-	cp := *r
-	b.mu.Unlock()
-	return &cp, nil
 }
 
 // UpdateRule 更新指定规则的字段(空 URL 表示不改);返回是否存在。
@@ -511,22 +394,22 @@ func (b *BreakpointManager) ToggleRule(id string, enabled bool) (*BreakRule, boo
 // DeleteRule 删除一条规则，返回是否存在。
 func (b *BreakpointManager) DeleteRule(id string) bool {
 	b.mu.Lock()
-	i := slices.IndexFunc(b.rules, func(r *BreakRule) bool { return r.ID == id })
-	if i < 0 {
-		b.mu.Unlock()
+	var snapshot []*BreakRule
+	var ver uint64
+	found := false
+	for i, r := range b.rules {
+		if r.ID == id {
+			b.rules = append(b.rules[:i], b.rules[i+1:]...)
+			found = true
+			snapshot, ver = b.rulesSnapshotLocked()
+			break
+		}
+	}
+	b.mu.Unlock()
+
+	if !found {
 		return false
 	}
-	r := b.rules[i]
-	b.rules = slices.Delete(b.rules, i, i+1)
-	if r.Ephemeral {
-		b.mu.Unlock()
-		if r.expiry != nil {
-			r.expiry.Stop()
-		}
-		return true
-	}
-	snapshot, ver := b.rulesSnapshotLocked()
-	b.mu.Unlock()
 	b.flush(snapshot, ver)
 	return true
 }
@@ -607,16 +490,10 @@ func compileWildcard(pattern string) *regexp.Regexp {
 
 // Pause 暂停处理器 goroutine，将 flow 交给 UI 编辑，直到放行或超时。
 func (b *BreakpointManager) Pause(f *flow.Flow, phase flow.Phase) (abort bool) {
-	return b.pause(f, phase, "")
-}
-
-// pause 同 Pause，暂停条目与断点事件记下命中的规则 ID。
-func (b *BreakpointManager) pause(f *flow.Flow, phase flow.Phase, ruleID string) (abort bool) {
 	prevState := f.State
 	p := &paused{
 		flow:   f,
 		phase:  phase,
-		ruleID: ruleID,
 		resume: make(chan resumeMsg, 1),
 		extend: make(chan struct{}, 1),
 	}
@@ -625,11 +502,7 @@ func (b *BreakpointManager) pause(f *flow.Flow, phase flow.Phase, ruleID string)
 	b.pausedMu.Lock()
 	if len(b.paused) >= b.maxOpen {
 		b.pausedMu.Unlock()
-		// 超过上限,失败开放;没暂停成的 flow 不算用掉 once 规则。
-		if ruleID != "" {
-			b.restoreOnce(ruleID)
-		}
-		return false
+		return false // 超过上限,失败开放
 	}
 	b.pauseSeq++
 	p.seq = b.pauseSeq
@@ -644,13 +517,13 @@ func (b *BreakpointManager) pause(f *flow.Flow, phase flow.Phase, ruleID string)
 	resolution := ResolutionResumed
 	defer func() {
 		b.unpublish(f.ID)
-		resolved := newBreakpointFlow(p, time.Time{})
+		resolved := newBreakpointFlow(f, phase, time.Time{})
 		resolved.Resolution = resolution
 		b.emit(evtBreakpointResolved, resolved)
 	}()
 
 	// 发布快照，供桌面与 WebSocket 异步序列化。
-	b.emit(evtBreakpointHit, newBreakpointFlow(p, deadline))
+	b.emit(evtBreakpointHit, newBreakpointFlow(f, phase, deadline))
 
 	apply := func(msg resumeMsg) bool {
 		if msg.action == ResumeAbort {
@@ -794,7 +667,7 @@ func (b *BreakpointManager) Extend(id string) (time.Time, bool) {
 	p.deadline = time.Now().Add(timeout)
 	deadline := p.deadline
 	// 在锁内生成快照，保证暂停状态与截止时刻一致。
-	snap := newBreakpointFlow(p, deadline)
+	snap := newBreakpointFlow(p.flow, p.phase, deadline)
 	b.pausedMu.Unlock()
 
 	select {
@@ -836,7 +709,7 @@ func (b *BreakpointManager) List() []*BreakpointFlow {
 	}
 	entries := make([]entry, 0, len(b.paused))
 	for _, p := range b.paused {
-		entries = append(entries, entry{seq: p.seq, item: newBreakpointFlow(p, p.deadline)})
+		entries = append(entries, entry{seq: p.seq, item: newBreakpointFlow(p.flow, p.phase, p.deadline)})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].seq < entries[j].seq })
 	out := make([]*BreakpointFlow, 0, len(entries))

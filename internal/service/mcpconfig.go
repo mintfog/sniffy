@@ -17,9 +17,9 @@ const DefaultMCPHTTPPort = 8899
 
 // MCPState 是运行中的 MCP 开关与档位，以及桌面版本机 HTTP 端点的开关与端口。
 type MCPState struct {
-	Enabled, AllowModify, AllowNetwork, RevealSecrets, ManageAll bool
-	HTTPEnabled                                                  bool
-	HTTPPort                                                     int
+	Enabled, AllowModify, AllowNetwork, RevealSecrets bool
+	HTTPEnabled                                       bool
+	HTTPPort                                          int
 }
 
 // MCPStateEvent 是 mcp_state 事件的内容：接入状态变了，界面按修订号重新查询。
@@ -80,7 +80,6 @@ func (s *Service) mergeMCPPatchLocked(patch map[string]any) *mcpChange {
 		"mcpAllowModify":   &st.AllowModify,
 		"mcpAllowNetwork":  &st.AllowNetwork,
 		"mcpRevealSecrets": &st.RevealSecrets,
-		"mcpManageAll":     &st.ManageAll,
 	} {
 		if v, ok := patch[key].(bool); ok {
 			*dst, changed = v, true

@@ -190,20 +190,24 @@ func TestSendRequestAvoidsOwnPorts(t *testing.T) {
 	h.received(t)
 }
 
-// TestSendRequestReturnsAtBreakpoint 请求在断点处暂停时立刻返回暂停的 flow，不等到超时；放行后上游照常收到。
+// TestSendRequestReturnsAtBreakpoint 请求被用户设的断点暂停时立刻返回暂停的 flow，不等到超时；get_status 报出暂停中的请求，
+// 用户在 Sniffy 里放行后上游照常收到。
 func TestSendRequestReturnsAtBreakpoint(t *testing.T) {
 	h := newSendHarness(t, nil)
-	if text, isErr := callTool(t, h.cs, "add_breakpoint", map[string]any{"url": h.upstream.URL + "/held"}); isErr {
-		t.Fatalf("add_breakpoint: %s", text)
-	}
+	bp := h.app.Pipeline.Breakpoints()
+	bp.AddRule(h.upstream.URL+"/held", true, false)
 	start := time.Now()
 	text, isErr := callTool(t, h.cs, "send_request", map[string]any{"url": h.upstream.URL + "/held", "timeoutSeconds": 30})
-	if isErr || !strings.Contains(text, "a breakpoint paused it") || time.Since(start) > 10*time.Second {
+	if isErr || !strings.Contains(text, "a breakpoint in Sniffy paused it before its request was sent") ||
+		!strings.Contains(text, "continue or abort it in Sniffy") || time.Since(start) > 10*time.Second {
 		t.Fatalf("用时 %s: %s", time.Since(start), text)
 	}
-	id := strings.Fields(strings.SplitN(text, "Paused flow ", 2)[1])[0]
-	if text, isErr := callTool(t, h.cs, "resolve_breakpoint", map[string]any{"id": id, "action": "continue"}); isErr {
-		t.Fatalf("resolve_breakpoint: %s", text)
+	if status, _ := callTool(t, h.cs, "get_status", nil); !strings.Contains(status, "breakpoints: 1 enabled breakpoint rule, 1 request paused now") {
+		t.Errorf("get_status:\n%s", status)
+	}
+	id := strings.TrimSuffix(strings.Fields(strings.SplitN(text, "Sent as session ", 2)[1])[0], ";")
+	if err := bp.Resume(id, nil); err != nil {
+		t.Fatalf("放行 %s: %v", id, err)
 	}
 	if got := h.received(t); got.path != "/held" {
 		t.Errorf("上游收到 %+v", got)

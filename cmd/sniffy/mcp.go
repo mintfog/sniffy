@@ -23,23 +23,20 @@ type mcpFlags struct {
 	enabled *bool
 	allow   *mcpTiers
 	reveal  *bool
-	// manageAll 允许 MCP 改动、删除不是它创建的规则与插件。
-	manageAll *bool
 	// relay 让本程序充当 stdio 中继，headless 不另带 sniffy-mcp。
 	relay *bool
 }
 
 func registerMCPFlags(fs *flag.FlagSet) *mcpFlags {
 	m := &mcpFlags{
-		fs:        fs,
-		enabled:   fs.Bool("mcp", false, "开启 MCP（本机 socket 与管理 API 上的 /mcp），默认只开放读取"),
-		allow:     &mcpTiers{},
-		reveal:    fs.Bool("mcp-reveal-secrets", false, "允许 MCP 的读取类工具输出凭据原文"),
-		manageAll: fs.Bool("mcp-manage-all", false, "允许 MCP 改动、删除不是它创建的规则与插件（默认只能管理它自己创建的）"),
+		fs:      fs,
+		enabled: fs.Bool("mcp", false, "开启 MCP（本机 socket 与管理 API 上的 /mcp），默认只开放读取"),
+		allow:   &mcpTiers{},
+		reveal:  fs.Bool("mcp-reveal-secrets", false, "允许 MCP 的读取类工具输出凭据原文"),
 		relay: fs.Bool("mcp-relay", false, "作为 MCP 的 stdio 中继运行，连接本机正在运行的 sniffy；由 MCP 客户端拉起，"+
 			"socket 路径可用环境变量 "+socketpath.EnvVar+" 覆盖"),
 	}
-	fs.Var(m.allow, "mcp-allow", "MCP 另外开放的档位，逗号分隔：modify（规则、插件、断点）、network（发请求）")
+	fs.Var(m.allow, "mcp-allow", "MCP 另外开放的档位，逗号分隔：modify（规则、插件）、network（发请求）")
 	return m
 }
 
@@ -52,8 +49,6 @@ func (m *mcpFlags) settings(saved service.AppConfig) (bool, mcp.Access) {
 			on = *m.enabled
 		case "mcp-reveal-secrets":
 			access.Reveal = *m.reveal
-		case "mcp-manage-all":
-			access.ManageAll = *m.manageAll
 		case "mcp-allow":
 			access.Modify, access.Network = m.allow.modify, m.allow.network
 		}
@@ -99,7 +94,7 @@ func startMCP(application *app.App, apiServer *api.Server, on bool, access mcp.A
 		Socket: path, SocketErr: err, Mount: apiServer.SetMCPHandler, OnChange: application.Service.NotifyMCPState,
 	})
 	host.SetEnabled(on)
-	initial := service.MCPState{Enabled: on, AllowModify: access.Modify, AllowNetwork: access.Network, RevealSecrets: access.Reveal, ManageAll: access.ManageAll}
+	initial := service.MCPState{Enabled: on, AllowModify: access.Modify, AllowNetwork: access.Network, RevealSecrets: access.Reveal}
 	application.Service.SetMCPApplier(initial, func(st service.MCPState) { app.ApplyMCPState(host, st) })
 	return host
 }

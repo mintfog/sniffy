@@ -36,12 +36,19 @@ func (s *Server) getStatus(_ context.Context, _ *sdk.CallToolRequest, _ noInput)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Sniffy %s\n", s.version)
 	fmt.Fprintf(&b, "proxy: %s (%s)\n", proxyURL, proxyState(proxy))
-	fmt.Fprintf(&b, "recording: %s\n", onOff(s.svc.IsRecording()))
+	if s.svc.IsRecording() {
+		b.WriteString("recording: on\n")
+	} else {
+		b.WriteString("recording: off; new traffic isn't recorded, except requests from send_request. The user can turn it on in Sniffy\n")
+	}
 	fmt.Fprintf(&b, "HTTPS decryption: %s; root certificate trusted by this system: %s\n", onOff(cfg.EnableHTTPS), s.caTrust())
 	fmt.Fprintf(&b, "virtual network interface (TUN): %s\n", tunState(s.svc.TunStatus()))
 	n := s.svc.SessionCounts()
 	fmt.Fprintf(&b, "sessions (each kind keeps only the newest, up to its capacity): %d of %d HTTP, %d of %d WebSocket, %d of %d stream\n",
 		n.HTTP, n.HTTPCapacity, n.WebSocket, n.WebSocketCapacity, n.Stream, n.StreamCapacity)
+	if bp := s.breakpointState(); bp != "" {
+		fmt.Fprintf(&b, "breakpoints: %s; paused requests wait until the user continues them in Sniffy or they continue on their own\n", bp)
+	}
 	a := s.Access()
 	fmt.Fprintf(&b, "MCP access: read on; modify %s; send requests %s; reveal secrets %s\n", onOff(a.Modify), onOff(a.Network), onOff(a.Reveal))
 	if cfg.ProxyAuth {
@@ -50,6 +57,45 @@ func (s *Server) getStatus(_ context.Context, _ *sdk.CallToolRequest, _ noInput)
 
 	s.writeCaptureEnv(&b, cfg, proxyURL)
 	return textResult(b.String()), nil, nil
+}
+
+// breakpointState 概括用户在 Sniffy 里设的断点：启用中的规则、全局暂停开关与此刻暂停中的请求，都没有时为空。
+// 请求迟迟不结束时，Agent 据此知道是不是被断点挡住了。
+func (s *Server) breakpointState() string {
+	if s.bp == nil {
+		return ""
+	}
+	var parts []string
+	onRequest, onResponse := s.bp.GlobalBreak()
+	switch {
+	case onRequest && onResponse:
+		parts = append(parts, "pausing every request and response")
+	case onRequest:
+		parts = append(parts, "pausing every request")
+	case onResponse:
+		parts = append(parts, "pausing every response")
+	}
+	enabled := 0
+	for _, r := range s.bp.ListRules() {
+		if r.Enabled {
+			enabled++
+		}
+	}
+	if enabled > 0 {
+		parts = append(parts, plural(enabled, "enabled breakpoint rule"))
+	}
+	if n := len(s.bp.List()); n > 0 {
+		parts = append(parts, plural(n, "request")+" paused now")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// plural 写出数量与名词，数量不是 1 时名词加 s。
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // proxyState、caTrust 与 tunState 不输出状态里的原因文本，那是给界面看的中文，只按分类说明。

@@ -19,9 +19,6 @@ import (
 // ErrBreakpointNotFound 表示 flow 已完成放行、阻断或超时。
 var ErrBreakpointNotFound = errors.New("断点不存在或已解除")
 
-// ErrBodylessRelayedStatus 表示要把原样中继正文的响应改成无体状态码。
-var ErrBodylessRelayedStatus = errors.New("流式 / 透传响应的正文由上游原样中继,不能改成无体状态码")
-
 // BreakpointEdit 是 UI 放行时提交的增量编辑内容，缺省字段表示保持原值。
 // 头部使用有序键值对，正文使用 identity 文本；请求与响应对象按字段增量更新。
 type BreakpointEdit struct {
@@ -121,7 +118,7 @@ func (e *BreakpointEdit) validateAgainst(f *flow.Flow) error {
 	}
 	// 流式与透传响应的正文已按原始协议中继，状态码变更需保持有体/无体语义一致。
 	if bodylessStatus(*e.Response.Status) && relaysBodyVerbatim(f) {
-		return fmt.Errorf("%w %d", ErrBodylessRelayedStatus, *e.Response.Status)
+		return fmt.Errorf("流式 / 透传响应的正文由上游原样中继,不能改成无体状态码 %d", *e.Response.Status)
 	}
 	return nil
 }

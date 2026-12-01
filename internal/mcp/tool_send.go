@@ -13,12 +13,14 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/flow"
@@ -63,7 +65,7 @@ var sendRequestTool = &sdk.Tool{
 	Description: "Send an HTTP request through Sniffy and wait for the response, which is recorded as a new session and shown like get_session. " +
 		"Give method, url, headers and body, or resend a captured session with fromSession: its headers and body, credentials included, come from Sniffy's store " +
 		"and can be changed with setHeaders, removeHeaders, setQuery, removeQuery, url and body. Redacted values can't be written back. " +
-		"Rules, plugins and breakpoints apply unless viaPipeline is false; if a breakpoint pauses it, the paused flow is returned at once for resolve_breakpoint. " +
+		"Rules, plugins and breakpoints apply unless viaPipeline is false; if a breakpoint set in Sniffy pauses it, the paused flow is returned at once and the user continues or aborts it in Sniffy. " +
 		"An event stream is summarized when it ends; one still open at the timeout is closed and summarized with what arrived. " +
 		"Requests other than GET, HEAD and OPTIONS ask the user first when the client supports it. " +
 		"A session resent to another server always asks first, since its credentials would go there, and isn't sent when the client can't ask. " +
@@ -84,13 +86,27 @@ func sendRequestSchema() *jsonschema.Schema {
 
 // auditSummary 只记头名、查询参数名与正文长度，头值按头名脱敏。
 func (in sendRequestInput) auditSummary(r *service.AgentRedactor) string {
-	m := editSummary(r, map[string]any{"fromSession": in.FromSession, "method": in.Method, "url": r.URL(in.URL)}, in.SetHeaders, in.RemoveHeaders, in.Body)
+	m := map[string]any{"fromSession": in.FromSession, "method": in.Method, "url": r.URL(in.URL)}
+	maps.DeleteFunc(m, func(_ string, v any) bool { return v == "" })
 	if len(in.Headers) > 0 {
 		names := make([]string, len(in.Headers))
 		for i, h := range in.Headers {
 			names[i] = h.Name
 		}
 		m["headers"] = names
+	}
+	if len(in.SetHeaders) > 0 {
+		shown := make(map[string]string, len(in.SetHeaders))
+		for name, v := range in.SetHeaders {
+			shown[name] = r.Header(name, v)
+		}
+		m["setHeaders"] = shown
+	}
+	if len(in.RemoveHeaders) > 0 {
+		m["removeHeaders"] = in.RemoveHeaders
+	}
+	if in.Body != nil {
+		m["bodyBytes"] = len(*in.Body)
 	}
 	if len(in.SetQuery) > 0 {
 		m["setQuery"] = slices.Sorted(maps.Keys(in.SetQuery))
@@ -339,6 +355,9 @@ func setHost(headers [][2]string, host string) [][2]string {
 	return headers
 }
 
+// waitRescan 是等待期间的定时补扫间隔：事件总线对慢订阅者会丢事件，事件只用来提前唤醒。
+var waitRescan = 500 * time.Millisecond
+
 // awaitSent 等请求结束或在断点处暂停，暂停时返回暂停的 flow。事件与定时补扫都只是唤醒信号，见 waitRescan。
 func (s *Server) awaitSent(ctx context.Context, events <-chan core.Event, id string, timeout time.Duration) *pipeline.BreakpointFlow {
 	rescan := time.NewTicker(waitRescan)
@@ -374,12 +393,30 @@ func (s *Server) closeOpenStream(id string) bool {
 	return s.stopStream(id)
 }
 
+// drain 取走已经排队的事件，一批事件只触发一次扫描。
+func drain(events <-chan core.Event) {
+	for {
+		select {
+		case _, ok := <-events:
+			if !ok {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
 func (s *Server) pausedFlow(id string) *pipeline.BreakpointFlow {
 	if s.bp == nil {
 		return nil
 	}
-	p, _ := firstPaused(s.bp.List(), func(p *pipeline.BreakpointFlow) bool { return p.ID == id })
-	return p
+	for _, p := range s.bp.List() {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
 }
 
 func finished(st flow.FlowState) bool {
@@ -390,12 +427,12 @@ func finished(st flow.FlowState) bool {
 	return false
 }
 
-// sentText 写出发送的结果：暂停时与 wait_for_breakpoint 一样，否则是新会话的详情，流式响应另附消息。
+// sentText 写出发送的结果：暂停时是暂停的阶段与暂停中的快照，否则是新会话的详情，流式响应另附消息。
 // closed 表示超时后由 closeOpenStream 关掉了事件流。
 func (s *Server) sentText(id string, paused *pipeline.BreakpointFlow, closed bool, bodyMaxBytes int, timeout time.Duration) (string, error) {
 	opts := service.AgentDetailOptions{BodyMaxBytes: bodyMaxBytes}
 	if paused != nil {
-		return "Sent; a breakpoint paused it before it finished.\n" + renderPaused(paused, s.svc.AgentFlow(paused.Flow, opts), 0, time.Now()), nil
+		return renderPaused(paused, s.svc.AgentFlow(paused.Flow, opts)), nil
 	}
 	d, err := s.svc.AgentSession(id, opts)
 	if err != nil {
@@ -423,4 +460,122 @@ func (s *Server) sentText(id string, paused *pipeline.BreakpointFlow, closed boo
 		}
 	}
 	return b.String(), nil
+}
+
+// renderPaused 写出请求停在哪个阶段、何时自动放行，后面是与 get_session 一样的会话详情。
+func renderPaused(p *pipeline.BreakpointFlow, d *service.AgentSession) string {
+	var b strings.Builder
+	where := "before its request was sent"
+	if p.PausedAt == flow.PhaseResponse {
+		where = "after its response arrived"
+	}
+	fmt.Fprintf(&b, "Sent as session %s; a breakpoint in Sniffy paused it %s.\n", p.ID, where)
+	fmt.Fprintf(&b, "It waits for the user to continue or abort it in Sniffy, and continues unedited on its own at %s (in %s).\n\n",
+		p.PausedUntil.UTC().Format(time.RFC3339), durationWords(time.Until(p.PausedUntil)))
+	b.WriteString(renderSession(d, bodiesInFlight))
+	return b.String()
+}
+
+// durationWords 把时长写成 4m30s 这样的整秒。
+func durationWords(d time.Duration) string {
+	return max(d, 0).Round(time.Second).String()
+}
+
+// methodToken 是 RFC 9110 的 token。
+var methodToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+func checkEditURL(raw string) error {
+	if service.HasRedactedValue(raw) {
+		return errRedactedValue("url")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("url %q is not an absolute URL with a scheme and a host", truncate(raw, maxFieldChars))
+	}
+	return nil
+}
+
+func checkEditBody(body *string) (*string, error) {
+	if body == nil {
+		return nil, nil
+	}
+	if service.HasRedactedValue(*body) {
+		return nil, errRedactedValue("body")
+	}
+	if len(*body) > flow.MaxComposeBodyBytes {
+		return nil, fmt.Errorf("body is %s, more than the %s Sniffy accepts", sizeText(int64(len(*body))), sizeText(flow.MaxComposeBodyBytes))
+	}
+	return body, nil
+}
+
+func errRedactedValue(what string) error {
+	return fmt.Errorf("%s contains a redacted value, which would be sent as the placeholder text; leave the field out to keep the original", what)
+}
+
+// editHeaders 在有序头部上设置与删除，返回整份新头部；都没给时返回 nil，保持原样。
+// 设置的头替换同名的第一个位置，同名的其余几条删去，原来没有的按名称排序加在末尾。
+func editHeaders(current [][2]string, set map[string]string, remove []string) ([][2]string, error) {
+	if len(set) == 0 && len(remove) == 0 {
+		return nil, nil
+	}
+	sets := make(map[string]string, len(set))
+	for name, v := range set {
+		if err := checkHeader(name, v); err != nil {
+			return nil, err
+		}
+		if _, dup := sets[strings.ToLower(name)]; dup {
+			return nil, fmt.Errorf("setHeaders names %s twice", name)
+		}
+		sets[strings.ToLower(name)] = v
+	}
+	removes := make(map[string]bool, len(remove))
+	for _, name := range remove {
+		key := strings.ToLower(name)
+		switch {
+		case !httpguts.ValidHeaderFieldName(name):
+			return nil, fmt.Errorf("header name %q is not valid", name)
+		case key == "host":
+			return nil, errors.New("host can't be removed; change url to send the request elsewhere")
+		case hasKey(sets, key):
+			return nil, fmt.Errorf("header %s is both set and removed", name)
+		}
+		removes[key] = true
+	}
+	out := make([][2]string, 0, len(current)+len(set))
+	placed := map[string]bool{}
+	for _, kv := range current {
+		key := strings.ToLower(kv[0])
+		v, isSet := sets[key]
+		switch {
+		case removes[key] || isSet && placed[key]:
+		case isSet:
+			out = append(out, [2]string{kv[0], v})
+			placed[key] = true
+		default:
+			out = append(out, kv)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(set)) {
+		if !placed[strings.ToLower(name)] {
+			out = append(out, [2]string{name, set[name]})
+		}
+	}
+	return out, nil
+}
+
+func hasKey(m map[string]string, key string) bool {
+	_, ok := m[key]
+	return ok
+}
+
+func checkHeader(name, value string) error {
+	switch {
+	case !httpguts.ValidHeaderFieldName(name):
+		return fmt.Errorf("header name %q is not valid", name)
+	case !httpguts.ValidHeaderFieldValue(value):
+		return fmt.Errorf("the value of header %s contains characters HTTP doesn't allow, such as a line break", name)
+	case service.HasRedactedValue(value):
+		return errRedactedValue("header " + name)
+	}
+	return nil
 }

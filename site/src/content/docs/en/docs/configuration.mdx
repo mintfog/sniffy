@@ -133,10 +133,9 @@ A response with `Content-Encoding` that exceeds the cap keeps its original encod
 | Field              | Type   | Default | Meaning                                                     |
 | ------------------ | ------ | ------- | ----------------------------------------------------------- |
 | `mcpEnabled`       | bool   | `false` | Turn on MCP, read-only at first                             |
-| `mcpAllowModify`   | bool   | `false` | Allow changes: rules, plugins, breakpoints, recording, clearing sessions and HAR export |
+| `mcpAllowModify`   | bool   | `false` | Allow changes: create, change and delete rules and plugins, including your own |
 | `mcpAllowNetwork`  | bool   | `false` | Allow sending requests                                      |
 | `mcpRevealSecrets` | bool   | `false` | Allow reading raw credentials                               |
-| `mcpManageAll`     | bool   | `false` | Allow managing all rules, plugins and breakpoints, not just those MCP created |
 | `mcpHttpEnabled`   | bool   | `false` | Turn on the desktop app's local HTTP endpoint; ignored on headless |
 | `mcpHttpPort`      | number | `8899`  | Port of the local HTTP endpoint, 1–65535; ignored on headless |
 

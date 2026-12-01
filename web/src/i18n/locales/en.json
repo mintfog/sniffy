@@ -1994,9 +1994,7 @@
       "toolCount_one": " ({{count}} tool)",
       "toolCount_other": " ({{count}} tools)",
       "modify": "Allow Changes",
-      "modifyHint": "Create, change and delete rules, plugins and breakpoints; toggle recording, clear and export sessions",
-      "manageAll": "Manage All Rules & Plugins",
-      "manageAllHint": "By default only items the AI created; yours stay read-only",
+      "modifyHint": "Create, change and delete rules and plugins, including your own",
       "network": "Allow Sending Requests",
       "networkHint": "Build or resend sessions through Sniffy",
       "reveal": "Read Raw Credentials",
@@ -2022,10 +2020,6 @@
         "write_plugin": {
           "title": "Write and try a plugin",
           "example": "Write a plugin that adds a debug header to /api/* requests, and try it on recent sessions first"
-        },
-        "debug_with_breakpoint": {
-          "title": "Debug with a breakpoint",
-          "example": "Add a temporary breakpoint on api.example.com/v1/pay, change the amount to 1 when it pauses, then let it go"
         }
       },
       "promptHint": "Just describe what you want. The left column shows the matching prompt, usually offered as a slash command, such as /mcp__sniffy__analyze_failures in Claude Code.",
@@ -2067,7 +2061,6 @@
       "objects": "Objects: {{objects}}",
       "locateRule": "Show rule {{id}}",
       "locatePlugin": "Open plugin {{id}}",
-      "locateBreakpoint": "Show breakpoint {{id}}",
       "locateSession": "Show session {{id}}",
       "sessionGone": "This session is no longer in the list (it may have been deleted or cleared)."
     },
@@ -2091,35 +2084,23 @@
         "summarize_traffic": "Summarize endpoints and find slow or failing ones",
         "compare_sessions": "Compare two sessions",
         "get_messages": "Read WebSocket and stream messages, rebuilding LLM replies from SSE",
-        "wait_for_sessions": "Wait for new sessions",
         "list_rules": "List rewrite rules",
         "get_plugins": "List or read plugins",
         "test_plugin": "Try a plugin on a captured session without touching live traffic",
-        "list_breakpoints": "List breakpoints and paused requests",
-        "wait_for_breakpoint": "Wait for a request to pause at a breakpoint",
-        "create_rule": "Create a rewrite rule",
-        "update_rule": "Change a rewrite rule",
+        "save_rule": "Create or change a rewrite rule",
         "delete_rule": "Delete a rewrite rule",
-        "create_plugin": "Install a JS plugin; new plugins start disabled",
-        "update_plugin": "Change or enable a plugin",
+        "save_plugin": "Install or change a JS plugin; new plugins start disabled by default",
         "delete_plugin": "Delete a plugin",
-        "add_breakpoint": "Add a breakpoint",
-        "delete_breakpoint": "Delete a breakpoint",
-        "resolve_breakpoint": "Continue, continue edited, abort or extend a pause",
-        "set_recording": "Turn recording on or off",
-        "clear_sessions": "Clear captured sessions",
-        "export_har": "Export sessions to a HAR file",
         "send_request": "Send a request, or resend a captured session"
       }
     },
     "objects": {
       "title": "Created by AI ({{count}})",
-      "hint": "By default only these can be changed by AI",
-      "none": "AI assistants haven't created any rules, plugins or breakpoints.",
+      "hint": "Click one to open it",
+      "none": "AI assistants haven't created any rules or plugins.",
       "kinds": {
         "rule": "Rules",
-        "plugin": "Plugins",
-        "breakpoint": "Breakpoints"
+        "plugin": "Plugins"
       },
       "by": "from {{client}}",
       "disabled": "disabled",

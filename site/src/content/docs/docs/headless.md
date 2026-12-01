@@ -43,7 +43,6 @@ go run ./cmd/sniffy
 | `-mcp`                           | 关          | 开启 MCP，默认只开放读取                         |
 | `-mcp-allow`                     | 空          | MCP 另外开放的档位，逗号分隔：`modify`、`network` |
 | `-mcp-reveal-secrets`            | 关          | 允许 MCP 读取凭据原文                            |
-| `-mcp-manage-all`                | 关          | 允许 MCP 管理全部规则与插件                      |
 | `-mcp-relay`                     | 关          | 作为 MCP 中继运行，由 MCP 客户端启动             |
 | `-v`                             | 关          | 详细日志                                         |
 | `-version`                       | —           | 打印版本号后退出                                 |

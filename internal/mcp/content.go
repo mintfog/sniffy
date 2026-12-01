@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mintfog/sniffy/internal/service"
 )
 
 const (
@@ -146,4 +149,16 @@ func joinNonEmpty(sep string, parts ...string) string {
 		}
 	}
 	return strings.Join(kept, sep)
+}
+
+// checkWriteBack 拒绝写回只为展示而改写过的值：脱敏占位、扣下或截断的正文。规则与插件设置整份替换，
+// 照抄读到的内容会把这些文字存下，原值就丢了。
+func checkWriteBack(what string, values ...any) error {
+	for _, v := range values {
+		b, err := json.Marshal(v)
+		if err == nil && service.HasShownOnlyValue(string(b)) {
+			return fmt.Errorf("%s contains a value that Sniffy showed redacted, withheld or cut, which would be stored as that text; give the full value, or leave the field out to keep the original", what)
+		}
+	}
+	return nil
 }

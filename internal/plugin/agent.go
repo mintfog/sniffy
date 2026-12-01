@@ -16,11 +16,25 @@ import (
 
 // MCP 写插件时的错误，文案面向模型。
 var (
-	ErrPluginExists = errors.New("a plugin with this id already exists; pick another id")
-	ErrPluginFailed = errors.New("this plugin failed to load, so it can't be changed here; the user can fix it in Sniffy, or delete_plugin removes it")
-	// ErrEnableUnconfirmed 是要启用一个此刻关着的插件，而调用方没有拿到用户的确认。
-	ErrEnableUnconfirmed = errors.New("turning this plugin on needs the user's confirmation")
+	ErrPluginDirTaken = errors.New("the plugins folder already has a directory with this id that isn't a plugin Sniffy loaded; pick another id")
+	ErrPluginFailed   = errors.New("this plugin failed to load, so it can't be changed here; the user can fix it in Sniffy, or delete_plugin removes it")
 )
+
+// Consent 是保存插件时用户答应过的事。
+type Consent struct {
+	// Enable 是启用此刻关着的插件，包括新建时就启用。
+	Enable bool
+	// UserPlugin 是改动用户自己装的插件，即来源不是 MCP 的：在 Sniffy 里创建或手动放进目录的。
+	UserPlugin bool
+}
+
+// ConsentError 是保存还要用户答应 Need 里为真的事，什么也没改。Current 是要改动的插件，新建时为零值。
+type ConsentError struct {
+	Need    Consent
+	Current Info
+}
+
+func (e *ConsentError) Error() string { return "saving this plugin needs the user's confirmation" }
 
 // BuildError 是插件源码构建失败，Err 是脚本引擎的原始错误。
 type BuildError struct{ Err error }
@@ -61,30 +75,57 @@ func setIf[T any](dst *T, v *T) {
 	}
 }
 
-// CreateAgentPlugin 新建 MCP 的插件。新插件总是不启用，启用要经 UpdateAgentPlugin 单独一步。
-func (m *Manager) CreateAgentPlugin(man Manifest, source string) (Info, error) {
+// SaveAgentPlugin 按 id 新建或改动 MCP 的插件：id 已有插件时在它的清单副本上套用 edit，否则新建。
+// 判断与写入在同一把锁里，构建失败时磁盘与运行中的插件都不变。新建的来源记为 createdBy，改动不改来源。
+// fromAgent 判断已有插件的来源是不是 MCP，来源的格式由调用方定。
+// 要做 consent 里没答应的事时返回 *ConsentError，调用方问过用户后带上它的 Need 重来。
+func (m *Manager) SaveAgentPlugin(id string, edit PluginEdit, createdBy string, fromAgent func(createdBy string) bool, consent Consent) (info Info, created bool, err error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	if !idPattern.MatchString(man.ID) {
-		return Info{}, fmt.Errorf("id %q must be 1 to 64 lowercase letters, digits, _ or -, starting with a letter or digit", man.ID)
+	if !idPattern.MatchString(id) {
+		return Info{}, false, fmt.Errorf("id %q must be 1 to 64 lowercase letters, digits, _ or -, starting with a letter or digit", id)
 	}
-	if len(source) > MaxSandboxSourceBytes {
-		return Info{}, fmt.Errorf("the source is %d bytes; a plugin can be at most %d", len(source), MaxSandboxSourceBytes)
+	if edit.Source != nil && len(*edit.Source) > MaxSandboxSourceBytes {
+		return Info{}, false, fmt.Errorf("the source is %d bytes; a plugin can be at most %d", len(*edit.Source), MaxSandboxSourceBytes)
 	}
-	dir := filepath.Join(m.dir, man.ID)
-	m.mu.RLock()
-	_, loadedOK := m.plugins[man.ID]
-	_, failedOK := m.failed[man.ID]
-	m.mu.RUnlock()
-	if loadedOK || failedOK || dirExists(dir) {
-		return Info{}, ErrPluginExists
+	// agentPlugin 只在 id 不存在时出错。
+	current, err := m.agentPlugin(id)
+	exists := err == nil
+	switch {
+	case !exists && edit.Source == nil:
+		return Info{}, false, errors.New("source is required for a new plugin")
+	case current.Error != "":
+		return Info{}, false, ErrPluginFailed
 	}
-	man.Runtime, man.Entry, man.Enabled = "js", "index.js", false
+	turnOn := edit.Enabled != nil && *edit.Enabled
+	need := Consent{
+		Enable:     turnOn && !current.Enabled && !consent.Enable,
+		UserPlugin: exists && !fromAgent(current.CreatedBy) && !consent.UserPlugin,
+	}
+	if need != (Consent{}) {
+		return Info{}, false, &ConsentError{Need: need, Current: current}
+	}
+	if !exists {
+		info, err = m.createAgentPluginLocked(id, edit, createdBy)
+		return info, err == nil, err
+	}
+	info, err = m.updateAgentPluginLocked(current, edit)
+	return info, false, err
+}
+
+// createAgentPluginLocked 新建插件，edit.Source 已由 SaveAgentPlugin 确认不为空。
+func (m *Manager) createAgentPluginLocked(id string, edit PluginEdit, createdBy string) (Info, error) {
+	man := Manifest{ID: id, Runtime: "js", Entry: "index.js", CreatedBy: createdBy}
+	edit.apply(&man)
+	if man.Name == "" {
+		man.Name = id
+	}
 	if man.Version == "" {
 		man.Version = "1.0.0"
 	}
-	if man.Priority == 0 {
-		man.Priority = 100
+	dir := filepath.Join(m.dir, id)
+	if dirExists(dir) {
+		return Info{}, ErrPluginDirTaken
 	}
 	if err := os.MkdirAll(m.dir, 0o755); err != nil {
 		return Info{}, fmt.Errorf("can't create the plugins directory: %v", err)
@@ -92,16 +133,16 @@ func (m *Manager) CreateAgentPlugin(man Manifest, source string) (Info, error) {
 	// 目录得是这次新建的，构建失败时才能放心整个删掉。
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return Info{}, ErrPluginExists
+			return Info{}, ErrPluginDirTaken
 		}
 		return Info{}, fmt.Errorf("can't create the plugin directory: %v", err)
 	}
-	np, err := m.buildPlugin(dir, man, source, nil)
+	np, err := m.buildPlugin(dir, man, *edit.Source, nil)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return Info{}, &BuildError{Err: err}
 	}
-	err = writeSource(dir, man.Entry, source)
+	err = writeSource(dir, man.Entry, *edit.Source)
 	if err == nil {
 		err = writeManifest(dir, man)
 	}
@@ -111,35 +152,16 @@ func (m *Manager) CreateAgentPlugin(man Manifest, source string) (Info, error) {
 		return Info{}, err
 	}
 	m.mu.Lock()
-	m.plugins[man.ID] = &loaded{manifest: man, dir: dir, plugin: np}
+	m.plugins[id] = &loaded{manifest: man, dir: dir, plugin: np}
 	m.mu.Unlock()
 	m.rebuildPipeline()
 	m.changed()
-	return Info{Manifest: man}, nil
+	return Info{Manifest: man, Enabled: man.Enabled}, nil
 }
 
-// UpdateAgentPlugin 在插件清单的副本上套用改动，用新源码或原有源码构建成功后再落盘并热重载。
-// 构建失败时磁盘与运行中的插件都不变。owns 检查归属；来源不随更新改变。
-// 改动要启用此刻关着的插件时，enableConfirmed 须为真，否则返回 ErrEnableUnconfirmed：
-// 是否关着在锁里判断，调用方收到这个错误再去问用户，答应后带 true 重来。
-func (m *Manager) UpdateAgentPlugin(id string, edit PluginEdit, owns func(createdBy string) error, enableConfirmed bool) (Info, error) {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
-	current, err := m.agentPlugin(id)
-	if err != nil {
-		return Info{}, err
-	}
-	if err := owns(current.CreatedBy); err != nil {
-		return Info{}, err
-	}
-	if current.Error != "" {
-		return Info{}, ErrPluginFailed
-	}
-	if edit.Enabled != nil && *edit.Enabled && !current.Enabled && !enableConfirmed {
-		return Info{}, ErrEnableUnconfirmed
-	}
+func (m *Manager) updateAgentPluginLocked(current Info, edit PluginEdit) (Info, error) {
 	m.mu.RLock()
-	l := m.plugins[id]
+	l := m.plugins[current.ID]
 	m.mu.RUnlock()
 	man := l.manifest
 	edit.apply(&man)
@@ -149,9 +171,6 @@ func (m *Manager) UpdateAgentPlugin(id string, edit PluginEdit, owns func(create
 	}
 	source := oldSource
 	if edit.Source != nil {
-		if len(*edit.Source) > MaxSandboxSourceBytes {
-			return Info{}, fmt.Errorf("the source is %d bytes; a plugin can be at most %d", len(*edit.Source), MaxSandboxSourceBytes)
-		}
 		source = *edit.Source
 	}
 	np, err := m.buildPlugin(l.dir, man, source, l.plugin.Snapshot())
@@ -162,7 +181,7 @@ func (m *Manager) UpdateAgentPlugin(id string, edit PluginEdit, owns func(create
 		np.Close()
 		return Info{}, err
 	}
-	m.swap(id, &loaded{manifest: man, dir: l.dir, plugin: np})
+	m.swap(current.ID, &loaded{manifest: man, dir: l.dir, plugin: np})
 	m.changed()
 	return Info{Manifest: man, Enabled: man.Enabled}, nil
 }
@@ -180,15 +199,12 @@ func currentSource(l *loaded) (string, error) {
 	return string(old), nil
 }
 
-// DeleteAgentPlugin 删除插件，返回删掉的插件。owns 检查归属。
-func (m *Manager) DeleteAgentPlugin(id string, owns func(createdBy string) error) (Info, error) {
+// DeleteAgentPlugin 删除插件，返回删掉的插件。
+func (m *Manager) DeleteAgentPlugin(id string) (Info, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	info, err := m.agentPlugin(id)
 	if err != nil {
-		return Info{}, err
-	}
-	if err := owns(info.CreatedBy); err != nil {
 		return Info{}, err
 	}
 	if err := m.deleteLocked(id); err != nil {
@@ -198,7 +214,7 @@ func (m *Manager) DeleteAgentPlugin(id string, owns func(createdBy string) error
 	return info, nil
 }
 
-// AgentPlugin 返回一个插件的清单与状态，供 MCP 在改动前看它的归属与是否启用。
+// AgentPlugin 返回一个插件的清单与状态，供 MCP 在删除前向用户说明要删的是哪个。
 func (m *Manager) AgentPlugin(id string) (Info, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()

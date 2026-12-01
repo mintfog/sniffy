@@ -6,19 +6,15 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-
 	"github.com/mintfog/sniffy/internal/mcp"
 	"github.com/mintfog/sniffy/internal/mcp/socketpath"
-	"github.com/mintfog/sniffy/internal/platform"
 	"github.com/mintfog/sniffy/internal/service"
 	"github.com/mintfog/sniffy/internal/version"
 )
 
 // MCPAccess 是配置给 MCP 开放的档位。
 func MCPAccess(c service.AppConfig) mcp.Access {
-	return mcp.Access{Modify: c.MCPAllowModify, Network: c.MCPAllowNetwork, Reveal: c.MCPRevealSecrets, ManageAll: c.MCPManageAll}
+	return mcp.Access{Modify: c.MCPAllowModify, Network: c.MCPAllowNetwork, Reveal: c.MCPRevealSecrets}
 }
 
 // NewMCP 构造 headless 与桌面共用的 MCP 服务。根证书经 PublicCAFile 导出到缓存区，
@@ -26,7 +22,7 @@ func MCPAccess(c service.AppConfig) mcp.Access {
 func (a *App) NewMCP(access mcp.Access) *mcp.Server {
 	opts := mcp.Options{
 		Service: a.Service, Version: version.Get(), Access: access, CAFile: a.PublicCAFile, Plugins: a.Plugins,
-		SendRequest: a.SendRequest, StopStream: a.StopStream, ExportDir: MCPExportDir,
+		SendRequest: a.SendRequest, StopStream: a.StopStream,
 	}
 	if a.Pipeline != nil {
 		opts.Breakpoints = a.Pipeline.Breakpoints()
@@ -34,19 +30,9 @@ func (a *App) NewMCP(access mcp.Access) *mcp.Server {
 	return mcp.New(opts)
 }
 
-// MCPExportDir 是 export_har 写文件的目录：下载目录下的 Sniffy 子目录，没有下载目录时在缓存区。
-func MCPExportDir() (string, error) {
-	base, err := platform.DownloadsDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(base, "Sniffy")
-	return dir, os.MkdirAll(dir, 0o700)
-}
-
 // ApplyMCPState 把设置用到运行中的 MCP 上。本机 HTTP 端点先于总开关配置，开启 MCP 时端点直接按新设置监听。
 func ApplyMCPState(h *mcp.Host, st service.MCPState) {
-	h.Server().SetAccess(mcp.Access{Modify: st.AllowModify, Network: st.AllowNetwork, Reveal: st.RevealSecrets, ManageAll: st.ManageAll})
+	h.Server().SetAccess(mcp.Access{Modify: st.AllowModify, Network: st.AllowNetwork, Reveal: st.RevealSecrets})
 	h.SetHTTP(st.HTTPEnabled, st.HTTPPort)
 	h.SetEnabled(st.Enabled)
 }
@@ -56,7 +42,7 @@ func (a *App) StartDesktopMCP() *mcp.Host {
 	c := a.Service.Config()
 	st := service.MCPState{
 		Enabled: c.MCPEnabled, AllowModify: c.MCPAllowModify, AllowNetwork: c.MCPAllowNetwork,
-		RevealSecrets: c.MCPRevealSecrets, ManageAll: c.MCPManageAll, HTTPEnabled: c.MCPHTTPEnabled, HTTPPort: c.MCPHTTPPort,
+		RevealSecrets: c.MCPRevealSecrets, HTTPEnabled: c.MCPHTTPEnabled, HTTPPort: c.MCPHTTPPort,
 	}
 	path, err := socketpath.Path()
 	host := mcp.NewHost(a.NewMCP(MCPAccess(c)), mcp.HostOptions{

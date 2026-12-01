@@ -26,7 +26,7 @@ const catalog: MCPCatalog = {
   tools: [
     { name: 'get_status', title: 'Sniffy status', tier: 'read' },
     { name: 'search_sessions', title: 'Search captured sessions', tier: 'read' },
-    { name: 'create_rule', title: 'Create an intercept rule', tier: 'modify' },
+    { name: 'save_rule', title: 'Create or change an intercept rule', tier: 'modify' },
     { name: 'delete_rule', title: 'Delete an intercept rule', tier: 'modify' },
     { name: 'send_request', title: 'Send an HTTP request', tier: 'network' },
   ],
@@ -45,7 +45,7 @@ const entry = (patch: Partial<MCPActivityEntry>): MCPActivityEntry => ({
   clientVersion: '2.1.0',
   transport: 'socket',
   pid: 4242,
-  tool: 'create_rule',
+  tool: 'save_rule',
   args: '{"name":"mock"}',
   result: 'ok',
   objects: ['rule-1'],
@@ -56,7 +56,7 @@ let status: MCPStatus
 let config: Record<string, unknown>
 let configs: MCPClientConfig[]
 let activity: MCPActivityEntry[]
-const nav = { onBreakpoints: vi.fn(), onSession: vi.fn() }
+const nav = { onSession: vi.fn() }
 
 beforeEach(() => {
   resetWails()
@@ -72,7 +72,6 @@ beforeEach(() => {
   config = { mcpEnabled: true, mcpHttpEnabled: false, mcpHttpPort: 8899 }
   configs = [clientConfig('claudeCode'), clientConfig('cursor'), clientConfig('claudeDesktop'), clientConfig('vscode'), clientConfig('codex')]
   activity = []
-  nav.onBreakpoints.mockReset()
   nav.onSession.mockReset()
   wails.handlers.set('GetMCPStatus', () => status)
   wails.handlers.set('GetConfig', () => config)
@@ -104,14 +103,13 @@ test('头部显示运行状态与各标签的计数，总开关与档位即时�
   expect(await screen.findByText(/运行中 · 1 在线/)).toBeVisible()
   expect(await screen.findByRole('tab', { name: tabName('活动记录（2 · 1 失败）') })).toBeVisible()
   expect(screen.getByRole('tab', { name: tabName('工具与对象（4/5）') })).toBeVisible()
-  expect(screen.getByText('建改删规则、插件与断点，开关录制、清空与导出会话（2 项工具）')).toBeVisible()
+  expect(screen.getByText('建改删规则与插件，包括你自己建的（2 项工具）')).toBeVisible()
 
   const master = screen.getByRole('switch', { name: '开启 MCP' })
   await waitFor(() => expect(master).toBeChecked())
   await user.click(screen.getByRole('switch', { name: '允许发请求' }))
-  await user.click(screen.getByRole('switch', { name: '管理全部规则与插件' }))
   await user.click(master)
-  expect(calls('UpdateConfig').map(([, patch]) => patch)).toEqual([{ mcpAllowNetwork: true }, { mcpManageAll: true }, { mcpEnabled: false }])
+  expect(calls('UpdateConfig').map(([, patch]) => patch)).toEqual([{ mcpAllowNetwork: true }, { mcpEnabled: false }])
   expect(master).not.toBeChecked()
   expect(screen.getByRole('tab', { name: tabName('工具与对象（0/5）') })).toBeVisible()
 })
@@ -366,8 +364,8 @@ test('活动记录按结果筛选与搜索，详情给出错误、脱敏参数�
   const user = userEvent.setup()
   activity = [
     entry({ tool: 'delete_rule', result: 'error', error: '规则 rule_user_1 为用户自建', objects: ['rule_user_1'], args: '{"id":"rule_user_1"}', client: 'Cursor', clientVersion: '0.49.6', pid: 51092 }),
-    entry({ tool: 'clear_sessions', result: 'declined', objects: undefined, args: '{}' }),
-    entry({ tool: 'add_breakpoint', objects: ['bp_104'] }),
+    entry({ tool: 'delete_plugin', result: 'declined', objects: undefined, args: '{"id":"tagger"}' }),
+    entry({ tool: 'send_request', objects: ['f104'], args: '{"method":"GET"}' }),
     entry({ tool: 'delete_rule', objects: ['rule-2'], args: '{"id":"rule-2"}' }),
   ]
   renderPage()
@@ -387,11 +385,11 @@ test('活动记录按结果筛选与搜索，详情给出错误、脱敏参数�
   expect(calls('OpenWindow').at(-1)?.slice(1)).toEqual(['rules', 'rule=rule_user_1'])
 
   await user.click(within(filters).getByRole('button', { name: '全部 4' }))
-  await user.type(screen.getByRole('searchbox', { name: '搜索工具、客户端或对象…' }), 'bp_104')
+  await user.type(screen.getByRole('searchbox', { name: '搜索工具、客户端或对象…' }), 'f104')
   expect(screen.getAllByRole('row')).toHaveLength(2)
-  await user.click(screen.getByText('add_breakpoint'))
-  await user.click(screen.getByRole('button', { name: '查看断点 bp_104' }))
-  expect(nav.onBreakpoints).toHaveBeenCalledWith('bp_104')
+  await user.click(screen.getByText('send_request'))
+  await user.click(screen.getByRole('button', { name: '定位会话 f104' }))
+  expect(nav.onSession).toHaveBeenCalledWith('f104')
 
   await user.clear(screen.getByRole('searchbox'))
   await user.type(screen.getByRole('searchbox'), 'rule-2')
@@ -412,19 +410,16 @@ test('工具按档位列出，未开启的档位标明；AI 创建的对象按�
     { id: 'rule-user', name: 'Mine', enabled: true, conditions: [], actions: [], priority: 0, logicOperator: 'AND', createdAt: '', updatedAt: '' },
   ])
   wails.handlers.set('GetPlugins', () => [{ id: 'auth-debug', name: 'auth-debug', enabled: false, createdBy: 'mcp:Cursor' }, { id: 'mine', name: 'mine', enabled: true }])
-  wails.handlers.set('GetBreakRules', () => [{ id: 'bp-1', url: 'https://api.example.com/*', onRequest: true, onResponse: false, enabled: true, createdBy: 'mcp:Claude Code' }])
   renderPage()
   await user.click(await screen.findByRole('tab', { name: tabName('工具与对象（2/5）') }))
   expect(screen.getByText('工具（2/5）')).toBeVisible()
   expect(screen.getByText('按条件搜索抓到的会话')).toBeVisible()
   expect(screen.getAllByText('未开启，在「权限档位」里开启')).toHaveLength(2)
 
-  expect(await screen.findByText('AI 创建的对象（3）')).toBeVisible()
+  expect(await screen.findByText('AI 创建的对象（2）')).toBeVisible()
   expect(screen.getByText('Mock orders')).toBeVisible()
   expect(screen.queryByText('Mine')).not.toBeInTheDocument()
   expect(screen.getByText('来自 Cursor · 未启用')).toBeVisible()
-  await user.click(screen.getByText('https://api.example.com/*'))
-  expect(nav.onBreakpoints).toHaveBeenCalledWith('bp-1')
   await user.click(screen.getByText('Mock orders'))
   expect(calls('OpenWindow').at(-1)?.slice(1)).toEqual(['rules', 'rule=rule-ai'])
   await user.click(screen.getByText('auth-debug'))

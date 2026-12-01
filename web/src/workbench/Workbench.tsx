@@ -634,18 +634,13 @@ export default function Workbench() {
     setLogic('and')
   }, [])
 
-  /* ── AI 助手页的跳转：修改记录与对象列表里的断点与会话在主窗口里看 ── */
-  const [breakFocus, setBreakFocus] = useState<string>()
+  /* ── AI 助手页的跳转：修改记录里的会话在主窗口里看 ── */
   // 要定位的会话等它出现在列表里再选中：被筛选挡住时先清掉筛选，而搜索条件经 useDeferredValue 延后生效，
   // 立即选中会被「选择集收敛到可见行」当成不可见清掉。
   const [revealId, setRevealId] = useState<string>()
   const [goneSession, setGoneSession] = useState<string>()
   const mcpNav = useMemo(
     () => ({
-      onBreakpoints: (id?: string) => {
-        setBreakFocus(id)
-        setView('breakpoints')
-      },
       onSession: (id: string) => {
         if (!rowsRef.current.some((r) => r.id === id)) {
           setGoneSession(id)
@@ -663,10 +658,6 @@ export default function Workbench() {
     selectSingle(revealId)
     setRevealId(undefined)
   }, [filtered, revealId, selectSingle])
-  // 标出的断点只对这次跳转有效，离开后再回断点页时不再标出。
-  useEffect(() => {
-    if (view !== 'breakpoints') setBreakFocus(undefined)
-  }, [view])
 
   const currentFilter = useMemo<FilterState>(
     () => ({ chips: filterSel, conditions, logic }),
@@ -1625,7 +1616,7 @@ export default function Workbench() {
               )}
             </>
           ) : view === 'breakpoints' ? (
-            <BreakpointsView focusRuleId={breakFocus} />
+            <BreakpointsView />
           ) : view === 'mcp' ? (
             <McpView nav={mcpNav} />
           ) : (

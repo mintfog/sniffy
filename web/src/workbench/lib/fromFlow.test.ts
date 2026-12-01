@@ -113,14 +113,3 @@ test('重复的同目标规则：勾选态看全部，关闭时处理每一条',
   assert.equal(breakChecked(withDisabled, PATH, 'response'), false)
   assert.deepEqual(toggleBreak(withDisabled, PATH, 'response'), [{ kind: 'update', rule: { ...reqOnly, onResponse: true } }])
 })
-
-test('toggleBreak: 打开断点时不沿用 AI 助手加的临时断点，关掉时照样覆盖它', () => {
-  const temp = rule({ ephemeral: true, once: true, onRequest: true, createdBy: 'mcp:test' })
-  assert.deepEqual(toggleBreak([temp], PATH, 'response'), [{ kind: 'add', target: PATH, onRequest: false, onResponse: true }])
-  assert.deepEqual(toggleBreak([{ ...temp, enabled: false }], PATH, 'request'), [
-    { kind: 'add', target: PATH, onRequest: true, onResponse: false },
-  ])
-  assert.deepEqual(toggleBreak([temp], PATH, 'request'), [{ kind: 'delete', id: 'b1' }])
-  const lasting = rule({ id: 'b2' })
-  assert.deepEqual(toggleBreak([temp, lasting], PATH, 'response'), [{ kind: 'update', rule: { ...lasting, onResponse: true } }])
-})
