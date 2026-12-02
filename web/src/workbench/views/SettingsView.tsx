@@ -702,6 +702,17 @@ export function SettingsView() {
       ),
     },
     {
+      id: 'mcp',
+      category: 'mcp',
+      title: t('settings.mcp.title'),
+      searchKeys: ['mcp.open', 'mcp.openHint'],
+      content: (
+        <SettingsField label={t('settings.mcp.open')} hint={t('settings.mcp.openHint')}>
+          <Button onClick={() => requestMainNav('mcp')}>{t('settings.mcp.openButton')}</Button>
+        </SettingsField>
+      ),
+    },
+    {
       id: 'appearance',
       category: 'appearance',
       title: t('settings.sections.interface'),

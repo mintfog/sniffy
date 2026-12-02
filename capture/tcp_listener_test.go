@@ -84,7 +84,7 @@ func TestTCPListenerLifecycleAndAccept(t *testing.T) {
 		t.Fatal("listener should be stopped")
 	}
 	// 关闭失效时也让 Accept 有界返回。
-	_ = tl.listener.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second))
+	_ = tl.listener.(interface{ SetDeadline(time.Time) error }).SetDeadline(time.Now().Add(time.Second))
 	conn, err = tl.listener.Accept()
 	if conn != nil {
 		_ = conn.Close()

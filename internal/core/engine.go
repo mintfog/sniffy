@@ -108,7 +108,7 @@ func (e *Engine) buildUpstreamClient() *http.Client {
 		return e.upstreamProxy.Load().For(types.IsTransparent(req.Context())), nil
 	}
 	buildTransport := func(insecure bool) http.RoundTripper {
-		tlsCfg := &tls.Config{}
+		tlsCfg := outboundtls.ReportCertificateRequests(&tls.Config{})
 		if insecure {
 			tlsCfg = e.tlsPolicy.InsecureTLSConfig()
 		}

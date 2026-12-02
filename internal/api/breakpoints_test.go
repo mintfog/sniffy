@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mintfog/sniffy/internal/pipeline"
 )
@@ -640,6 +641,10 @@ func TestBreakpointExtendContract(t *testing.T) {
 	id, _, wait := pausedFlow(t, bp)
 
 	before := bp.List()[0].PausedUntil
+	// Windows 的墙钟按时钟中断步进，续期与暂停落在同一格时截止时刻相同；等墙钟走过一格再续期。
+	for start := time.Now().Round(0); !time.Now().Round(0).After(start); {
+		time.Sleep(time.Millisecond)
+	}
 	rec := do(t, mux, http.MethodPost, "/api/breakpoints/"+id+"/extend", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("状态码 = %d,响应 %s", rec.Code, rec.Body.String())

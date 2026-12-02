@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"net/url"
@@ -162,6 +163,9 @@ func (p *Plugin) initTimeout() time.Duration {
 	return time.Second
 }
 
+// ErrInitTimeout 表示脚本的顶层代码超过了初始化时限。
+var ErrInitTimeout = errors.New("初始化超时")
+
 func (p *Plugin) initVM() error {
 	vm := goja.New()
 	vm.SetMaxCallStackSize(2048)
@@ -220,6 +224,9 @@ func (p *Plugin) initVM() error {
 	}
 	// 运行用户脚本，定义各阶段钩子。
 	if _, err := vm.RunString(p.cfg.Source); err != nil {
+		if _, interrupted := errors.AsType[*goja.InterruptedError](err); interrupted {
+			return fmt.Errorf("%w（上限 %v）", ErrInitTimeout, timeout)
+		}
 		return err
 	}
 	// 用户脚本以非严格模式编译，兼容桥接全局变量赋值。
@@ -229,7 +236,7 @@ func (p *Plugin) initVM() error {
 	}
 	// 超时回调可能延迟执行，返回成功前仍需检查实际耗时。
 	if time.Since(start) >= timeout {
-		return fmt.Errorf("初始化超时（上限 %v）", timeout)
+		return fmt.Errorf("%w（上限 %v）", ErrInitTimeout, timeout)
 	}
 	p.vm = vm
 	p.driver = driver

@@ -8,7 +8,6 @@ package http
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -81,7 +80,7 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 	if bodyErr != nil {
 		server.LogError("读取请求体失败,拒绝转发: %v", bodyErr)
 		f.State = flow.StateErrored
-		f.Error = "读取请求体失败: " + bodyErr.Error()
+		f.Error = flow.ErrTextReadRequestBody + bodyErr.Error()
 		finishFlow(f)
 		r.disableReuse()
 		return r.writeAbort(flow.AbortDecision(http.StatusBadRequest, "incomplete request body"))
@@ -204,7 +203,7 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 		// 并把读错误一路交回 —— h1 据此关连接,h2 复位本 stream(上游是 chunked / h2、
 		// 根本没宣告长度时,那是客户端唯一能察觉的信号)。
 		f.State = flow.StateErrored
-		f.Error = fmt.Sprintf("响应体读取失败(内容不完整): %v", readErr)
+		f.Error = flow.ErrTextResponseIncomplete + readErr.Error()
 		r.disableReuse()
 		server.LogDebug("响应体读取未尽: %v", readErr)
 	}

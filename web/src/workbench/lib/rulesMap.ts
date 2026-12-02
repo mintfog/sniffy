@@ -68,6 +68,20 @@ export interface Rule {
   extraConditions?: InterceptCondition[]
   /** UI 无法表达、按原样透传保留的动作。 */
   extraActions?: InterceptAction[]
+  /** 以下三项只读：来源与到期时刻由后端维护，保存时不回传；updatedAt 用来判断后端的版本是否更新。 */
+  createdBy?: string
+  expiresAt?: string
+  updatedAt?: string
+}
+
+/** MCP 创建的规则的来源前缀，与 internal/service.AgentSourcePrefix 一致。 */
+const AGENT_SOURCE_PREFIX = 'mcp:'
+
+/** 规则经 MCP 创建时返回客户端名称，否则返回 null。 */
+export function agentSource(r: Pick<Rule, 'createdBy'>): string | null {
+  return r.createdBy?.startsWith(AGENT_SOURCE_PREFIX)
+    ? r.createdBy.slice(AGENT_SOURCE_PREFIX.length)
+    : null
 }
 
 /* ───── 条件映射 ───── */
@@ -136,11 +150,21 @@ function toCanonAction(a: RuleAction): InterceptAction {
       params.urlPattern = a.param
       params.replacement = a.extra ?? ''
       break
-    case 'setReqHeader':
+    case 'setReqHeader': {
       type = 'modify_headers'
       params.name = a.param
       params.value = a.extra ?? ''
+      // 引擎先套用扁平的 name/value，再套用 headers.modify，后者同名时胜出。编辑框显示的若是 modify 里的头，
+      // 或 modify 里有与新头同名的项，都要从 modify 里拿掉，编辑后的值才生效。
+      const modify = params.headers?.modify
+      if (modify) {
+        const shown = a.raw?.parameters?.name ? undefined : Object.keys(modify)[0]
+        const name = a.param.toLowerCase()
+        const kept = Object.entries(modify).filter(([k]) => k !== shown && k.toLowerCase() !== name)
+        params.headers = { ...params.headers, modify: Object.fromEntries(kept) }
+      }
       break
+    }
     case 'replaceReqBody':
       type = 'replace_body'
       params.contentType = a.param || undefined
@@ -305,7 +329,45 @@ export function toLocalRule(ir: InterceptRule): Rule {
     logic: ir.logicOperator === 'OR' ? 'or' : 'and',
     conditions,
     actions,
+    createdBy: ir.createdBy || undefined,
+    expiresAt: ir.expiresAt || undefined,
+    updatedAt: ir.updatedAt || undefined,
     extraConditions: extraConditions.length ? extraConditions : undefined,
     extraActions: extraActions.length ? extraActions : undefined,
   }
+}
+
+/**
+ * 把后端的规则列表合入本地列表：后端版本更新的规则替换本地的，后端已没有的（删除或到期）移除，
+ * 新出现的追加在后。busy 的规则（正在编辑、保存中）与尚未创建成功的草稿保持本地的样子。
+ * 没有变化时返回原数组。
+ */
+export function mergeRules(
+  cur: Rule[],
+  fresh: InterceptRule[],
+  busy: (id: string) => boolean,
+  isDraft: (id: string) => boolean
+): Rule[] {
+  const byId = new Map(fresh.map(r => [r.id, r]))
+  let changed = false
+  const next: Rule[] = []
+  for (const local of cur) {
+    const remote = byId.get(local.id)
+    byId.delete(local.id)
+    if (isDraft(local.id) || busy(local.id)) {
+      next.push(local)
+    } else if (!remote) {
+      changed = true
+    } else if (remote.updatedAt && remote.updatedAt === local.updatedAt) {
+      next.push(local)
+    } else {
+      next.push(toLocalRule(remote))
+      changed = true
+    }
+  }
+  for (const remote of byId.values()) {
+    next.push(toLocalRule(remote))
+    changed = true
+  }
+  return changed ? next : cur
 }

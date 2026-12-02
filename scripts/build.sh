@@ -5,7 +5,7 @@
 # sniffy 构建脚本。
 #   build.sh headless [os/arch ...]   交叉编译 headless 服务器二进制(纯 Go,无 cgo);Windows 产物是含 wintun.dll 的 zip
 #   build.sh frontend                 构建前端(web -> web/dist)
-#   build.sh desktop                  构建桌面二进制(需 -tags desktop + 各平台 webview 依赖)
+#   build.sh desktop                  构建桌面二进制(需 -tags desktop + 各平台 webview 依赖)与旁边的 MCP 中继
 #
 # 桌面制品使用 Wails production 模式；开发调试使用 task dev。
 #
@@ -93,6 +93,9 @@ case "$cmd" in
     fi
     CGO_ENABLED="$cgo" go build -tags desktop,production -trimpath \
       -ldflags "$desktop_ldflags" -o "dist/sniffy-desktop${suffix}" ./cmd/sniffy-desktop
+    echo ">> 编译 MCP 中继 (sniffy-mcp)，放在桌面二进制旁边"
+    CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS_BASE" \
+      -o "dist/sniffy-mcp${suffix}" ./cmd/sniffy-mcp
     if [ "$os" = "windows" ]; then
       release_tool wintun --arch "$(go env GOARCH)" --out dist/wintun.dll
     fi

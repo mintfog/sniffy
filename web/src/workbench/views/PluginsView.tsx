@@ -3,12 +3,15 @@ import { useTranslation } from 'react-i18next'
 import { Events } from '@wailsio/runtime'
 import { AlertTriangle, Plus, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import { Bridge } from '@/lib/bridge'
+import { agentSource } from '../lib/rulesMap'
+import { takePluginSelection } from '../lib/windows'
 import { Button, SegTabs, Toggle } from '../ui/controls'
 import { Chip, cx, Divider, EmptyState, IconButton } from '../ui/primitives'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { InfoDialog } from '../ui/InfoDialog'
 import { ResizeHandle } from '../ui/ResizeHandle'
 import { ConnIndicator, DetailBar, Sidebar, SidebarItem, SplitView, StatusFooter } from '../ui/native'
-import { LOG_CAP, type LogEntry, type Plugin, toLogs, toPlugin } from './plugins/model'
+import { configPrint, LOG_CAP, type LogEntry, type Plugin, toLogs, toPlugin } from './plugins/model'
 import { ConfigPanel, LogPanel, NewPluginModal, ScriptPanel } from './plugins/panels'
 
 type Tab = 'code' | 'config'
@@ -39,6 +42,8 @@ export function PluginsView() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null)
+  // 每收到一次 plugins_changed 加一；脚本面板据此对照磁盘上的源码。
+  const [revision, setRevision] = useState(0)
   // 日志控制台抽屉的折叠态与高度,持久化到 localStorage。
   const [logsOpen, setLogsOpen] = useState(() => {
     try {
@@ -53,26 +58,31 @@ export function PluginsView() {
   const configDirtyRef = useRef(false)
   const isDirty = () => scriptDirtyRef.current || configDirtyRef.current
 
-  const load = useCallback(() => {
-    Bridge.getPlugins()
-      .then((list) => {
-        setReady(true)
-        if (!list) return
-        const raw = list as Record<string, unknown>[]
-        const ps = raw.map(toPlugin)
-        setPlugins(ps)
-        setSelectedId((cur) => (cur && ps.some((p) => p.id === cur) ? cur : ps[0]?.id ?? null))
-        const seeded: Record<string, LogEntry[]> = {}
-        raw.forEach((m) => {
-          const id = String(m.id ?? '')
-          if (id) seeded[id] = toLogs(m.logs)
+  const load = useCallback(
+    (): Promise<Plugin[] | undefined> =>
+      Bridge.getPlugins()
+        .then((list) => {
+          setReady(true)
+          if (!list) return undefined
+          const raw = list as Record<string, unknown>[]
+          const ps = raw.map(toPlugin)
+          setPlugins(ps)
+          setSelectedId((cur) => (cur && ps.some((p) => p.id === cur) ? cur : ps[0]?.id ?? null))
+          const seeded: Record<string, LogEntry[]> = {}
+          raw.forEach((m) => {
+            const id = String(m.id ?? '')
+            if (id) seeded[id] = toLogs(m.logs)
+          })
+          setLogs(seeded)
+          return ps
         })
-        setLogs(seeded)
-      })
-      .catch(() => setReady(false))
-  }, [])
+        .catch(() => {
+          setReady(false)
+          return undefined
+        }),
+    [],
+  )
 
-  useEffect(() => load(), [load])
 
   // 实时插件日志:console.* / notify 经 plugin_log 事件推送到此。
   useEffect(() => {
@@ -91,6 +101,17 @@ export function PluginsView() {
     }
   }, [])
 
+  // 插件可能由 MCP 或别的窗口增删改：重新拉列表，脚本面板自行对照源码。
+  useEffect(() => {
+    const off = Events.On('plugins_changed', () => {
+      load()
+      setRevision((r) => r + 1)
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
+  }, [load])
+
   // 有未保存的脚本或配置改动时，关闭窗口 / 刷新前给出原生确认（切换插件另由 selectPlugin 守护）。
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -103,6 +124,16 @@ export function PluginsView() {
   }, [])
 
   const selected = plugins.find((p) => p.id === selectedId) ?? null
+  // 清单内容在别处变了，配置面板以新值重建；有未保存的配置改动时保留本地内容。shownPrint 是面板当前显示的
+  // 清单内容：面板保存后即换成存下的内容，刷新回来相同就不重建，「已保存」提示与所在视图都留着。
+  const print = selected ? configPrint(selected) : ''
+  const shownPrint = useRef(print)
+  const [configEpoch, setConfigEpoch] = useState(0)
+  useEffect(() => {
+    if (configDirtyRef.current || print === shownPrint.current) return
+    shownPrint.current = print
+    setConfigEpoch((n) => n + 1)
+  }, [print])
   const enabledCount = plugins.filter((p) => p.enabled).length
 
   const selectPlugin = (id: string) => {
@@ -114,12 +145,45 @@ export function PluginsView() {
     setSelectedId(id)
   }
 
+  // 挂载时拉列表并处理定位请求：新窗口从 localStorage 或查询串取，开着的窗口经 plugin_select 收到。
+  // 目标可能刚由 MCP 创建、列表还没刷新，也可能已被删除：按拉到的列表确认它还在再切换，有未保存的改动时照样
+  // 先确认；不在时说明一声，不为一个不存在的目标放弃草稿。
+  const selectRef = useRef(selectPlugin)
+  selectRef.current = selectPlugin
+  const [missingId, setMissingId] = useState<string | null>(null)
+  useEffect(() => {
+    const target = takePluginSelection() || new URLSearchParams(window.location.search).get('plugin')
+    if (target) setSelectedId(target)
+    void load().then((ps) => {
+      if (target && ps && !ps.some((p) => p.id === target)) setMissingId(target)
+    })
+    const off = Events.On('plugin_select', (e: { data?: unknown }) => {
+      if (typeof e.data !== 'string' || !e.data) return
+      const id = e.data
+      takePluginSelection()
+      void load().then((ps) => {
+        if (!ps) return
+        if (ps.some((p) => p.id === id)) selectRef.current(id)
+        else setMissingId(id)
+      })
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
+  }, [load])
+
+  // 确认框开着时目标可能已被别处删掉，列表已随 plugins_changed 刷新：目标不在时说明一声，草稿留着。
   const confirmSwitch = () => {
     if (pendingSwitch == null) return
+    const id = pendingSwitch
+    setPendingSwitch(null)
+    if (!plugins.some((p) => p.id === id)) {
+      setMissingId(id)
+      return
+    }
     scriptDirtyRef.current = false
     configDirtyRef.current = false
-    setSelectedId(pendingSwitch)
-    setPendingSwitch(null)
+    setSelectedId(id)
   }
 
   const toggle = (id: string, value: boolean) => {
@@ -235,6 +299,14 @@ export function PluginsView() {
                   <span className="flex items-baseline gap-1.5">
                     <span className="truncate">{p.name}</span>
                     {p.version && <span className="shrink-0 font-mono text-2xs text-fg-faint">v{p.version}</span>}
+                    {agentSource(p) !== null && (
+                      <span
+                        title={t('plugins.source.by', { client: agentSource(p) })}
+                        className="shrink-0 rounded bg-elevated px-1 text-[10px] leading-4 text-fg-muted"
+                      >
+                        {t('plugins.source.badge')}
+                      </span>
+                    )}
                   </span>
                 }
                 subtitle={p.error ? t('plugins.failed') : p.description}
@@ -287,10 +359,18 @@ export function PluginsView() {
               {/* 代码/配置常驻挂载、按页签切显隐:切页签不丢未保存的编辑与撤销栈。 */}
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <div className={cx('flex min-h-0 flex-1 flex-col', tab !== 'code' && 'hidden')}>
-                  <ScriptPanel key={`s-${selected.id}`} plugin={selected} onDirtyChange={(d) => (scriptDirtyRef.current = d)} />
+                  <ScriptPanel key={`s-${selected.id}`} plugin={selected} refresh={revision} onDirtyChange={(d) => (scriptDirtyRef.current = d)} />
                 </div>
                 <div className={cx('flex min-h-0 flex-1 flex-col', tab !== 'config' && 'hidden')}>
-                  <ConfigPanel key={`c-${selected.id}`} plugin={selected} onSaved={load} onDirtyChange={(d) => (configDirtyRef.current = d)} />
+                  <ConfigPanel
+                    key={`c-${selected.id}-${configEpoch}`}
+                    plugin={selected}
+                    onSaved={(saved) => {
+                      shownPrint.current = saved
+                      load()
+                    }}
+                    onDirtyChange={(d) => (configDirtyRef.current = d)}
+                  />
                 </div>
               </div>
 
@@ -340,6 +420,15 @@ export function PluginsView() {
           busy={deleting}
           onConfirm={confirmDelete}
           onClose={() => !deleting && setPendingDelete(null)}
+        />
+      )}
+
+      {missingId != null && (
+        <InfoDialog
+          title={t('plugins.missing.title')}
+          message={t('plugins.missing.message', { id: missingId })}
+          okLabel={t('plugins.missing.close')}
+          onClose={() => setMissingId(null)}
         />
       )}
 

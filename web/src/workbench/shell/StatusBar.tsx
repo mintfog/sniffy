@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { cx, StatusSpinner, Tooltip } from '../ui/primitives'
 import { downloadPercent, useUpdate } from '../lib/update'
 import { showTunError, useTun, useTunPhase, type TunPhase } from '../lib/tun'
+import { useMcpStatus } from '../lib/mcp'
 import { UpdateDialog } from '../ui/UpdateDialog'
 
 const STATUS_BUTTON = 'flex items-center gap-1.5 rounded-wb-sm px-1 outline-none transition-colors hover:bg-line focus-visible:shadow-focus'
@@ -20,6 +21,8 @@ interface StatusBarProps {
   /** 命中断点、正被按住的请求数；>0 时常驻提示并可点击前往。 */
   pausedCount?: number
   onGoBreakpoints?: () => void
+  /** 打开 MCP 页；MCP 开着时状态栏常驻在线的客户端数。 */
+  onGoMcp?: () => void
   /** 安装根证书到本机（TUN 模式下根证书未被信任时的入口）。 */
   onInstallCert: () => void
 }
@@ -34,6 +37,7 @@ export function StatusBar({
   connected,
   pausedCount = 0,
   onGoBreakpoints,
+  onGoMcp,
   onInstallCert,
 }: StatusBarProps) {
   const { t } = useTranslation()
@@ -70,6 +74,8 @@ export function StatusBar({
       )}
 
       <TunStatusItem onInstallCert={onInstallCert} />
+
+      <McpStatusItem onClick={onGoMcp} />
 
       <UpdateNotice />
 
@@ -160,6 +166,24 @@ function TunStatusItem({ onInstallCert }: { onInstallCert: () => void }) {
           </button>
         </Tooltip>
       )}
+    </>
+  )
+}
+
+const MCP_TONE = { ok: 'bg-ok', warn: 'bg-warn', danger: 'bg-danger' } as const
+
+function McpStatusItem({ onClick }: { onClick?: () => void }) {
+  const { t } = useTranslation()
+  const status = useMcpStatus()
+  if (!status?.enabled) return null
+  const tone = status.socket.state === 'listening' ? 'ok' : status.socket.state === 'in_use' ? 'warn' : 'danger'
+  return (
+    <>
+      <span className="h-3 w-px bg-line" />
+      <button type="button" onClick={onClick} className={STATUS_BUTTON}>
+        <span className={cx('h-1.5 w-1.5 rounded-full', MCP_TONE[tone])} />
+        {t('statusBar.mcp', { count: status.clients.length })}
+      </button>
     </>
   )
 }

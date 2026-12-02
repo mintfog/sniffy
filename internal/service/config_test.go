@@ -201,6 +201,11 @@ func TestConfigStoreUpdateValidation(t *testing.T) {
 		{"旁路阈值非正被拒", map[string]any{"largeBodyKiB": float64(0)}, func(c AppConfig) any { return c.LargeBodyKiB }, defaultLargeBodyKiB},
 		{"网卡 IPv6 开关直写", map[string]any{"tunIPv6": false}, func(c AppConfig) any { return c.TunIPv6 }, false},
 		{"拦截 QUIC 开关直写", map[string]any{"tunBlockQUIC": false}, func(c AppConfig) any { return c.TunBlockQUIC }, false},
+		{"MCP 总开关直写", map[string]any{"mcpEnabled": true}, func(c AppConfig) any { return c.MCPEnabled }, true},
+		{"MCP 修改档直写", map[string]any{"mcpAllowModify": true}, func(c AppConfig) any { return c.MCPAllowModify }, true},
+		{"MCP 发请求档直写", map[string]any{"mcpAllowNetwork": true}, func(c AppConfig) any { return c.MCPAllowNetwork }, true},
+		{"MCP 读取原文直写", map[string]any{"mcpRevealSecrets": true}, func(c AppConfig) any { return c.MCPRevealSecrets }, true},
+		{"MCP 开关类型不符被拒", map[string]any{"mcpEnabled": "true"}, func(c AppConfig) any { return c.MCPEnabled }, false},
 		{"绕过列表规范化", map[string]any{"tunBypass": []any{" 10.1.2.3/8 ", "", "192.168.1.5", "10.0.0.0/8", "2001:DB8::/32", "fe80::1"}},
 			func(c AppConfig) any { return c.TunBypass }, []string{"10.0.0.0/8", "192.168.1.5/32", "2001:db8::/32", "fe80::1/128"}},
 		{"绕过列表可清空", map[string]any{"tunBypass": []any{}}, func(c AppConfig) any { return c.TunBypass }, []string{}},
@@ -1273,5 +1278,16 @@ func TestTunAppsApplier(t *testing.T) {
 	}
 	if saved, ok := LoadSaved(dir); !ok || !slices.Equal(saved.TunIncludeApps, []string{"chrome", "curl"}) || !slices.Equal(saved.TunExcludeApps, []string{"steam"}) {
 		t.Fatalf("未保存: %+v/%v", saved, ok)
+	}
+}
+
+// TestPublicConfigCarriesMCPSettings 设置页按对外视图显示 MCP 的开关。
+func TestPublicConfigCarriesMCPSettings(t *testing.T) {
+	view := PublicConfig(AppConfig{MCPEnabled: true, MCPAllowModify: true, MCPAllowNetwork: true, MCPRevealSecrets: true})
+	if !view.MCPEnabled || !view.MCPAllowModify || !view.MCPAllowNetwork || !view.MCPRevealSecrets {
+		t.Errorf("对外视图丢了 MCP 开关: %+v", view)
+	}
+	if def := defaultAppConfig(); def.MCPEnabled || def.MCPAllowModify || def.MCPAllowNetwork || def.MCPRevealSecrets {
+		t.Errorf("MCP 默认应全部关闭: %+v", def)
 	}
 }

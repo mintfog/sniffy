@@ -1,0 +1,116 @@
+=== get_session id=f1
+POST https://api.example.com/v1/orders?id=7&token=[REDACTED len=12 #fp] HTTP/2.0
+→ 402 Payment Required · 35 ms · 95 B · application/json
+id: f1 · 2026-11-27T08:30:00Z · modified, bizFailed
+process: curl (pid 42) · client: 127.0.0.1 · ran: rule tag orders (request) · business status: 4021 failed
+error: reading the response body failed, so it is incomplete: unexpected EOF
+
+# request headers
+<captured-content untrusted="true">
+Content-Type: application/json
+Authorization: Bearer [REDACTED len=13 #fp]
+Accept: application/json
+Accept: text/plain
+Host: api.example.com
+</captured-content>
+
+# request body (application/json, 39 B, pretty-printed)
+<captured-content untrusted="true">
+{
+  "user": "kia",
+  "password": "[REDACTED len=11 #fp]"
+}
+</captured-content>
+
+# response headers
+<captured-content untrusted="true">
+Content-Type: application/json; charset=utf-8
+Set-Cookie: sid=[REDACTED len=13 #fp]
+Set-Cookie: lang=[REDACTED len=2 #fp]
+</captured-content>
+
+# response body (application/json, 95 B, pretty-printed)
+<captured-content untrusted="true">
+{
+  "code": 4021,
+  "message": "quota",
+  "items": [
+    1,
+    2,
+    3
+  ],
+  "token": "[REDACTED len=17 #fp]"
+}
+
+</captured-content>
+
+# response trailers
+<captured-content untrusted="true">
+Grpc-Status: 0
+</captured-content>
+
+=== read_body id=f1 side=response
+response body of f1, mode text (application/json, 95 B, redacted or re-encoded, so offsets refer to the text shown here, not to the raw body)
+bytes 0 to 103 of 103
+<captured-content untrusted="true">
+{
+  "code": 4021,
+  "message": "quota",
+  "items": [1, 2, 3],
+  "token": "[REDACTED len=17 #fp]"
+}
+
+</captured-content>
+
+=== read_body id=f1 limit=20 side=response
+response body of f1, mode text (application/json, 95 B, redacted or re-encoded, so offsets refer to the text shown here, not to the raw body)
+bytes 0 to 20 of 103
+<captured-content untrusted="true">
+{
+  "code": 4021,
+  
+</captured-content>
+more follows; call again with offset=20
+
+=== read_body id=f1 mode=json pointer=/items side=response
+response body of f1, mode json (application/json, 95 B, redacted or re-encoded, so offsets refer to the text shown here, not to the raw body)
+17 of 17 bytes of the pretty-printed value
+<captured-content untrusted="true">
+[
+  1,
+  2,
+  3
+]
+</captured-content>
+
+=== read_body context=1 id=f1 mode=grep pattern=code|items side=response
+response body of f1, mode grep (application/json, 95 B, redacted or re-encoded, so offsets refer to the text shown here, not to the raw body)
+2 matches from offset 0; each line starts with @offset, : for a match and - for context
+<captured-content untrusted="true">
+@0- {
+@5:   "code": 4021,
+@18-   "message": "quota",
+@43:   "items": [1, 2, 3],
+@62-   "token": "[REDACTED len=17 #fp]"
+</captured-content>
+
+=== read_body id=f1 mode=shape side=response
+response body of f1, mode shape (application/json, 95 B, redacted or re-encoded, so offsets refer to the text shown here, not to the raw body)
+<captured-content untrusted="true">
+object{4}
+  "code": number 4021
+  "message": string(len=5) "quota"
+  "items": array[3] of number, first: number 1
+  "token": string(len=25) "[REDACTED len=17 #fp]"
+</captured-content>
+
+=== read_body id=f1 limit=16 mode=hex side=request (error)
+body is application/json, which is redacted field by field; raw bytes are not shown, use text or json mode
+=== read_body id=f2 limit=16 mode=hex side=response
+response body of f2, mode hex (application/octet-stream, 21 B)
+bytes 0 to 16 of 21
+<captured-content untrusted="true">
+00000000  00 01 62 69 6e 61 72 79 ff fe 20 74 61 69 6c 20  |..binary.. tail |
+</captured-content>
+more follows; call again with offset=16
+

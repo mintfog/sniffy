@@ -40,12 +40,20 @@ After startup:
 | `-api-tls-cert`         | empty       | TLS certificate for the management API             |
 | `-api-tls-key`          | empty       | TLS private key for the management API             |
 | `-allow-insecure-api`   | off         | Allow the management API to serve plain HTTP on a non-loopback address |
+| `-mcp`                  | off         | Turn on MCP, read-only by default                  |
+| `-mcp-allow`            | empty       | Further MCP tiers, comma-separated: `modify`, `network` |
+| `-mcp-reveal-secrets`   | off         | Allow MCP to read raw credentials                  |
+| `-mcp-relay`            | off         | Run as the MCP relay, started by an MCP client     |
 | `-v`                    | off         | Verbose logging                                    |
 | `-version`              | —           | Print the version and exit                         |
 
 Precedence is **defaults < `config.json` < explicitly given command-line flags**.
 
 Everything else on the proxy side (upstream proxy, decryption scope, throttling, proxy authentication, …) is configured through `config.json` or `PUT /api/config`, see the [Configuration reference](/en/docs/configuration/).
+
+## MCP
+
+With `-mcp`, AI assistants connect over MCP: through `/mcp` on the management API, checked with the same token, or through this binary started by the client on the same machine with `-mcp-relay`, acting as the relay. MCP is read-only unless `-mcp-allow` adds `modify` or `network`. See [MCP](/en/docs/mcp/#headless-service).
 
 ## Authentication
 

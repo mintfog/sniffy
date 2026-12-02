@@ -30,6 +30,9 @@ type Manifest struct {
 	// SettingsSchema 由插件作者声明,驱动配置页按字段类型渲染表单;为空时配置页回退到裸 JSON 编辑。
 	// 仅描述 Settings 的字段,不参与脚本运行时(脚本读到的仍是 Settings 值)。
 	SettingsSchema []SettingField `json:"settingsSchema,omitempty"`
+	// CreatedBy 是插件的来源，MCP 创建的形如 mcp:Claude Code，界面创建与手动放进目录的为空。
+	// manifestFromMap 不读它，界面与 REST 改不了来源。
+	CreatedBy string `json:"createdBy,omitempty"`
 }
 
 // SettingField 描述一个可配置项,供 UI 生成对应类型的输入控件。
@@ -78,8 +81,21 @@ func saveManifest(dir string, m Manifest) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0o644); err != nil {
+	if err := writeManifestFile(dir, data); err != nil {
 		return fmt.Errorf("写入 plugin.json: %v", err)
+	}
+	return nil
+}
+
+// writeManifestFile 经临时文件改名写清单，写到一半失败时原清单不受影响。返回的是未加工的错误。
+func writeManifestFile(dir string, data []byte) error {
+	path := filepath.Join(dir, "plugin.json")
+	if err := os.WriteFile(path+".tmp", data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		_ = os.Remove(path + ".tmp")
+		return err
 	}
 	return nil
 }
@@ -119,6 +135,7 @@ func manifestToMap(m Manifest) map[string]any {
 		"blacklist":      m.Blacklist,
 		"settings":       m.Settings,
 		"settingsSchema": m.SettingsSchema,
+		"createdBy":      m.CreatedBy,
 	}
 }
 

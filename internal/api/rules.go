@@ -34,6 +34,10 @@ func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "invalid json")
 			return
 		}
+		if err := service.ValidateRule(&rule); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		ok(w, s.svc.CreateRule(&rule))
 	default:
 		failMethodNotAllowed(w, http.MethodGet, http.MethodHead, http.MethodPost)
@@ -86,6 +90,10 @@ func (s *Server) handleRule(w http.ResponseWriter, r *http.Request) {
 		var rule service.InterceptRule
 		if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
 			fail(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+		if err := service.ValidateRule(&rule); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		updated, found := s.svc.UpdateRule(id, &rule)

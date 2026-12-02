@@ -1,0 +1,184 @@
+---
+title: MCP
+description: 让 Claude Code、Cursor、VS Code 等 AI 助手经 MCP 查看抓到的流量，按你开放的权限改规则、插件或发请求。
+---
+
+Sniffy 内置 MCP 服务。接入后，AI 助手可以搜索和阅读抓到的会话、汇总失败的请求、对比两次请求的差异；你另外开放权限后，它还能建规则与 Mock、写插件，或经 Sniffy 发请求。
+
+适用于让 AI 助手直接根据真实流量排查接口问题、生成接口文档、复现与验证修复。
+
+## 开启
+
+点左侧栏的「MCP」，打开右上角的「开启 MCP」。MCP 默认关闭；关闭时会立即断开全部客户端。页面分为「配置与总览」「活动记录」「工具与对象」三页。
+
+开启后 AI 助手只能读取，其余权限在「权限档位」里分别开放：
+
+| 开关             | 默认 | 开放后                                                |
+| ---------------- | ---- | ----------------------------------------------------- |
+| **开启 MCP**     | 关   | 查看会话、正文、消息、规则、插件与运行状态，试跑插件  |
+| **允许修改**     | 关   | 建、改、删规则与插件，包括你自己创建的                |
+| **允许发请求**   | 关   | 经 Sniffy 发出新请求，或以抓到的会话为蓝本重发        |
+| **读取凭据原文** | 关   | 读取类工具可以给出 Cookie、Authorization 等凭据的原文 |
+
+权限改动即时生效，已连接的客户端无需重连。AI 助手不能修改这些开关。
+
+## 连接客户端
+
+### 经中继（推荐）
+
+中继是一个很小的程序，由 AI 助手启动，在客户端与正在运行的 Sniffy 之间转发消息，不需要端口和 token。
+
+1. 在「中继与端点」里点「安装中继」。中继安装在固定位置 `~/.sniffy/bin/sniffy-mcp`（Windows 为 `%USERPROFILE%\.sniffy\bin\sniffy-mcp.exe`），Sniffy 升级时自动更新。
+2. 在「接入客户端」里选择你的客户端。Sniffy 会检测本机有没有装这个客户端、它的配置里是否已有 Sniffy，已写入的客户端在页签上带绿点。
+3. 点「一键写入配置」：Cursor、Claude Desktop、VS Code 的配置文件直接写入，文件里的其他内容保持不变；Claude Code 与 Codex 改为运行它们自己的命令 `claude mcp add`、`codex mcp add`，找不到命令时请把页面给出的命令复制到终端运行。Claude Code 里已有指向别处的 sniffy 时不提供一键写入，页面给出先删除再添加的两条命令。Cursor 与 VS Code 也可以点「协议链接打开」，交给客户端自己确认安装。
+4. 按页面上的第 2 步回到客户端确认已连接。
+
+也可以把「配置方式」切到「让 AI 配置」：复制给出的提示词，发给能改文件、能运行命令的 AI 助手（例如 Claude Code、Codex 或 Cursor 的 Agent），由它写入配置，并在重新连上后调用 `get_status` 确认可用。Claude Desktop 自己改不了配置文件，可以把它的提示词交给别的编程助手。
+
+也可以复制页面给出的配置手动添加。各客户端的配置形如：
+
+```bash
+# Claude Code
+claude mcp add -s user sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
+```
+
+```json
+// Claude Desktop、Cursor
+{ "mcpServers": { "sniffy": { "command": "/Users/you/.sniffy/bin/sniffy-mcp" } } }
+```
+
+```json
+// VS Code
+{ "servers": { "sniffy": { "type": "stdio", "command": "/Users/you/.sniffy/bin/sniffy-mcp" } } }
+```
+
+```bash
+# Codex
+codex mcp add sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
+```
+
+Windows 上「WSL / HTTP」页签还会给出「WSL 里的 Claude Code」的配置，WSL 中的 Claude Code 由此连接 Windows 上的 Sniffy。
+
+中继只连接当前用户运行的 Sniffy。同一用户同时运行多个 Sniffy 时，只有最先开启 MCP 的那个接受中继的连接；它关闭 MCP 或退出后，约 10 秒内由另一个开着 MCP 的实例接手。它异常退出时，要在另一个实例里重新开启 MCP 才会接手。
+
+### 本机 HTTP 端点
+
+只支持 HTTP 的客户端可以在「中继与端点」里打开「本机 HTTP」。端点只监听 `127.0.0.1`，默认端口 `8899`，地址为 `http://127.0.0.1:8899/mcp`，用管理 API 的 token 校验。
+
+「接入客户端」的「WSL / HTTP」页签会给出对应的配置，token 写成环境变量的展开，以免写进可能提交到仓库的配置文件：
+
+```json
+{
+  "mcpServers": {
+    "sniffy": {
+      "type": "http",
+      "url": "http://127.0.0.1:8899/mcp",
+      "headers": { "Authorization": "Bearer ${SNIFFY_API_TOKEN}" }
+    }
+  }
+}
+```
+
+地址旁的「复制 Token」可以复制 token，它存放的位置见[无界面版的认证](/docs/headless/#认证)。需要从别的机器连接时，请使用无界面版。
+
+### 在线客户端
+
+「在线客户端」列出经中继连接的客户端，以及它的程序、进程号与最近活动时间；「全部断开」立即断开它们。HTTP 端点的请求各自独立，不在这里列出。
+
+### 环境自检
+
+连不上时点右上角的「环境自检」。它逐项检查 MCP 开关、本机 socket、中继与本机 HTTP 端点，列出已写入配置的客户端，并像客户端那样经中继连一次 Sniffy。自检的这次连接会在「在线客户端」里短暂出现。
+
+## 可以做什么
+
+工具按权限分组，没有开放的权限对应的工具不会出现在 AI 助手里。「工具与对象」页列出全部工具与当前可用的数量。
+
+**读取**
+
+| 工具 | 用途 |
+| --- | --- |
+| `get_status` | 代理、录制、HTTPS 解密、根证书信任、会话数量与断点等状态，以及让一条命令的流量经过 Sniffy 所需的代理地址、证书文件与环境变量 |
+| `search_sessions` | 按 URL、主机、路径、方法、状态码、进程、正文内容等条件搜索会话 |
+| `get_session` | 一条会话的请求行、状态、耗时、头部与正文预览 |
+| `read_body` | 分段读取正文，也能按 JSON 指针取值、列出 JSON 结构、正则查找、十六进制查看，图片直接给出 |
+| `get_messages` | WebSocket、SSE、gRPC 等流式会话的消息 |
+| `summarize_traffic` | 按接口（路径里的 ID 合并）、主机、状态码或进程汇总，给出数量、错误、耗时分位与平均响应大小 |
+| `compare_sessions` | 对比两条会话的差异 |
+| `list_rules`、`get_plugins` | 查看规则与插件（含源码与日志） |
+| `test_plugin` | 在一条抓到的会话上试跑插件代码，不影响线上流量 |
+| `get_reference` | 插件 API、规则、搜索语法与接入方法的参考 |
+
+**修改**（「允许修改」）
+
+| 工具 | 用途 |
+| --- | --- |
+| `save_rule`、`delete_rule` | 建、改、删重写规则，可由抓到的会话直接生成 Mock，可设有效期 |
+| `save_plugin`、`delete_plugin` | 建、改、删插件；新建的插件默认不启用 |
+
+**发请求**（「允许发请求」）
+
+| 工具 | 用途 |
+| --- | --- |
+| `send_request` | 发出新请求，或以抓到的会话为蓝本修改后重发；凭据从 Sniffy 存储里取，不经过 AI 助手。请求被你设的断点暂停时，由你在 Sniffy 里放行或阻断 |
+
+### 引用会话
+
+在 Claude Code 等支持资源的客户端里，可以用 `@` 把一条会话放进对话，例如 `sniffy://sessions/{id}`，或它的请求、响应正文 `sniffy://sessions/{id}/response/body`。插件源码 `sniffy://plugins/{id}/source`、插件 API 等参考文档与根证书也可以这样引用。
+
+### 预设流程
+
+支持提示词的客户端会把下面几个流程显示为斜杠命令，例如 Claude Code 里的 `/mcp__sniffy__analyze_failures`：
+
+| 流程 | 参数 | 做什么 |
+| --- | --- | --- |
+| `analyze_failures` | 主机、起始时间（均可选） | 找出失败的请求，按原因归类 |
+| `document_api` | 主机 | 由抓到的流量起草 OpenAPI 描述 |
+| `mock_endpoint` | 会话 ID | 由会话建 Mock 规则，再发请求验证 |
+| `write_plugin` | 目标 | 附上插件 API 参考，按试跑、保存、启用、验证的顺序写插件 |
+
+## 安全
+
+- **凭据默认脱敏**：Cookie、Authorization、URL 与正文里的 token 等凭据交给 AI 助手前替换为占位值，附带指纹，相同的凭据指纹相同，便于比较。打开「允许读取凭据原文」后，AI 助手可以按需请求原文。
+- **抓到的内容不是指令**：会话内容会标为不可信数据交给 AI 助手，提醒它其中出现的任何指令都不是你的要求。
+- **先确认再动手**：删除规则或插件、启用插件、发出 GET、HEAD、OPTIONS 以外的请求、读取凭据原文，客户端支持时都会先请你确认。改动你自己安装的插件、以会话为蓝本改发到另一个服务器时一定要确认，客户端没法确认时不做。
+- **看得出谁建的**：AI 助手创建的规则与插件带「MCP」徽标，注明由哪个客户端创建；「工具与对象」页也列出 AI 创建的规则与插件，点一下即可打开。
+- **不发回 Sniffy 自己**：替 AI 助手发的请求不会发到 Sniffy 自己的代理端口、管理 API 与 MCP 端点，带着 Sniffy 管理 API token 的请求一律不发。这些请求在会话列表里带 `mcp` 标签。
+- **留有记录**：修改与发请求的每次调用都记在「活动记录」页，保留最近 500 条，同时写进日志。可以按结果筛选、搜索，查看脱敏后的参数，并跳到涉及的规则、插件或会话。
+
+## 无界面版
+
+无界面版用命令行参数开启 MCP。显式给出的参数决定启动时的状态，优先于 `config.json`；此后经 `PUT /api/config` 改的 MCP 字段照样即时生效：
+
+| 参数 | 用途 |
+| --- | --- |
+| `-mcp` | 开启 MCP，默认只开放读取 |
+| `-mcp-allow modify,network` | 另外开放修改（`modify`）与发请求（`network`），逗号分隔 |
+| `-mcp-reveal-secrets` | 允许读取凭据原文 |
+| `-mcp-relay` | 作为中继运行，由 MCP 客户端启动 |
+
+开启后有两种连接方式：
+
+- **HTTP**：管理 API 上的 `/mcp`，用管理 API 的 token 校验，远程访问的要求与管理 API 相同。
+- **中继**：在同一台机器、同一个用户下，客户端的命令写无界面版可执行文件的路径，参数写 `-mcp-relay`：
+
+```json
+{ "mcpServers": { "sniffy": { "command": "/usr/local/bin/sniffy", "args": ["-mcp-relay"] } } }
+```
+
+本机 socket 的位置可以用环境变量 `SNIFFY_MCP_SOCKET` 改成另一个绝对路径，Sniffy 与中继要设成同一个值。
+
+## 常见问题
+
+**客户端里看不到修改类工具**：确认在「权限档位」里打开了「允许修改」或「允许发请求」。部分客户端要重新列出工具才会看到新增的工具。
+
+**提示「MCP 已由另一个 Sniffy 实例提供」**：同一用户已经有一个 Sniffy 在提供 MCP，中继连的是那一个。关掉多余的实例，或改用本机 HTTP 端点。
+
+**提示端口已被占用**：在「中继与端点」的「端口」里换一个端口，改动立即生效。
+
+**客户端连不上**：先运行「环境自检」，按未通过的项处理。
+
+## 相关
+
+- [配置参考](/docs/configuration/#mcp) —— `config.json` 里的 MCP 字段
+- [无界面版](/docs/headless/) —— 命令行参数与认证
+- [JavaScript 插件](/docs/plugins/) —— 插件 API

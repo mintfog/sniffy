@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/flow"
 	"github.com/mintfog/sniffy/internal/netbind"
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/pkg/process"
 )
 
@@ -27,7 +29,7 @@ import (
 const shutdownGrace = 2 * time.Second
 
 // ErrProxyLoop 标识实际拨号结果指向当前代理监听器。
-var ErrProxyLoop = errors.New("拒绝连接代理自身的监听端口")
+var ErrProxyLoop = errors.New(flow.ErrTextProxyLoop)
 
 const outboundDialTimeout = 30 * time.Second
 
@@ -122,7 +124,7 @@ func (tl *TCPListener) Start() error {
 		return fmt.Errorf("failed to start TCP listener on %s: %w", addr, err)
 	}
 
-	tl.listener = listener
+	tl.listener = ownports.Track(listener)
 	tl.isRunning = true
 
 	// Stop 取消了上一轮的 ctx,重启必须换一个新的:否则 accept 循环一进入就从
@@ -330,6 +332,9 @@ func (tl *TCPListener) DialContext(ctx context.Context, network, address string)
 	if bound := tl.boundDialer.Load(); bound != nil {
 		dialer = bound
 	}
+	if ownports.Guarded(ctx) {
+		dialer = ownports.Guard(dialer)
+	}
 	conn, err := dialer.DialContext(ctx, network, types.PinnedDialAddr(ctx, address))
 	if err != nil {
 		return nil, err
@@ -383,8 +388,8 @@ func (tl *TCPListener) acceptConnections(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if tcpListener, ok := listener.(*net.TCPListener); ok {
-			tcpListener.SetDeadline(time.Now().Add(1 * time.Second))
+		if d, ok := listener.(interface{ SetDeadline(time.Time) error }); ok {
+			_ = d.SetDeadline(time.Now().Add(1 * time.Second))
 		}
 
 		conn, err := listener.Accept()

@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/service"
 )
@@ -26,6 +28,7 @@ type Server struct {
 	certs      CertificateManager
 	sender     RequestSender
 	wsComposer WebSocketComposer
+	mcp        atomic.Pointer[http.Handler]
 	hub        *Hub
 	httpSrv    *http.Server
 	addr       string
@@ -80,12 +83,22 @@ func (s *Server) SetTLS(certFile, keyFile string) {
 	s.tlsKey = keyFile
 }
 
+// SetMCPHandler 在精确路径 /mcp 上提供 MCP，与其它端点一样要求 token。可随时调用，nil 取下 /mcp。
+func (s *Server) SetMCPHandler(h http.Handler) {
+	if h == nil {
+		s.mcp.Store(nil)
+		return
+	}
+	s.mcp.Store(&h)
+}
+
 // Listen 绑定监听地址并校验 TLS 配置，成功后由 Serve 提供服务。
 func (s *Server) Listen() error {
 	ln, err := net.Listen("tcp", s.addr)
 	if err != nil {
 		return err
 	}
+	ln = ownports.Track(ln)
 	listener, tlsConf := net.Listener(ln), (*tls.Config)(nil)
 	if s.tlsCert != "" && s.tlsKey != "" {
 		cert, err := tls.LoadX509KeyPair(s.tlsCert, s.tlsKey)
@@ -200,4 +213,17 @@ func (s *Server) routes(mux router) {
 	mux.HandleFunc("/api/import", s.handleImportSessions)
 
 	mux.HandleFunc("/api/ws", s.hub.handleWS)
+
+	// 精确模式：/mcp 之下的路径不归 MCP，返回 404。
+	mux.HandleFunc("/mcp", s.serveMCP)
+}
+
+// serveMCP 交给当前挂上的 MCP 处理器，MCP 关闭时返回 404。
+func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
+	h := s.mcp.Load()
+	if h == nil {
+		http.NotFound(w, r)
+		return
+	}
+	(*h).ServeHTTP(w, r)
 }

@@ -36,6 +36,8 @@ import { RuleActions } from './rules/RuleActions'
 import { ACTION_ICON } from './rules/actions'
 import './rules/rules.css'
 import {
+  agentSource,
+  mergeRules,
   toInterceptRule,
   toLocalRule,
   type Condition,
@@ -77,6 +79,19 @@ const CONDITION_TYPE_LABEL: Record<ConditionType, string> = {
   query: 'Query',
 }
 
+type SourceFilter = 'all' | 'user' | 'mcp'
+
+const sourceFilterOptions = (
+  t: TFunction
+): { value: SourceFilter; label: string }[] => [
+  { value: 'all', label: t('rules.source.all') },
+  { value: 'user', label: t('rules.source.user') },
+  { value: 'mcp', label: t('rules.source.mcp') },
+]
+
+const matchesSource = (rule: Rule, source: SourceFilter) =>
+  source === 'all' || (agentSource(rule) !== null) === (source === 'mcp')
+
 let seq = 100
 const nextId = (p: string) => `${p}${seq++}`
 
@@ -101,6 +116,7 @@ export function RulesView() {
   const [rules, setRules] = useState<Rule[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
   const [query, setQuery] = useState('')
+  const [source, setSource] = useState<SourceFilter>('all')
   const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState(false)
   /** 拉取规则列表期间不提示「规则不存在」，定位目标可能还在路上。 */
@@ -122,9 +138,14 @@ export function RulesView() {
   const deletedRef = useRef(new Set<string>())
   const saveRequests = useRef(new Map<string, Promise<boolean>>())
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  // 本窗口每次写入规则都记一个递增序号；拉取开始之后写过的规则，拉回的列表可能还是旧的。
+  const writeSeq = useRef(0)
+  const lastWrite = useRef(new Map<string, number>())
+  const noteWrite = (id: string) => lastWrite.current.set(id, ++writeSeq.current)
 
   const conditionTypeOpts = useMemo(() => conditionTypeOptions(t), [t])
   const conditionOpOpts = useMemo(() => conditionOpOptions(t), [t])
+  const sourceOpts = useMemo(() => sourceFilterOptions(t), [t])
 
   useEffect(() => {
     let alive = true
@@ -133,14 +154,22 @@ export function RulesView() {
       new URLSearchParams(window.location.search).get('rule') ||
       ''
     setSelectedId(target)
-    // 定位目标可能是别的窗口刚创建的：拉全量后只追加本地缺的，不覆盖本地编辑；
-    // 本窗口删掉的不补回，删除请求可能尚未落盘。同一时刻只有一个拉取在途。
+    // 规则可能由别的窗口或 MCP 增删改，也可能到期：拉全量后合入，不覆盖正在编辑、保存中或拉取开始后
+    // 本窗口写过的规则；本窗口删掉的不补回，删除请求可能尚未落盘。同一时刻只有一个拉取在途，
+    // 在途时收到 rules_changed 就在它结束后再拉一次。
     let syncing = false
+    let dirty = false
     let locates = 0
     const sync = () => {
       if (syncing) return
       syncing = true
+      dirty = false
       const seen = locates
+      const since = writeSeq.current
+      const busy = (id: string) =>
+        id in saveTimers.current ||
+        saveRequests.current.has(id) ||
+        (lastWrite.current.get(id) ?? 0) > since
       setPulling(true)
       setLoadError(false)
       Bridge.getRules()
@@ -149,14 +178,10 @@ export function RulesView() {
           syncing = false
           const fresh = (list ?? []).filter(r => !deletedRef.current.has(r.id))
           setReady(true)
-          setRules(cur => {
-            const known = new Set(cur.map(r => r.id))
-            const added = fresh.filter(r => !known.has(r.id)).map(toLocalRule)
-            return added.length ? [...cur, ...added] : cur
-          })
+          setRules(cur => mergeRules(cur, fresh, busy, isTempId))
           setSelectedId(cur => cur || fresh[0]?.id || '')
           // 拉取途中收到的定位目标可能在这份列表之后才创建。
-          if (locates !== seen && !fresh.some(r => r.id === target)) sync()
+          if (dirty || (locates !== seen && !fresh.some(r => r.id === target))) sync()
           else setPulling(false)
         })
         .catch(() => {
@@ -168,11 +193,17 @@ export function RulesView() {
     }
     sync()
     let off = () => {}
+    let offChanged = () => {}
     try {
+      offChanged = Events.On('rules_changed', () => {
+        if (syncing) dirty = true
+        else sync()
+      })
       off = Events.On('rule_select', (event: { data?: unknown }) => {
         if (typeof event.data !== 'string' || !event.data) return
         takeRuleSelection()
         setQuery('')
+        setSource('all')
         setSelectedId(event.data)
         target = event.data
         locates++
@@ -184,6 +215,7 @@ export function RulesView() {
     return () => {
       alive = false
       off()
+      offChanged()
     }
   }, [])
 
@@ -191,8 +223,9 @@ export function RulesView() {
   const filtered = rules
     .filter(
       r =>
-        r.name.toLowerCase().includes(searchQuery) ||
-        summarize(r, t).toLowerCase().includes(searchQuery)
+        matchesSource(r, source) &&
+        (r.name.toLowerCase().includes(searchQuery) ||
+          summarize(r, t).toLowerCase().includes(searchQuery))
     )
     .sort((a, b) => a.priority - b.priority)
   const selected = rules.find(r => r.id === selectedId) ?? null
@@ -219,7 +252,24 @@ export function RulesView() {
     const previous = saveRequests.current.get(rule.id) ?? Promise.resolve(true)
     const request = previous
       .then(() => Bridge.updateRule(rule.id, toInterceptRule(rule)))
-      .then(updated => updated !== null)
+      .then(updated => {
+        noteWrite(rule.id)
+        if (!updated) return false
+        // 只记下后端的版本与只读字段，内容以本地为准，免得覆盖保存途中的新编辑。
+        setRules(rules =>
+          rules.map(item =>
+            item.id === rule.id
+              ? {
+                  ...item,
+                  updatedAt: updated.updatedAt || undefined,
+                  createdBy: updated.createdBy || undefined,
+                  expiresAt: updated.expiresAt || undefined,
+                }
+              : item
+          )
+        )
+        return true
+      })
       .catch(() => false)
     saveRequests.current.set(rule.id, request)
     void request.then(saved => {
@@ -266,9 +316,14 @@ export function RulesView() {
       () => null
     )
     const rule = created ? toLocalRule(created) : draft
-    setRules(rules => [...rules, rule])
+    if (created) noteWrite(rule.id)
+    // 创建引起的 rules_changed 可能先一步把它拉了回来。
+    setRules(rules =>
+      rules.some(r => r.id === rule.id) ? rules : [...rules, rule]
+    )
     setSelectedId(rule.id)
     setQuery('')
+    setSource('all')
     setFocusNameId(rule.id)
   }
 
@@ -403,8 +458,14 @@ export function RulesView() {
               />
             </div>
           </div>
-          <div className="mb-2 flex items-center justify-between px-4 text-[11px] text-fg-faint">
-            <span>{t('rules.list')}</span>
+          <div className="mb-2 flex items-center justify-between gap-2 px-4 text-[11px] text-fg-faint">
+            <SelectMenu
+              label={t('rules.source.label')}
+              value={source}
+              onChange={setSource}
+              options={sourceOpts}
+              className="min-w-0"
+            />
             <span>{filtered.length}</span>
           </div>
           <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2">
@@ -418,6 +479,7 @@ export function RulesView() {
                 ? ACTION_ICON[rule.actions[0].type]
                 : Shuffle
               const active = rule.id === selectedId
+              const client = agentSource(rule)
               return (
                 <button
                   key={rule.id}
@@ -450,6 +512,14 @@ export function RulesView() {
                       <span className="truncate text-2xs font-medium">
                         {rule.name || t('rules.untitled')}
                       </span>
+                      {client !== null && (
+                        <span
+                          title={t('rules.source.by', { client })}
+                          className="shrink-0 rounded bg-elevated px-1 text-[10px] leading-4 text-fg-muted"
+                        >
+                          {t('rules.source.badge')}
+                        </span>
+                      )}
                       <span
                         className={cx(
                           'ml-auto h-1.5 w-1.5 shrink-0 rounded-full',
@@ -487,6 +557,7 @@ export function RulesView() {
           <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-6 max-[800px]:px-4">
             <SlidersHorizontal className="h-3.5 w-3.5 text-fg-faint" />
             <span className="text-2xs text-fg-muted">{t('rules.edit')}</span>
+            <RuleOrigin rule={selected} />
             <span
               role="status"
               className={cx(
@@ -796,5 +867,24 @@ export function RulesView() {
         />
       )}
     </SplitView>
+  )
+}
+
+/** 编辑区标题栏里规则的来源与到期时刻，界面创建的长期规则不显示。 */
+function RuleOrigin({ rule }: { rule: Rule }) {
+  const { t } = useTranslation()
+  const client = agentSource(rule)
+  const expires = rule.expiresAt ? new Date(rule.expiresAt) : null
+  const parts = [
+    client !== null && t('rules.source.by', { client }),
+    expires &&
+      !Number.isNaN(expires.getTime()) &&
+      t('rules.expires', { time: expires.toLocaleString() }),
+  ].filter(Boolean)
+  if (!parts.length) return null
+  return (
+    <span className="min-w-0 truncate text-[11px] text-fg-faint">
+      {parts.join(' · ')}
+    </span>
   )
 }

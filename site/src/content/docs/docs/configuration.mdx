@@ -128,6 +128,19 @@ Windows 上缓存位于本地应用数据目录，不参与配置目录的漫游
 
 超限且带有 `Content-Encoding` 的响应保留线上编码；会话记录头部和转发字节数，正文不留缓存，无法预览或另存。其余透传响应的正文保存在缓存目录，可在详情页预览。
 
+### MCP
+
+| 字段               | 类型   | 默认    | 说明                                                       |
+| ------------------ | ------ | ------- | ---------------------------------------------------------- |
+| `mcpEnabled`       | bool   | `false` | 开启 MCP，开启后只能读取                                   |
+| `mcpAllowModify`   | bool   | `false` | 允许修改：建、改、删规则与插件，包括你自己创建的           |
+| `mcpAllowNetwork`  | bool   | `false` | 允许发请求                                                 |
+| `mcpRevealSecrets` | bool   | `false` | 允许读取凭据原文                                           |
+| `mcpHttpEnabled`   | bool   | `false` | 开启桌面版的本机 HTTP 端点；headless 忽略                  |
+| `mcpHttpPort`      | number | `8899`  | 本机 HTTP 端点的端口，范围 1–65535；headless 忽略          |
+
+改动即时生效。AI 助手不能修改这些字段。无界面版的 `/mcp` 挂在管理 API 上，显式给出的 `-mcp` 系列参数在启动时优先于这些字段，此后经 `PUT /api/config` 改的照样即时生效。用法见 [MCP](/docs/mcp/)。
+
 ## 修改配置的三种方式
 
 ### 界面

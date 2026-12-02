@@ -99,6 +99,17 @@ export default defineConfig({
           ],
         },
         {
+          label: "集成",
+          translations: { en: "Integrations" },
+          items: [
+            {
+              label: "MCP",
+              slug: "docs/mcp",
+              translations: { en: "MCP" },
+            },
+          ],
+        },
+        {
           label: "部署",
           translations: { en: "Deployment" },
           items: [

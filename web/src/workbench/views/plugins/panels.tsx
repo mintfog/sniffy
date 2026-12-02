@@ -7,9 +7,9 @@ import { cx } from '../../ui/primitives'
 import { FieldGroup } from '../../ui/native'
 import { PluginEditor } from './editor'
 import { PLUGIN_TEMPLATES, type PluginTemplate } from './templates'
-import { LOG_TONE, type LogEntry, type Plugin, type SettingField } from './model'
+import { canonSettings, configPrint, LOG_TONE, type LogEntry, type Plugin, type SettingField } from './model'
 
-export function ScriptPanel({ plugin, onDirtyChange }: { plugin: Plugin; onDirtyChange?: (dirty: boolean) => void }) {
+export function ScriptPanel({ plugin, refresh = 0, onDirtyChange }: { plugin: Plugin; refresh?: number; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation()
   const [source, setSource] = useState('')
   const [savedSource, setSavedSource] = useState('')
@@ -39,6 +39,27 @@ export function ScriptPanel({ plugin, onDirtyChange }: { plugin: Plugin; onDirty
       alive = false
     }
   }, [plugin.id])
+
+  // 插件在别处改动后 refresh 会变：没有未保存的编辑时换成磁盘上的源码；内容相同时编辑器不动，光标与撤销栈都在。
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const seenRefresh = useRef(refresh)
+  useEffect(() => {
+    if (refresh === seenRefresh.current) return
+    seenRefresh.current = refresh
+    let alive = true
+    Bridge.getPluginSource(plugin.id)
+      .then((s) => {
+        if (!alive || dirtyRef.current) return
+        setLoadError(null)
+        setSource(s ?? '')
+        setSavedSource(s ?? '')
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [refresh, plugin.id])
 
   const onEdit = (v: string) => {
     editedRef.current = true
@@ -217,15 +238,6 @@ function mergeSettings(current: Record<string, unknown>, schema: SettingField[])
   return out
 }
 
-/** 键序无关的规整序列化，供脏检查比较（表单/JSON 两态与键序差异不应误判为已改）。 */
-function canonSettings(v: unknown): string {
-  return JSON.stringify(v, (_k, val) =>
-    val && typeof val === 'object' && !Array.isArray(val)
-      ? Object.fromEntries(Object.keys(val as Record<string, unknown>).sort().map((k) => [k, (val as Record<string, unknown>)[k]]))
-      : val,
-  )
-}
-
 /** schema 驱动的单个配置项控件。 */
 function SchemaField({ field, value, onChange }: { field: SettingField; value: unknown; onChange: (v: unknown) => void }) {
   const label = field.label || field.key
@@ -290,7 +302,8 @@ function SchemaField({ field, value, onChange }: { field: SettingField; value: u
   )
 }
 
-export function ConfigPanel({ plugin, onSaved, onDirtyChange }: { plugin: Plugin; onSaved: () => void; onDirtyChange?: (dirty: boolean) => void }) {
+/** onSaved 收到保存后清单内容的 configPrint，列表刷新回来的若是同样的内容，父组件不必重建面板。 */
+export function ConfigPanel({ plugin, onSaved, onDirtyChange }: { plugin: Plugin; onSaved: (savedPrint: string) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const { t } = useTranslation()
   const [name, setName] = useState(plugin.name)
   const [version, setVersion] = useState(plugin.version)
@@ -381,21 +394,39 @@ export function ConfigPanel({ plugin, onSaved, onDirtyChange }: { plugin: Plugin
     }
     setSaving(true)
     setError(null)
+    const manifest = {
+      name: name.trim() || plugin.id,
+      version: version.trim(),
+      author: author.trim(),
+      description: description.trim(),
+      priority: Number(priority) || 100,
+      whitelist: lines(whitelist),
+      blacklist: lines(blacklist),
+      settings: nextSettings,
+    }
+    // 输入框换成实际提交的值：保存后面板不重建，显示的要与存下的一致。
+    const shown = {
+      name: manifest.name,
+      version: manifest.version,
+      author: manifest.author,
+      description: manifest.description,
+      priority: String(manifest.priority),
+      whitelist: manifest.whitelist.join('\n'),
+      blacklist: manifest.blacklist.join('\n'),
+    }
+    setName(shown.name)
+    setVersion(shown.version)
+    setAuthor(shown.author)
+    setDescription(shown.description)
+    setPriority(shown.priority)
+    setWhitelist(shown.whitelist)
+    setBlacklist(shown.blacklist)
     try {
-      await Bridge.updatePluginManifest(plugin.id, {
-        name: name.trim() || plugin.id,
-        version: version.trim(),
-        author: author.trim(),
-        description: description.trim(),
-        priority: Number(priority) || 100,
-        whitelist: lines(whitelist),
-        blacklist: lines(blacklist),
-        settings: nextSettings,
-      })
-      baseline.current = { name, version, author, description, priority, whitelist, blacklist, settings: canonSettings(nextSettings) }
+      await Bridge.updatePluginManifest(plugin.id, manifest)
+      baseline.current = { ...shown, settings: canonSettings(nextSettings) }
       setSaved(true)
       setTimeout(() => setSaved(false), 1400)
-      onSaved()
+      onSaved(configPrint({ ...plugin, ...manifest }))
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err))
     } finally {

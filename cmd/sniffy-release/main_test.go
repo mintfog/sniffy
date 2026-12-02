@@ -88,3 +88,17 @@ func TestPortableRefusesToOverwriteBinary(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "exe", string(data))
 }
+
+func TestPortableRefusesToOverwriteRelay(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "sniffy.exe")
+	relay := filepath.Join(dir, "sniffy-mcp.exe")
+	require.NoError(t, os.WriteFile(binary, []byte("exe"), 0600))
+	require.NoError(t, os.WriteFile(relay, []byte("relay"), 0600))
+	var stdout, stderr bytes.Buffer
+	err := run(t.Context(), []string{"portable", "--arch", "amd64", "--binary", binary, "--relay", relay, "--name", "sniffy.exe", "--out", relay}, &stdout, &stderr)
+	require.ErrorContains(t, err, "不能覆盖")
+	data, err := os.ReadFile(relay)
+	require.NoError(t, err)
+	require.Equal(t, "relay", string(data))
+}

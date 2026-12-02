@@ -178,9 +178,13 @@ func (s *sessionStore) stableView(id string) (f *flow.Flow, snapshot HTTPSession
 func (s *sessionStore) ids() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]string, 0, len(s.order))
-	for i := len(s.order) - 1; i >= 0; i-- {
-		out = append(out, s.order[i])
+	return newestFirst(s.order)
+}
+
+func newestFirst(order []string) []string {
+	out := make([]string, 0, len(order))
+	for i := len(order) - 1; i >= 0; i-- {
+		out = append(out, order[i])
 	}
 	return out
 }
@@ -271,6 +275,13 @@ func (s *wsStore) get(id string) (*flow.WSSession, bool) {
 	return ws, ok
 }
 
+// ids 返回最新优先的 ID 快照。
+func (s *wsStore) ids() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return newestFirst(s.order)
+}
+
 func (s *wsStore) list(page, pageSize int) ([]*flow.WSSession, int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -326,6 +337,13 @@ func (s *streamStore) get(id string) (*flow.StreamSession, bool) {
 	defer s.mu.RUnlock()
 	ss, ok := s.items[id]
 	return ss, ok
+}
+
+// ids 返回最新优先的 ID 快照。
+func (s *streamStore) ids() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return newestFirst(s.order)
 }
 
 func (s *streamStore) list(page, pageSize int) ([]*flow.StreamSession, int) {

@@ -719,3 +719,44 @@ test('套用已保存的筛选替换芯片与搜索条件，并展开搜索行',
   expect(screen.getAllByText('/b.json').length).toBeGreaterThan(0)
   usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
 })
+
+test('MCP 页的记录定位会话：被筛选挡住时清掉筛选再选中，会话已不在时说明', async () => {
+  usePrefs.getState().set({
+    savedFilters: [
+      { id: 'f1', name: '只看 JSON', chips: {}, conditions: [{ field: 'path', op: 'endsWith', value: '.json' }], logic: 'and' },
+    ],
+  })
+  wails.handlers.set('GetSessions', () => ({
+    data: [imageSession('a.png', 'image/png'), imageSession('b.json', 'application/json')],
+    total: 2,
+  }))
+  const call = { time: '2026-10-08T10:00:00Z', client: 'Claude Code', transport: 'socket', args: '{}', result: 'ok' }
+  wails.handlers.set('GetMCPActivity', () => [
+    { ...call, tool: 'send_request', objects: ['a.png'], args: '{"url":"/a.png"}' },
+    { ...call, time: '2026-10-08T10:00:01Z', tool: 'send_request', objects: ['gone'], args: '{"url":"/gone"}' },
+  ])
+  const user = userEvent.setup()
+  const openMcp = async () => {
+    await user.click(screen.getByRole('button', { name: '视图' }))
+    await user.click(await screen.findByText('MCP'))
+  }
+  render(<Workbench />)
+  await waitFor(() => expect(screen.getAllByText('/a.png').length).toBeGreaterThan(0))
+  await user.click(screen.getByRole('button', { name: '已保存的筛选' }))
+  await user.click(screen.getByRole('menuitem', { name: '只看 JSON' }))
+  await waitFor(() => expect(screen.queryAllByText('/a.png')).toHaveLength(0))
+
+  await openMcp()
+  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByText('{"url":"/a.png"}'))
+  await user.click(screen.getByRole('button', { name: '定位会话 a.png' }))
+  await waitFor(() => expect(document.querySelector('.wb-traffic-row-focused')).toHaveTextContent('/a.png'))
+  expect(screen.getByRole('textbox', { name: '搜索流量' })).toHaveValue('')
+
+  await openMcp()
+  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByText('{"url":"/gone"}'))
+  await user.click(screen.getByRole('button', { name: '定位会话 gone' }))
+  expect(await screen.findByText('这条会话已不在列表里（可能已被删除或清空）。')).toBeVisible()
+  usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
+})

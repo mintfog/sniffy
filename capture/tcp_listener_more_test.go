@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/ownports"
 	"github.com/mintfog/sniffy/pkg/process"
 )
 
@@ -391,6 +392,26 @@ func TestDialContextRejectsOwnListener(t *testing.T) {
 	conn, err = tl.DialContext(context.Background(), "tcp", other.Addr().String())
 	if err != nil {
 		t.Fatalf("同机其他服务应正常连接: %v", err)
+	}
+	_ = conn.Close()
+}
+
+// TestGuardedDialRejectsOwnPorts 替 AI 助手发的请求连不上 Sniffy 登记的其它监听端口，普通请求不受影响。
+func TestGuardedDialRejectsOwnPorts(t *testing.T) {
+	tl := newTestTCPListener(defaultTestConfig())
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := ownports.Track(raw)
+	defer api.Close()
+	guarded := ownports.WithGuard(context.Background())
+	if conn, err := tl.DialContext(guarded, "tcp", api.Addr().String()); conn != nil || !errors.Is(err, ownports.ErrOwnPort) {
+		t.Fatalf("经守卫拨自身端口: conn=%v err=%v", conn, err)
+	}
+	conn, err := tl.DialContext(context.Background(), "tcp", api.Addr().String())
+	if err != nil {
+		t.Fatalf("不带守卫时应照常连接: %v", err)
 	}
 	_ = conn.Close()
 }

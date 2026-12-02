@@ -47,29 +47,55 @@ export function openAboutWindow(): Promise<void> {
   return Bridge.openWindow('about')
 }
 
-/** 打开（或聚焦）插件工作室窗口。 */
-export function openPluginsWindow(): Promise<void> {
-  return Bridge.openWindow('plugins')
+/** 打开（或聚焦）插件工作室窗口，pluginId 非空时选中这个插件。 */
+export function openPluginsWindow(pluginId = ''): Promise<void> {
+  return openAt(PLUGIN_LOCATOR, pluginId)
 }
 
 /** 打开（或聚焦）重写规则窗口。 */
 export function openRulesWindow(ruleId = ''): Promise<void> {
-  if (ruleId) {
+  return openAt(RULE_LOCATOR, ruleId)
+}
+
+/** 新窗口挂载时读取待查看规则；热复用窗口通过 rule_select 接收定位请求。 */
+export function takeRuleSelection(): string {
+  return takeSelection(RULE_LOCATOR)
+}
+
+/** 新窗口挂载时读取待查看插件；热复用窗口通过 plugin_select 接收定位请求。 */
+export function takePluginSelection(): string {
+  return takeSelection(PLUGIN_LOCATOR)
+}
+
+/** 窗口里定位某个对象的三条途径：查询串参数、localStorage 键与事件名。 */
+interface Locator {
+  view: string
+  param: string
+  key: string
+  event: string
+}
+
+const RULE_LOCATOR: Locator = { view: 'rules', param: 'rule', key: 'sniffy-rule-selection', event: 'rule_select' }
+
+const PLUGIN_LOCATOR: Locator = { view: 'plugins', param: 'plugin', key: 'sniffy-plugin-selection', event: 'plugin_select' }
+
+function openAt(loc: Locator, id: string): Promise<void> {
+  if (id) {
     try {
-      window.localStorage.setItem(RULE_SELECTION_KEY, ruleId)
+      window.localStorage.setItem(loc.key, id)
     } catch {
       /* ignore */
     }
   }
-  const opened = Bridge.openWindow('rules', ruleId ? `rule=${encodeURIComponent(ruleId)}` : '')
-  if (!ruleId) return opened
+  const opened = Bridge.openWindow(loc.view, id ? `${loc.param}=${encodeURIComponent(id)}` : '')
+  if (!id) return opened
   return opened
     .then(async () => {
-      await Events.Emit('rule_select', ruleId)
+      await Events.Emit(loc.event, id)
     })
     .catch((error) => {
       try {
-        if (window.localStorage.getItem(RULE_SELECTION_KEY) === ruleId) window.localStorage.removeItem(RULE_SELECTION_KEY)
+        if (window.localStorage.getItem(loc.key) === id) window.localStorage.removeItem(loc.key)
       } catch {
         /* ignore */
       }
@@ -77,13 +103,10 @@ export function openRulesWindow(ruleId = ''): Promise<void> {
     })
 }
 
-const RULE_SELECTION_KEY = 'sniffy-rule-selection'
-
-/** 新窗口挂载时读取待查看规则；热复用窗口通过 rule_select 接收定位请求。 */
-export function takeRuleSelection(): string {
+function takeSelection(loc: Locator): string {
   try {
-    const id = window.localStorage.getItem(RULE_SELECTION_KEY) || ''
-    window.localStorage.removeItem(RULE_SELECTION_KEY)
+    const id = window.localStorage.getItem(loc.key) || ''
+    window.localStorage.removeItem(loc.key)
     return id
   } catch {
     return ''

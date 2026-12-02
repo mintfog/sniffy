@@ -59,7 +59,7 @@ func (p *Processor) dialUpstreamFaithful() (net.Conn, *bufio.Reader, []byte, int
 		tlsConfig.NextProtos = []string{"http/1.1"}
 		tc := tls.Client(raw, tlsConfig)
 		_ = tc.SetDeadline(time.Now().Add(wsDialTimeout))
-		if err := tc.Handshake(); err != nil {
+		if err := tc.HandshakeContext(p.request.Context()); err != nil {
 			_ = raw.Close()
 			return nil, nil, nil, 0, err
 		}

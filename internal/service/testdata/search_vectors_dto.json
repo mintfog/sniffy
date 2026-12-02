@@ -1,0 +1,268 @@
+[
+  {
+    "id": "s1",
+    "request": {
+      "id": "s1",
+      "method": "GET",
+      "url": "https://api.example.com/v1/users?id=7",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer abc"
+      },
+      "timestamp": "2026-01-02T03:04:05Z",
+      "clientIP": "127.0.0.1",
+      "host": "api.example.com",
+      "path": "/v1/users?id=7",
+      "protocol": "https",
+      "httpVersion": "HTTP/2.0"
+    },
+    "response": {
+      "id": "s1-resp",
+      "requestId": "s1",
+      "status": 200,
+      "statusText": "",
+      "httpVersion": "HTTP/2.0",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"code\":0,\"data\":[{\"name\":\"Alice\"}]}",
+      "timestamp": "",
+      "size": 36,
+      "responseTime": 0
+    },
+    "status": "completed",
+    "biz": {
+      "code": "0",
+      "message": "ok"
+    },
+    "processName": "curl"
+  },
+  {
+    "id": "s2",
+    "request": {
+      "id": "s2",
+      "method": "POST",
+      "url": "https://api.example.com/v1/orders",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"qty\":3,\"note\":\"加急\"}",
+      "timestamp": "2026-01-02T03:04:06Z",
+      "clientIP": "192.168.1.20",
+      "host": "api.example.com",
+      "path": "/v1/orders",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "response": {
+      "id": "s2-resp",
+      "requestId": "s2",
+      "status": 500,
+      "statusText": "",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "body": "{\"code\":5001,\"message\":\"库存不足\"}",
+      "timestamp": "",
+      "size": 38,
+      "responseTime": 0
+    },
+    "status": "completed",
+    "modified": true,
+    "executions": [
+      {
+        "kind": "rule",
+        "id": "订单 mock",
+        "name": "订单 mock",
+        "phase": ""
+      }
+    ],
+    "biz": {
+      "code": "5001",
+      "message": "库存不足",
+      "failed": true
+    },
+    "processName": "chrome"
+  },
+  {
+    "id": "s3",
+    "request": {
+      "id": "s3",
+      "method": "GET",
+      "url": "http://static.example.com/app.js",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:07Z",
+      "clientIP": "",
+      "host": "static.example.com",
+      "path": "/app.js",
+      "protocol": "http",
+      "httpVersion": "HTTP/1.1"
+    },
+    "response": {
+      "id": "s3-resp",
+      "requestId": "s3",
+      "status": 200,
+      "statusText": "",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "Content-Type": "application/javascript"
+      },
+      "body": "console.log('hi 😀!')",
+      "timestamp": "",
+      "size": 23,
+      "responseTime": 0
+    },
+    "status": "completed",
+    "processName": "firefox"
+  },
+  {
+    "id": "s4",
+    "request": {
+      "id": "s4",
+      "method": "GET",
+      "url": "https://img.example.com/logo.png",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:08Z",
+      "clientIP": "",
+      "host": "img.example.com",
+      "path": "/logo.png",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "response": {
+      "id": "s4-resp",
+      "requestId": "s4",
+      "status": 200,
+      "statusText": "",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "Content-Type": "image/png"
+      },
+      "timestamp": "",
+      "size": 0,
+      "responseTime": 0
+    },
+    "status": "completed",
+    "executions": [
+      {
+        "kind": "rule",
+        "id": "logo mock",
+        "name": "logo mock",
+        "phase": ""
+      }
+    ]
+  },
+  {
+    "id": "s5",
+    "request": {
+      "id": "s5",
+      "method": "GET",
+      "url": "https://ads.example.net/track?u=1",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:09Z",
+      "clientIP": "",
+      "host": "ads.example.net",
+      "path": "/track?u=1",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "status": "error",
+    "blocked": true,
+    "error": "blocked by plugin"
+  },
+  {
+    "id": "s6",
+    "request": {
+      "id": "s6",
+      "method": "GET",
+      "url": "https://broken.example.org/",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:10Z",
+      "clientIP": "",
+      "host": "broken.example.org",
+      "path": "/",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "status": "error",
+    "error": "tls: handshake failure"
+  },
+  {
+    "id": "s7",
+    "request": {
+      "id": "s7",
+      "method": "GET",
+      "url": "https://api.example.com/v1/stream",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:11Z",
+      "clientIP": "",
+      "host": "api.example.com",
+      "path": "/v1/stream",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "status": "pending",
+    "processName": "curl"
+  },
+  {
+    "id": "s8",
+    "request": {
+      "id": "s8",
+      "method": "GET",
+      "url": "https://api.example.com/feed.xml",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:12Z",
+      "clientIP": "",
+      "host": "api.example.com",
+      "path": "/feed.xml",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "response": {
+      "id": "s8-resp",
+      "requestId": "s8",
+      "status": 200,
+      "statusText": "",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "body": "\u003crss/\u003e",
+      "timestamp": "",
+      "size": 6,
+      "responseTime": 0
+    },
+    "status": "completed"
+  },
+  {
+    "id": "s9",
+    "request": {
+      "id": "s9",
+      "method": "GET",
+      "url": "https://api.example.com/v2/data",
+      "headers": {},
+      "timestamp": "2026-01-02T03:04:13Z",
+      "clientIP": "",
+      "host": "api.example.com",
+      "path": "/v2/data",
+      "protocol": "https",
+      "httpVersion": "HTTP/1.1"
+    },
+    "response": {
+      "id": "s9-resp",
+      "requestId": "s9",
+      "status": 404,
+      "statusText": "",
+      "httpVersion": "HTTP/1.1",
+      "headers": {
+        "Content-Type": "text/html"
+      },
+      "body": "{\"error\":\"not found\"}",
+      "timestamp": "",
+      "size": 21,
+      "responseTime": 0
+    },
+    "status": "completed"
+  }
+]

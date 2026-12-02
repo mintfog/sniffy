@@ -40,12 +40,20 @@ go run ./cmd/sniffy
 | `-api-tls-cert`                  | 空          | 管理 API 的 TLS 证书路径                         |
 | `-api-tls-key`                   | 空          | 管理 API 的 TLS 私钥路径                         |
 | `-allow-insecure-api`            | 关          | 允许管理 API 在非回环地址上以明文 HTTP 监听      |
+| `-mcp`                           | 关          | 开启 MCP，默认只开放读取                         |
+| `-mcp-allow`                     | 空          | MCP 另外开放的档位，逗号分隔：`modify`、`network` |
+| `-mcp-reveal-secrets`            | 关          | 允许 MCP 读取凭据原文                            |
+| `-mcp-relay`                     | 关          | 作为 MCP 中继运行，由 MCP 客户端启动             |
 | `-v`                             | 关          | 详细日志                                         |
 | `-version`                       | —           | 打印版本号后退出                                 |
 
 配置的优先级是**默认值 < `config.json` < 显式给出的命令行参数**。
 
 代理侧的其余设置（上游代理、解密范围、限速、代理认证等）通过 `config.json` 或 `PUT /api/config` 调整，见[配置参考](/docs/configuration/)。
+
+## MCP
+
+加上 `-mcp` 后，AI 助手可以经 MCP 接入：经管理 API 上的 `/mcp`，用同一个 token 校验；或在同一台机器上由客户端以 `-mcp-relay` 参数启动本程序作为中继。默认只能读取，`-mcp-allow` 加上 `modify` 或 `network` 后才能修改或发请求。见 [MCP](/docs/mcp/#无界面版)。
 
 ## 认证
 

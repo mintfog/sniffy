@@ -293,6 +293,10 @@ export interface InterceptRule {
   tags?: string[]
   createdAt: string
   updatedAt: string
+  /** 经 MCP 创建时形如 mcp:Claude Code，界面与 REST 创建的为空；只由后端设置。 */
+  createdBy?: string
+  /** 临时规则的到期时刻（RFC 3339），到期后后端删除它；只由 MCP 设置。 */
+  expiresAt?: string
 }
 
 // 匹配条件类型

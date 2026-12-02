@@ -33,7 +33,9 @@ type Service struct {
 	cert        *certStore
 	serverCerts *serverCertStore
 	updates     *updateStore
-	bus         *core.EventBus
+	// agentTexts 缓存 Agent 读取时转码、脱敏后的整段正文。
+	agentTexts *agentTextCache
+	bus        *core.EventBus
 	// flowUpdateMu 串行化完整快照与异步进程通知，避免完成事件之后又发布 pending 快照。
 	flowUpdateMu sync.Mutex
 	recording    atomic.Bool
@@ -53,6 +55,8 @@ type Service struct {
 	applyTLSInsecureHosts func([]string) error
 	// applyTunApps 由装配层注入,把经虚拟网卡的连接按所属应用的抓取范围下发给引擎。
 	applyTunApps func(mode string, apps []string)
+	// mcp 让设置页改的 MCP 开关与档位即时生效，回调由装配层注入。
+	mcp mcpRuntime
 	// apps 由装配层注入,列出可加入应用名单的程序与图标。为 nil 时列不出联网的程序。
 	apps *procinfo.Resolver
 	// applyServerCertsFn 由装配层注入,把导入的服务端证书下发给引擎。为 nil 时静默跳过。
@@ -116,9 +120,11 @@ func New(c ca.CA, bus *core.EventBus, configDir, certDir string) *Service {
 		cert:        newCertStore(c),
 		serverCerts: newServerCertStore(serverCertPath),
 		updates:     newUpdateStore(replaceMarker),
+		agentTexts:  newAgentTextCache(agentTextCacheMinBytes, agentTextCacheBytes),
 		bus:         bus,
 		startTime:   time.Now(),
 	}
+	svc.rules.setOnChange(func() { svc.emit(core.EventRulesChanged, nil) })
 	svc.recording.Store(cfg.Recording)
 	svc.biz.Store(newBizMatcher(cfg.BizStatusRules))
 	svc.tun = tunStore{
@@ -266,6 +272,28 @@ func (s *Service) SessionWithBodyPreviews(id string, includeRequestBody, include
 // SessionIDs 返回调用时刻的会话 ID 快照，顺序与 Sessions 一致（最新优先）。
 func (s *Service) SessionIDs() []string { return s.sessions.ids() }
 
+// SessionCounts 是各类会话的条数与容量；容量是最多保留的条数，超出时淘汰最旧的。
+type SessionCounts struct {
+	HTTP              int `json:"http"`
+	HTTPCapacity      int `json:"httpCapacity"`
+	WebSocket         int `json:"webSocket"`
+	WebSocketCapacity int `json:"webSocketCapacity"`
+	Stream            int `json:"stream"`
+	StreamCapacity    int `json:"streamCapacity"`
+}
+
+// SessionCounts 返回调用时刻的条数。
+func (s *Service) SessionCounts() SessionCounts {
+	_, httpN := s.sessions.list(1, 0)
+	_, wsN := s.ws.list(1, 0)
+	_, streamN := s.stream.list(1, 0)
+	return SessionCounts{
+		HTTP: httpN, HTTPCapacity: s.sessions.capacity(),
+		WebSocket: wsN, WebSocketCapacity: s.ws.cap,
+		Stream: streamN, StreamCapacity: s.stream.cap,
+	}
+}
+
 // RawFlow 返回底层 Flow(供断点编辑等)。
 func (s *Service) RawFlow(id string) (*flow.Flow, bool) {
 	return s.sessions.get(id)
@@ -387,13 +415,19 @@ func (s *Service) MessageBodyInfo(id, source string) (BodyInfoDTO, bool) {
 }
 
 // DeleteSession 删除一个会话。
-func (s *Service) DeleteSession(id string) { s.sessions.delete(id) }
+func (s *Service) DeleteSession(id string) {
+	if f, ok := s.sessions.get(id); ok {
+		s.agentTexts.drop(f)
+	}
+	s.sessions.delete(id)
+}
 
 // ClearSessions 清空 HTTP、WebSocket 和流式会话。
 func (s *Service) ClearSessions() {
 	s.sessions.clear()
 	s.ws.clear()
 	s.stream.clear()
+	s.agentTexts.drop(nil)
 }
 
 // ---- WebSocket 会话 ----
@@ -466,7 +500,10 @@ func (s *Service) Statistics() StatisticsDTO { return s.stats.snapshot() }
 
 func (s *Service) Rules() []*InterceptRule               { return s.rules.list() }
 func (s *Service) Rule(id string) (*InterceptRule, bool) { return s.rules.get(id) }
+
+// CreateRule 新建界面或 REST 的规则：来源与到期时刻只由 MCP 设置，这里清空。
 func (s *Service) CreateRule(r *InterceptRule) *InterceptRule {
+	r.CreatedBy, r.ExpiresAt = "", ""
 	return s.rules.create(r)
 }
 func (s *Service) UpdateRule(id string, r *InterceptRule) (*InterceptRule, bool) {
@@ -536,11 +573,21 @@ func (s *Service) SetPassthroughApplier(fn func(enabled bool, thresholdBytes int
 }
 
 // UpdateConfig 合并配置补丁、持久化,并把受影响的项下发到运行时。整个过程由 applyMu
-// 串行;配置更新是用户手动触发的低频操作,串行化的代价可以忽略。
+// 串行;配置更新是用户手动触发的低频操作,串行化的代价可以忽略。MCP 设置在 applyMu 之外下发,见 applyMCP。
 func (s *Service) UpdateConfig(patch map[string]any) AppConfig {
+	c, mcpChange := s.updateConfigAndMCP(patch)
+	if mcpChange != nil {
+		s.applyMCP(*mcpChange)
+	}
+	return c
+}
+
+// updateConfigAndMCP 在 applyMu 内合并配置补丁，并把其中的 MCP 设置并入运行中的状态；
+// 补丁里没有 MCP 设置时第二个返回值为 nil。
+func (s *Service) updateConfigAndMCP(patch map[string]any) (AppConfig, *mcpChange) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	return s.updateConfigLocked(patch)
+	return s.updateConfigLocked(patch), s.mergeMCPPatchLocked(patch)
 }
 
 // updateConfigLocked 即 UpdateConfig，供要先读配置再据此生成补丁的调用方在同一次持锁里完成。调用方持有 applyMu。

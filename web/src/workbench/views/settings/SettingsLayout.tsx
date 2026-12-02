@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   AppWindow,
   ArrowRight,
+  Bot,
   Check,
   Database,
   Info,
@@ -22,6 +23,7 @@ const CATEGORIES = [
   { id: 'proxy', icon: Network },
   { id: 'decrypt', icon: ShieldCheck },
   { id: 'storage', icon: Database },
+  { id: 'mcp', icon: Bot },
   { id: 'appearance', icon: Palette },
   { id: 'about', icon: Info },
 ] as const

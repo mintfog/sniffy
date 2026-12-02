@@ -23,6 +23,7 @@ import (
 
 	"github.com/mintfog/sniffy/internal/api"
 	"github.com/mintfog/sniffy/internal/app"
+	"github.com/mintfog/sniffy/internal/mcp/relay"
 	"github.com/mintfog/sniffy/internal/notices"
 	"github.com/mintfog/sniffy/internal/service"
 	"github.com/mintfog/sniffy/internal/tunhost"
@@ -42,12 +43,17 @@ var (
 	showVersion = flag.Bool("version", false, "打印版本号后退出")
 	showNotices = flag.Bool("licenses", false, "打印项目与第三方许可证声明后退出")
 	_           = flag.String("config", "", "配置文件路径(预留)")
+	mcpOpts     = registerMCPFlags(flag.CommandLine)
 )
 
 func main() {
 	tunhost.RunIfRequested()
 
 	flag.Parse()
+	// 中继被 MCP 客户端拉起，只在 stdin/stdout 与 socket 之间转发，不写日志、不建配置目录。
+	if *mcpOpts.relay {
+		os.Exit(relay.Run("", relay.DefaultWait, os.Stdin, os.Stdout, os.Stderr))
+	}
 	if *showVersion {
 		fmt.Println(version.Get())
 		return
@@ -96,6 +102,8 @@ func main() {
 
 	application.StartUpdateCheck()
 
+	mcpOn, mcpAccess := mcpOpts.settings(application.Service.Config())
+
 	// 配置并启动管理 API。
 	apiToken := app.LoadAPIToken()
 	apiLoopback := app.IsLoopbackHost(*apiAddr)
@@ -136,6 +144,7 @@ func main() {
 	apiServer := api.New(application.Service, application.Pipeline, application.Plugins, application, apiListen, apiToken)
 	apiServer.SetRequestSender(application)
 	apiServer.SetWebSocketComposer(application)
+	mcpHost := startMCP(application, apiServer, mcpOn, mcpAccess)
 	apiScheme := "http"
 	if apiTLS {
 		apiServer.SetTLS(*apiTLSCert, *apiTLSKey)
@@ -164,6 +173,7 @@ func main() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		mcpHost.SetEnabled(false)
 		_ = apiServer.Stop(shutdownCtx)
 		if err := application.Stop(); err != nil {
 			log.Printf("停止引擎出错: %v", err)
