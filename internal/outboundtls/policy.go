@@ -189,7 +189,7 @@ func hasUpperASCII(s string) bool {
 // ConfigForHost 返回新的 TLS 配置;nil 策略使用系统信任库。
 // 例外配置在握手时按当前名单复核。
 func (p *Policy) ConfigForHost(host string) *tls.Config {
-	cfg := &tls.Config{ServerName: host, RootCAs: p.rootCAs()}
+	cfg := ReportCertificateRequests(&tls.Config{ServerName: host, RootCAs: p.rootCAs()})
 	if !p.AllowsInsecure(host) {
 		return cfg
 	}
@@ -211,7 +211,7 @@ func (p *Policy) rootCAs() *x509.CertPool {
 // InsecureTLSConfig 必须只交给按例外目标选中的独立连接池;实际 TLS 对端仍需检查,
 // 因为 net/http 会将同一配置用于 HTTPS 上游代理,且配置创建后例外可能被撤销。
 func (p *Policy) InsecureTLSConfig() *tls.Config {
-	cfg := &tls.Config{InsecureSkipVerify: true, RootCAs: p.rootCAs()}
+	cfg := ReportCertificateRequests(&tls.Config{InsecureSkipVerify: true, RootCAs: p.rootCAs()})
 	cfg.VerifyConnection = func(state tls.ConnectionState) error {
 		return p.verifyConnection(cfg, state, state.ServerName)
 	}

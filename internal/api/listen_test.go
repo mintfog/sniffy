@@ -198,7 +198,9 @@ func TestListenServesHTTPSWithConfiguredCert(t *testing.T) {
 // TestSecondListenDoesNotOrphanRunningServer 失败的 Listen 保留正在运行的服务器和其监听资源。
 func TestSecondListenDoesNotOrphanRunningServer(t *testing.T) {
 	s, addr := startAPIServer(t, nil)
-	client := &http.Client{Timeout: 3 * time.Second}
+	// 不复用连接：前一个请求的连接还没回池时，Transport 会为下一个请求另拨一条，请求改用回池的
+	// 那条后，新拨的连接一直没有请求，Shutdown 要等它满 5 秒才关，Stop 因此超时。
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	getWithToken(t, client, "http://"+addr+"/api/status", "tok").Body.Close()
 
 	// 第二次 Listen 绑定同一地址，验证失败路径。

@@ -102,7 +102,7 @@ func init() {
 func newDefaultUpstreamClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{},
+			TLSClientConfig: outboundtls.ReportCertificateRequests(&tls.Config{}),
 			// 自定义 TLSClientConfig 会让 net/http 默认禁用 HTTP/2;显式开启,
 			// 使代理可对 h2(乃至 h2-only 的 gRPC)源站协商 HTTP/2 并捕获其响应/尾部。
 			ForceAttemptHTTP2: true,

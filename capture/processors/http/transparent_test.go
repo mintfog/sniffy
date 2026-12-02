@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1693,10 +1694,14 @@ func TestTransparentWSSClientCertRequired(t *testing.T) {
 	}
 }
 
-// TestNoteOriginRejection：只有透明连接上的 HTTPS 请求被 TLS alert 拒绝才记入直通名单并断开连接。
+// TestNoteOriginRejection：透明连接上的 HTTPS 请求被源站拒绝代为握手才记入直通名单并断开连接：
+// 收到 TLS alert，或源站索要过客户端证书后连接断开。
 func TestNoteOriginRejection(t *testing.T) {
 	alert := &url.Error{Op: "Get", Err: &net.OpError{Op: "remote error", Err: errors.New("tls: certificate required")}}
+	reset := &url.Error{Op: "Get", Err: &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}}
+	timeout := &url.Error{Op: "Get", Err: &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}}
 	transparent := types.WithOriginalDst(context.Background(), "Api.test:8443", "203.0.113.9:8443")
+	certRequested := certificateRequestedContext(t, transparent)
 
 	for _, tc := range []struct {
 		name   string
@@ -1707,6 +1712,10 @@ func TestNoteOriginRejection(t *testing.T) {
 	}{
 		{name: "TLS alert", ctx: transparent, url: "https://Api.test:8443/", cause: alert, bypass: true},
 		{name: "连接被拒绝", ctx: transparent, url: "https://Api.test:8443/", cause: &net.OpError{Op: "dial", Err: errors.New("connection refused")}},
+		{name: "索要过证书后连接被重置", ctx: certRequested, url: "https://Api.test:8443/", cause: reset, bypass: true},
+		{name: "索要过证书后源站关闭连接", ctx: certRequested, url: "https://Api.test:8443/", cause: io.ErrUnexpectedEOF, bypass: true},
+		{name: "索要过证书后超时", ctx: certRequested, url: "https://Api.test:8443/", cause: timeout},
+		{name: "未索要证书时连接被重置", ctx: transparent, url: "https://Api.test:8443/", cause: reset},
 		{name: "明文 HTTP", ctx: transparent, url: "http://Api.test:8443/", cause: alert},
 		{name: "代理模式", ctx: context.Background(), url: "https://Api.test:8443/", cause: alert},
 	} {
@@ -1723,6 +1732,29 @@ func TestNoteOriginRejection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// certificateRequestedContext 返回带探针的 parent，探针已记下一次被源站索要客户端证书的握手。
+func certificateRequestedContext(t *testing.T, parent context.Context) context.Context {
+	t.Helper()
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	origin.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
+	origin.StartTLS()
+	defer origin.Close()
+	tr := &http.Transport{TLSClientConfig: outboundtls.ReportCertificateRequests(&tls.Config{InsecureSkipVerify: true})}
+	defer tr.CloseIdleConnections()
+
+	ctx := outboundtls.WithCertificateRequestProbe(parent)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, origin.URL, nil)
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("握手: %v", err)
+	}
+	_ = resp.Body.Close()
+	if !outboundtls.CertificateRequested(ctx) {
+		t.Fatal("源站索要了证书，探针没有记下")
+	}
+	return ctx
 }
 
 // TestRelayTransparent：不抓的连接原样转发到原始目标，即使在解密范围内，应用看到的也是源站自己的证书。

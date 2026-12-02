@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/outboundtls"
 )
 
 // transparentSniffTimeout 是等透明连接首批字节的时限。SMTP、SSH、MySQL 这类协议由服务端
@@ -355,7 +356,11 @@ func withOriginalDst(request *http.Request, isHTTPS bool, originalDst string) *h
 		}
 	}
 	authority := net.JoinHostPort(target.Hostname(), port)
-	return request.WithContext(types.WithOriginalDst(request.Context(), authority, originalDst))
+	ctx := types.WithOriginalDst(request.Context(), authority, originalDst)
+	if isHTTPS {
+		ctx = outboundtls.WithCertificateRequestProbe(ctx)
+	}
+	return request.WithContext(ctx)
 }
 
 // RelayTransparent 把不抓取的透明连接原样转发到原始目标，不解密、不过插件、不记录，阻塞到连接结束。
@@ -519,6 +524,23 @@ func (b *bypassList) noteUnexplained(host string, reason bypassReason, gen uint6
 		return
 	}
 	b.addLocked(host, reason, 1, mitmBypassSettle)
+}
+
+// originRejected 报告 request 的出站失败是否是源站不接受 sniffy 代为握手。源站索要客户端证书时，
+// TLS 1.3 的拒绝在握手之后才以 alert 送达；源站发完 alert 就关闭连接，若这时请求还没读完，
+// 连接会被重置，Windows 收到重置时把尚未读出的 alert 一并丢弃，出站只看到连接断开。
+func originRejected(request *http.Request, cause error) bool {
+	return isTLSAlert(cause) || outboundtls.CertificateRequested(request.Context()) && isConnectionBroken(cause)
+}
+
+// isConnectionBroken 报告 err 是否为连接被对端关闭或重置，超时不算。
+func isConnectionBroken(err error) bool {
+	if isTimeout(err) {
+		return false
+	}
+	var opErr *net.OpError
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &opErr) && (opErr.Op == "read" || opErr.Op == "write")
 }
 
 // isTLSAlert 报告 err 是否为对端发来的 TLS alert。
@@ -692,15 +714,15 @@ func noteOriginRejection(server types.Server, request *http.Request, cause error
 }
 
 // bypassRejectingOrigin 在透明连接上的 request 出站失败后调用，调用方须确认出站走的是 TLS。
-// 失败原因是源站发来的 TLS alert 时，说明它不接受 sniffy 代为握手（常见于要求客户端证书），
-// 之后要由应用自己与它握手：把请求所连的主机记入直通名单并返回 true。
+// 源站不接受 sniffy 代为握手时（常见于要求客户端证书，判定见 originRejected），之后要由应用
+// 自己与它握手：把请求所连的主机记入直通名单并返回 true。
 func bypassRejectingOrigin(server types.Server, request *http.Request, cause error) bool {
-	if !types.IsTransparent(request.Context()) || !isTLSAlert(cause) {
+	if !types.IsTransparent(request.Context()) || !originRejected(request, cause) {
 		return false
 	}
 	target := url.URL{Host: cmp.Or(request.URL.Host, request.Host)}
 	host := net.JoinHostPort(strings.ToLower(target.Hostname()), cmp.Or(target.Port(), "443"))
-	server.LogDebug("透明连接：源站 %s 以 TLS alert 拒绝了请求，转为盲转发", host)
+	server.LogDebug("透明连接：源站 %s 拒绝了代为握手的请求，转为盲转发", host)
 	mitmBypass.add(host, bypassOriginRejected, mitmBypassStrikes)
 	return true
 }
