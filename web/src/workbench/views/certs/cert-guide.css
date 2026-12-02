@@ -46,8 +46,11 @@
 
 .cg-tabs {
   margin-left: auto;
+  /* 向下盖住头部分隔线，选中下划线才能落在盒内：overflow-x 非 visible 时 y 也会算作 auto，溢出 1px 就出竖向滚动条 */
+  margin-bottom: -1px;
   display: flex;
   overflow-x: auto;
+  overflow-y: hidden;
   flex-shrink: 0;
 }
 .cg-tabs button {
@@ -78,7 +81,7 @@
   position: absolute;
   left: 7px;
   right: 7px;
-  bottom: -1px;
+  bottom: 0;
   height: 2px;
   background: rgb(var(--c-accent));
 }
