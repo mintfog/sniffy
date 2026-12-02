@@ -359,13 +359,6 @@ export function tokenizeCurl(text: string): { argv: string[]; warnings: CurlWarn
   return { argv, warnings }
 }
 
-/* ───────────────────────── shell 转义（导出侧） ───────────────────────── */
-
-/** POSIX shell 单引号转义；DetailPanel 的 rowToCurl 反向复用，使导出/导入闭环。 */
-export function shellQuote(s: string): string {
-  return `'${s.split("'").join("'\\''")}'`
-}
-
 /* ───────────────────────── 选项表 ───────────────────────── */
 
 /** 取值选项：名 → 归一化后的语义键。短选项与长选项在同一张表里。 */
@@ -608,6 +601,7 @@ export function parseCurl(text: string): CurlImport {
   let proxyIgnored = false
   let pseudoDropped = false
   let sawLocation = false
+  let globoff = false
 
   const setUrl = (v: string) => {
     if (url) sawExtraUrl = true
@@ -798,6 +792,7 @@ export function parseCurl(text: string): CurlImport {
         sawLocation = true
         continue
       }
+      if (name === '--globoff') globoff = true
       if (SILENT_FLAGS.has(name)) continue
       if (NOTICE_FLAGS.has(name)) {
         ignored.add(name)
@@ -847,6 +842,7 @@ export function parseCurl(text: string): CurlImport {
           sawLocation = true
           continue
         }
+        if (short === '-g') globoff = true
         if (SILENT_FLAGS.has(short)) continue
         if (NOTICE_FLAGS.has(short)) {
           ignored.add(short)
@@ -869,6 +865,8 @@ export function parseCurl(text: string): CurlImport {
   }
 
   if (!url) return { ok: false, error: { code: 'noUrl' }, warnings }
+  // 未关闭通配时 curl 把 URL 里的 \[ \] \{ \} 当作字面括号（DevTools 导出的形态）。
+  if (!globoff) url = url.replace(/\\([[\]{}])/g, '$1')
 
   /* 体：data 合并 → 表单 → -G 挪查询 */
   let body = ''

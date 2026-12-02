@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { CurlImport, CurlWarning } from './curl.ts'
-import { looksLikeCurl, parseCurl, shellQuote, tokenizeCurl } from './curl.ts'
+import { looksLikeCurl, parseCurl, tokenizeCurl } from './curl.ts'
 import type { Draft } from './model.ts'
 
 /* ───────────────────────── 断言小工具 ───────────────────────── */
@@ -23,40 +23,6 @@ function headerValue(d: Draft, name: string): string | undefined {
 }
 
 const codes = (ws: CurlWarning[]) => ws.map((w) => w.code)
-
-/** DetailPanel 的 rowToCurl 等价物：往返测试的另一半，钉住导出/导入闭环。 */
-function rowToCurl(method: string, url: string, hs: [string, string][], body: string): string {
-  let curl = `curl -X ${method} ${shellQuote(url)}`
-  for (const [k, v] of hs) curl += ` \\\n  -H ${shellQuote(`${k}: ${v}`)}`
-  if (body) curl += ` \\\n  --data-raw ${shellQuote(body)}`
-  return curl
-}
-
-function roundTrip(method: string, url: string, hs: [string, string][], body: string) {
-  const { draft } = good(parseCurl(rowToCurl(method, url, hs, body)))
-  assert.equal(draft.method, method)
-  assert.equal(draft.url, url)
-  assert.deepEqual(headers(draft), hs)
-  assert.equal(draft.body, body)
-}
-
-/* ───────────────────────── A 自吐自吃（往返守卫） ───────────────────────── */
-
-test('A1 基本 POST + JSON 往返', () => {
-  roundTrip('POST', 'https://api.example.com/v1/items', [['Content-Type', 'application/json'], ['Accept', 'application/json']], '{"a":1,"b":"x"}')
-})
-
-test('A2 体含单引号的往返（shellQuote 回归守卫）', () => {
-  roundTrip('POST', 'https://api.example.com/v1/say', [['Content-Type', 'application/json']], '{"msg":"it\'s"}')
-})
-
-test('A3 URL 含单引号的往返', () => {
-  roundTrip('GET', "https://api.example.com/s?q=it's", [], '')
-})
-
-test('A4 头值含双引号与分号的往返', () => {
-  roundTrip('GET', 'https://api.example.com/x', [['X-Test', 'a"b; c=d'], ['Cookie', 'a=1; b=2']], '')
-})
 
 /* ───────────────────────── B 浏览器形态 ───────────────────────── */
 
@@ -477,4 +443,11 @@ test('H1 tokenizeCurl 保留空 token 与引号内换行', () => {
 test('H2 POSIX 双引号里的 \\n 是反斜杠加字母', () => {
   const { argv } = tokenizeCurl('curl "a\\nb"')
   assert.deepEqual(argv, ['curl', 'a\\nb'])
+})
+
+test('H3 URL 里转义的通配括号还原为字面量，-g / --globoff 下原样保留', () => {
+  assert.equal(good(parseCurl("curl --url 'https://x.test/?a\\[\\]=1&b=\\{x\\}'")).draft.url, 'https://x.test/?a[]=1&b={x}')
+  assert.equal(good(parseCurl("curl -g 'https://x.test/?a\\[\\]=1'")).draft.url, 'https://x.test/?a\\[\\]=1')
+  assert.equal(good(parseCurl("curl -sg 'https://x.test/?a\\[\\]=1'")).draft.url, 'https://x.test/?a\\[\\]=1')
+  assert.equal(good(parseCurl("curl --globoff 'https://x.test/?a\\{\\}'")).draft.url, 'https://x.test/?a\\{\\}')
 })

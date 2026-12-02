@@ -4,6 +4,7 @@ import { Check, CircleDot, Copy, Download, ExternalLink, Filter, PenSquare, Puzz
 import { usePrefs } from '../prefs'
 import { useElementSize } from '../lib/useElementSize'
 import { Bridge } from '@/lib/bridge'
+import { buildCurl } from '../lib/clipboard'
 import { saveFile } from '../lib/download'
 import {
   buildRawRequest,
@@ -13,7 +14,6 @@ import {
   formatDuration,
   formatSize,
   getHeader,
-  headerEntries,
   headerEntriesWithBytes,
   isAwaitingResponse,
   parseCookies,
@@ -27,7 +27,6 @@ import { cx, EmptyState, LoadingSpinner } from '../ui/primitives'
 import { Button, KVTable } from '../ui/controls'
 import { ResizeHandle } from '../ui/ResizeHandle'
 import { BodyViewer, RawCode, UrlHighlight } from './BodyViewer'
-import { shellQuote } from './compose/curl'
 import { openRulesWindow } from '../lib/windows'
 
 /* ───────────────────────── 小组件 ───────────────────────── */
@@ -170,13 +169,6 @@ export function TabRow({
   )
 }
 
-function rowToCurl(row: TrafficRow): string {
-  let curl = `curl -X ${row.method} ${shellQuote(row.url)}`
-  for (const [k, v] of headerEntries(row.reqHeaders, row.reqHeadersB64)) curl += ` \\\n  -H ${shellQuote(`${k}: ${v}`)}`
-  if (row.reqBody) curl += ` \\\n  --data-raw ${shellQuote(row.reqBody)}`
-  return curl
-}
-
 /** 内容类型 → 保存文件的扩展名 */
 const kindExt: Partial<Record<TrafficRow['contentKind'], string>> = {
   json: 'json',
@@ -276,7 +268,7 @@ export function RequestPane({ row, onClose, showClose = true }: { row: TrafficRo
         right={
           <>
             <MethodPill method={row.method} />
-            <CopyIcon text={rowToCurl(row)} title={t('detail.req.copyCurl')} />
+            <CopyIcon text={buildCurl(row)} title={t('detail.req.copyCurl')} />
             {showClose && (
               <ActionIcon title={t('detail.req.close')} onClick={onClose}>
                 <X className="h-3.5 w-3.5" />

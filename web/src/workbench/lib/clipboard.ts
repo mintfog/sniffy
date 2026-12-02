@@ -30,30 +30,149 @@ export function headersToText(headers?: Record<string, string>, rawB64?: Record<
     .join('\n')
 }
 
-const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
-// cmd 下用双引号包裹，内部双引号转义为 \"（curl.exe 的 MSVCRT 参数解析）。
-const cmdQuote = (s: string) => `"${s.replace(/"/g, '\\"')}"`
-
-/** cURL 命令的目标 shell：bash 用单引号 + 反斜杠续行；cmd 用双引号 + 脱字符续行。 */
+/** cURL 命令的目标 shell：bash 用单引号 / $'…' + 反斜杠续行；cmd 用 ^" + 脱字符续行。 */
 export type CurlShell = 'bash' | 'cmd'
 
-/** 由行模型构造 cURL 命令（headers/body 缺省时只含 method+url） */
+/*
+ * 以下 cURL 生成逻辑移植自 Chrome DevTools 的 NetworkLogView.generateCurlCommand，转义规则保持原样：
+ * https://github.com/ChromeDevTools/devtools-frontend/blob/a8ae8fd9c15e3a13d28264365918fc6622496d30/front_end/panels/network/NetworkLogView.ts
+ * Copyright 2021 The Chromium Authors. Use of this source code is governed by a BSD-style license
+ * that can be found at https://github.com/ChromeDevTools/devtools-frontend/blob/main/LICENSE.
+ */
+
+function escapeStringWin(str: string): string {
+  /* Always escape the " characters so that we can use caret escaping.
+
+     Because cmd.exe parser and MS Crt arguments parsers use some of the
+     same escape characters, they can interact with each other in
+     horrible ways, the order of operations is critical.
+
+     Replace \ with \\ first because it is an escape character for certain
+     conditions in both parsers.
+
+     Replace all " with "" so that a quote in the value cannot end the
+     quoted argument in either shell. After caret escaping it becomes
+     ^"^". cmd.exe strips the carets, and inside a quoted argument the
+     MS Crt parser reads "" as a literal " and stays in quoted mode.
+     PowerShell treats neither ^ nor \ as an escape: it sees the string
+     close and immediately reopen around a bare ^, so the value stays a
+     single argument and its text stays quoted. With \" PowerShell would
+     end the string at the quote and run whatever follows a ; or |.
+
+     Then escape all characters we are not sure about with ^ to ensure it
+     gets to MS Crt parser safely.
+
+     The % character is special because MS Crt parser will try and look for
+     ENV variables and fill them in its place. We cannot escape them with %
+     and cannot escape them with ^ (because it's cmd.exe's escape not MS Crt
+     parser); So we can get cmd.exe parser to escape the character after it,
+     if it is followed by a valid beginning character of an ENV variable.
+     This ensures we do not try and double escape another ^ if it was placed
+     by the previous replace.
+
+     Lastly we replace new lines with ^ and TWO new lines because the first
+     new line is there to enact the escape command the second is the character
+     to escape (in this case new line).
+
+     All other whitespace characters are replaced with a single space, as there
+     is no way to enter their literal values in a command line, and they do break
+     the command allowing for injection.
+    */
+  const encapsChars = '^"'
+  return (
+    encapsChars +
+    str
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '""')
+      .replace(/[^a-zA-Z0-9\s_\-:=+~'/.',?;*]/g, '^$&')
+      .replace(/%(?=[a-zA-Z0-9_])/g, '%^')
+      .replace(/[^ -~\r\n]/g, ' ')
+      .replace(/\r?\n|\r/g, '^\n\n') +
+    encapsChars
+  )
+}
+
+function escapeStringPosix(str: string): string {
+  function escapeCharacter(x: string): string {
+    const code = x.charCodeAt(0)
+    let hexString = code.toString(16)
+    // Zero pad to four digits to comply with ANSI-C Quoting:
+    // http://www.gnu.org/software/bash/manual/html_node/ANSI_002dC-Quoting.html
+    while (hexString.length < 4) {
+      hexString = '0' + hexString
+    }
+
+    return '\\u' + hexString
+  }
+
+  // eslint-disable-next-line no-control-regex
+  if (/[\0-\x1F\x7F-\x9F!]|'/.test(str)) {
+    // Use ANSI-C quoting syntax.
+    return (
+      "$'" +
+      str
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r')
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\0-\x1F\x7F-\x9F!]/g, escapeCharacter) +
+      "'"
+    )
+  }
+  // Use single quote syntax.
+  return `'${str}'`
+}
+
+/** 由行模型构造 cURL 命令（headers/body 缺省时只含 URL） */
 export function buildCurl(row: TrafficRow, shell: CurlShell = 'bash'): string {
-  const q = shell === 'cmd' ? cmdQuote : shQuote
-  // cmd 续行符 ^ 必须是行末最后一个字符，故 ^ 后紧跟换行。
-  const joiner = shell === 'cmd' ? ' ^\n  ' : ' \\\n  '
-  const parts = [`curl ${q(row.url)}`]
-  const method = row.method.toUpperCase()
-  if (method !== 'GET' && method !== 'WS') parts.push(`-X ${method}`)
-  let hadAcceptEncoding = false
-  for (const [k, v] of headerEntries(row.reqHeaders, row.reqHeadersB64)) {
-     if (k.toLowerCase() === 'accept-encoding') {
-      hadAcceptEncoding = true
+  let command: string[] = []
+  // Most of these headers are derived from the URL and are automatically added by cURL.
+  // The |Accept-Encoding| header is ignored to prevent decompression errors. crbug.com/1015321
+  const ignoredHeaders = new Set(['accept-encoding', 'host', 'method', 'path', 'scheme', 'version', 'authority', 'protocol'])
+
+  // cURL command expected to run on the same platform that DevTools run
+  // (it may be different from the inspected page platform).
+  const escapeString = shell === 'cmd' ? escapeStringWin : escapeStringPosix
+
+  command.push('--url ' + escapeString(row.url).replace(/[[{}\]]/g, '\\$&'))
+
+  let inferredMethod = 'GET'
+  const data: string[] = []
+  if (row.reqBody) {
+    // Note that formData is not necessarily urlencoded because it might for example
+    // come from a fetch request made with an explicitly unencoded body.
+    data.push('--data-raw ' + escapeString(row.reqBody))
+    ignoredHeaders.add('content-length')
+    inferredMethod = 'POST'
+  }
+
+  // WebSocket 行的方法记为 WS，握手本身是 GET。
+  const method = row.method === 'WS' ? 'GET' : row.method
+  if (method !== inferredMethod) {
+    command.push('-X ' + escapeString(method))
+  }
+
+  for (const [rawName, value] of headerEntries(row.reqHeaders, row.reqHeadersB64)) {
+    const name = rawName.replace(/^:/, '') // Translate SPDY v3 headers to HTTP headers.
+    if (ignoredHeaders.has(name.toLowerCase())) {
       continue
     }
-    parts.push(`-H ${q(`${k}: ${v}`)}`)
+    if (!value.trim()) {
+      // A header passed with -H with no value or only whitespace as its
+      // value tells curl to not set the header at all. To post an empty
+      // header, you have to terminate it with a semicolon.
+      command.push('-H ' + escapeString(name + ';'))
+    } else if (name.toLowerCase() === 'cookie' && value.includes('=')) {
+      // If value contains no '=', curl treats it as a filename to read
+      // cookies from, which would be a security risk. Fall back to -H in
+      // that case.
+      command.push('-b ' + escapeString(value))
+    } else {
+      command.push('-H ' + escapeString(name + ': ' + value))
+    }
   }
-  if (hadAcceptEncoding) parts.push('--compressed')
-  if (row.reqBody) parts.push(`--data-raw ${q(row.reqBody)}`)
-  return parts.join(joiner)
+  command = command.concat(data)
+
+  return 'curl ' + command.join(command.length >= 3 ? (shell === 'cmd' ? ' ^\n  ' : ' \\\n  ') : ' ')
 }
