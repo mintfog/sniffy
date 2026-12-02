@@ -760,18 +760,3 @@ test('MCP 页的记录定位会话：被筛选挡住时清掉筛选再选中，�
   expect(await screen.findByText('这条会话已不在列表里（可能已被删除或清空）。')).toBeVisible()
   usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
 })
-
-test('录制开关与清空在别处发生时，工作台跟着后端的事件更新', async () => {
-  render(<Workbench />)
-  await waitFor(() => expect(useAppStore.getState().isRecording).toBe(true))
-  emitTraffic('recording_changed', false)
-  expect(useAppStore.getState().isRecording).toBe(false)
-  emitTraffic('recording_changed', true)
-  expect(useAppStore.getState().isRecording).toBe(true)
-
-  emitTraffic('flow_started', httpSession('a'))
-  expect(useAppStore.getState().sessions).toHaveLength(1)
-  emitTraffic('sessions_cleared', null)
-  expect(useAppStore.getState().sessions).toHaveLength(0)
-  expect(wails.call).not.toHaveBeenCalledWith(bridgeName('ClearSessions'))
-})

@@ -28,8 +28,6 @@ const (
 	EventMCPState           EventType = "mcp_state"           // MCP 接入状态变了，载荷是修订号
 	EventRulesChanged       EventType = "rules_changed"       // 拦截规则增删改或到期，界面重新查询
 	EventPluginsChanged     EventType = "plugins_changed"     // 插件增删改或启停，界面重新查询
-	EventRecordingChanged   EventType = "recording_changed"   // 录制开关变了，载荷是新状态
-	EventSessionsCleared    EventType = "sessions_cleared"    // 会话被清空，界面清掉本地列表
 )
 
 // Event 是广播到事件总线上的一条消息。
@@ -98,11 +96,4 @@ func (b *EventBus) Publish(e Event) {
 // Emit 是 Publish 的便捷封装。
 func (b *EventBus) Emit(t EventType, payload any) {
 	b.Publish(Event{Type: t, Payload: payload})
-}
-
-// Subscribers 返回当前的订阅者数，供测试确认订阅何时开始、何时退订。
-func (b *EventBus) Subscribers() int {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return len(b.subscribers)
 }

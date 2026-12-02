@@ -83,7 +83,9 @@ func restrictTo(path string, trustees ...windows.TRUSTEE) error {
 		nil, nil, acl, nil)
 }
 
-// OwnedByCurrentUser 判断 path 的属主是不是当前用户。
+// OwnedByCurrentUser 判断 path 的属主是不是当前用户：用户本人，或本进程新建对象的默认属主。以管理员身份
+// 运行（Windows Server 上的管理员默认如此）时，新建的文件与目录记在 Administrators 组名下；默认属主只能是
+// 用户本人或令牌里允许当属主的组，非管理员用户建不出属主是 Administrators 的目录。
 func OwnedByCurrentUser(path string) (bool, error) {
 	user, err := currentUserSID()
 	if err != nil {
@@ -97,7 +99,31 @@ func OwnedByCurrentUser(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return owner.Equals(user), nil
+	if owner.Equals(user) {
+		return true, nil
+	}
+	def, err := defaultOwnerSID()
+	if err != nil {
+		return false, err
+	}
+	return owner.Equals(def), nil
+}
+
+// defaultOwnerSID 返回本进程令牌里新建对象的默认属主（TOKEN_OWNER）。
+func defaultOwnerSID() (*windows.SID, error) {
+	token := windows.GetCurrentProcessToken()
+	n := uint32(64)
+	for {
+		b := make([]byte, n)
+		err := windows.GetTokenInformation(token, windows.TokenOwner, &b[0], n, &n)
+		if err == nil {
+			// TOKEN_OWNER 只有一个 SID 指针，x/sys/windows 没有对应的类型。
+			return (*struct{ Owner *windows.SID })(unsafe.Pointer(&b[0])).Owner.Copy()
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) || n <= uint32(len(b)) {
+			return nil, fmt.Errorf("获取新建对象的默认属主: %w", err)
+		}
+	}
 }
 
 // OwnerOnly 判断 path 是否只有当前用户能访问：DACL 受保护（不继承父目录的权限），允许访问的条目都授予

@@ -144,7 +144,7 @@ func (e *HTTPEndpoint) listenLocked() {
 		return
 	}
 	ln = ownports.Track(ln)
-	// WriteTimeout 为 0：等待类工具的响应可能要两分钟才写出。
+	// WriteTimeout 为 0：send_request 最长等 60 秒才写出响应。
 	e.srv = &http.Server{Handler: endpointHandler(token, e.handler), ReadHeaderTimeout: 10 * time.Second}
 	e.ln, e.tok = ln, token
 	e.status.State, e.status.URL = HTTPListening, "http://"+addr+"/mcp"

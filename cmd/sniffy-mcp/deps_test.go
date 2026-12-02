@@ -27,6 +27,7 @@ func TestRelayDependencies(t *testing.T) {
 		"github.com/mintfog/sniffy/cmd/sniffy-mcp",
 		"github.com/mintfog/sniffy/internal/mcp/relay",
 		"github.com/mintfog/sniffy/internal/mcp/socketpath",
+		"github.com/mintfog/sniffy/internal/mcp/unixsock",
 		"github.com/mintfog/sniffy/internal/version",
 	}
 	if !slices.Equal(got, want) {

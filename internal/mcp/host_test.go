@@ -271,6 +271,16 @@ func TestHostDisableCancelsCalls(t *testing.T) {
 	}
 }
 
+// settledConns 是 h 正在监听的 socket 上处理完的连接数，没在监听时为 -1。
+func settledConns(h *Host) int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sock == nil {
+		return -1
+	}
+	return h.sock.settled.Load()
+}
+
 // TestHostTakesOverSocket：socket 被另一个实例占着时，那个实例关闭 MCP、删掉 socket 文件后由本实例接手；
 // 文件还在时不去试连它。本实例关闭 MCP 后，等着接手的检查随之停止。
 func TestHostTakesOverSocket(t *testing.T) {
@@ -282,22 +292,22 @@ func TestHostTakesOverSocket(t *testing.T) {
 		second.SetEnabled(false)
 	})
 	first.SetEnabled(true)
-	before := first.Status().Revision
 	second.SetEnabled(true)
 	stop := second.pendingRetry()
 	if st := second.Status().Socket.State; st != SocketInUse || stop == nil {
 		t.Fatalf("另一个实例占用时应报 in_use 并等着接手: %s", st)
 	}
 
-	// 判断占用时的那次试连在 first 上建了会话又断开，连上、断开各通知一次，都发完再记修订号。
-	waitFor(t, "试连的会话断开", func() bool { return first.Status().Revision >= before+2 })
-	rev := first.Status().Revision
+	// 判断占用时的那次试连要等 first 处理完再计数：Linux 与 Windows 上它建了会话又断开，
+	// macOS 上对端已断开、取不到 PID，连接没建会话就关掉。
+	waitFor(t, "试连处理完", func() bool { return settledConns(first) >= 1 })
+	settled := settledConns(first)
 	if second.takeOverSocket(stop) {
 		t.Fatal("socket 文件还在时不应接手")
 	}
 	time.Sleep(200 * time.Millisecond)
-	if got := first.Status().Revision; got != rev {
-		t.Fatalf("文件还在时不应试连另一个实例（修订号 %d → %d）", rev, got)
+	if got := settledConns(first); got != settled {
+		t.Fatalf("文件还在时不应试连另一个实例（处理过的连接 %d → %d）", settled, got)
 	}
 
 	first.SetEnabled(false)

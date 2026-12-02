@@ -95,34 +95,3 @@ func TestRelayWithoutSniffy(t *testing.T) {
 		t.Errorf("stderr: %s", stderr.String())
 	}
 }
-
-// TestRelayAnswersBeforeStdinEOF：一次性调用（printf … | sniffy-mcp）把请求写完就关闭 stdin，
-// 已发出的请求照样得到答复。
-func TestRelayAnswersBeforeStdinEOF(t *testing.T) {
-	svc := newTestService(t)
-	addFlow(svc, "s1", "https://api.example.com/users")
-	path := socketPath(t)
-	l, err := newServer(t, svc, Access{}).ListenSocket(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(l.Close)
-
-	frames := []string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"printf","version":"0"}}}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_sessions","arguments":{}}}`,
-	}
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(buildCommand(t, "github.com/mintfog/sniffy/cmd/sniffy-mcp"), "-socket", path)
-	cmd.Stdin = strings.NewReader(strings.Join(frames, "\n") + "\n")
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("%v\n%s", err, stderr.String())
-	}
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[0], `"id":1`) || !strings.Contains(lines[1], `"id":2`) ||
-		!strings.Contains(lines[1], "api.example.com/users") {
-		t.Fatalf("stdout:\n%s", stdout.String())
-	}
-}

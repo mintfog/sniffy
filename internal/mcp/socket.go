@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -54,12 +56,15 @@ type SocketListener struct {
 	// repairFailed 表示上一次重建失败，失败持续期间只记一次日志。
 	repairFailed bool
 	closed       bool
+
+	// settled 是处理完的连接数：没建会话就关掉的，以及会话结束、断开的通知已发出的。测试据此等一个连接的影响落定。
+	settled atomic.Int64
 }
 
 // socketSession 是一个在线的 socket 会话。
 type socketSession struct {
 	id      uint64
-	conn    *drainConn
+	conn    *clientConn
 	pid     int
 	program string
 	since   time.Time
@@ -204,26 +209,29 @@ func (l *SocketListener) serve(ln *net.UnixListener) {
 func (l *SocketListener) admit(c *net.UnixConn) {
 	pid, err := checkPeer(c)
 	if err != nil {
-		log.Printf("拒绝 MCP 连接: %v", err)
-		_ = c.Close()
+		// 另一个实例判断 socket 是否被占用时连上就断开，macOS 上随后取不到已断开对端的 PID；这种连接直接关掉，不记日志。
+		if !errors.Is(err, syscall.ENOTCONN) {
+			log.Printf("拒绝 MCP 连接: %v", err)
+		}
+		l.reject(c)
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
-		_ = c.Close()
+		l.reject(c)
 		return
 	}
 	if len(l.sessions) >= socketSessionLimit {
 		log.Printf("MCP 会话已达上限 %d，关闭进程 %d 的连接", socketSessionLimit, pid)
-		_ = c.Close()
+		l.reject(c)
 		return
 	}
-	conn := newDrainConn(c, l.onChange)
+	conn := newClientConn(c, l.onChange)
 	ss, err := l.srv.sdk.Connect(context.Background(), &sdk.IOTransport{Reader: conn, Writer: conn}, nil)
 	if err != nil {
 		log.Printf("建立 MCP 会话失败: %v", err)
-		_ = c.Close()
+		l.reject(c)
 		return
 	}
 	l.nextID++
@@ -232,6 +240,11 @@ func (l *SocketListener) admit(c *net.UnixConn) {
 	l.srv.peers.Store(ss, pid)
 	l.wg.Add(1)
 	go l.track(ss, sess)
+}
+
+func (l *SocketListener) reject(c *net.UnixConn) {
+	_ = c.Close()
+	l.settled.Add(1)
 }
 
 func (l *SocketListener) track(ss *sdk.ServerSession, sess *socketSession) {
@@ -251,6 +264,7 @@ func (l *SocketListener) track(ss *sdk.ServerSession, sess *socketSession) {
 	l.srv.peers.Delete(ss)
 	log.Printf("MCP 客户端已断开（%s，进程 %d）", orUnknown(program), sess.pid)
 	l.onChange()
+	l.settled.Add(1)
 }
 
 func orUnknown(program string) string {

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mintfog/sniffy/internal/mcp/socketpath"
+	"github.com/mintfog/sniffy/internal/mcp/unixsock"
 )
 
 // DefaultWait 是等 socket 出现的默认时长：客户端可能与 Sniffy 同时启动。
@@ -67,7 +68,7 @@ func dial(path string, wait time.Duration) (*net.UnixConn, error) {
 	}
 }
 
-// forward 双向转发。stdin 结束时只半关闭写方向，等 Sniffy 处理完已发出的请求、关闭连接后再返回；
+// forward 双向转发。stdin 结束时只半关闭写方向，等 Sniffy 读到 EOF、结束会话并关闭连接后再返回；
 // socket 先断开就立即返回，不等 stdin。
 func forward(conn *net.UnixConn, stdin io.Reader, stdout io.Writer) error {
 	defer conn.Close()
@@ -75,7 +76,7 @@ func forward(conn *net.UnixConn, stdin io.Reader, stdout io.Writer) error {
 		_, _ = io.Copy(conn, stdin)
 		_ = conn.CloseWrite()
 	}()
-	if _, err := io.Copy(stdout, conn); err != nil && !errors.Is(err, net.ErrClosed) {
+	if _, err := io.Copy(stdout, unixsock.Reader(conn)); err != nil && !errors.Is(err, net.ErrClosed) {
 		return fmt.Errorf("relay to Sniffy: %w", err)
 	}
 	return nil

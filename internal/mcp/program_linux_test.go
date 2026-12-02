@@ -10,19 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 )
-
-// fakeRelayEnv 让测试二进制的副本充当中继：只睡着，等被杀掉。
-const fakeRelayEnv = "SNIFFY_MCP_FAKE_RELAY"
-
-func TestMain(m *testing.M) {
-	if os.Getenv(fakeRelayEnv) == "1" {
-		time.Sleep(time.Minute)
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 // TestClientProgramSkipsRelay：对端是被替换掉的中继时，照样认出它并显示拉起它的程序。
 func TestClientProgramSkipsRelay(t *testing.T) {

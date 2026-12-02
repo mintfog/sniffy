@@ -15,7 +15,6 @@ import { acceptsRefetch, createRefetcher, mergeStreamDelta, mergeWsDelta } from 
  *   3. 订阅引擎事件总线转发来的 Wails 事件，按 id upsert 会话：
  *        - flow_started / flow_updated       → 完整 HTTPSessionDTO（flow_completed 已被 flow_updated 覆盖，忽略）
  *        - ws_message / stream_message       → 增量（见 ./delta），只带新增的那条消息
- *        - recording_changed                 → 录制开关，也可能是经管理 API 或 MCP 改的
  *
  * store 约定 newest-first；新会话 prepend，已存在的 patch。useTraffic 再按时间正序展示。
  */
@@ -108,7 +107,6 @@ export function useBackendSync() {
       offs.push(Events.On('flow_updated', (e) => upsertHttp(e.data as HttpSession)))
       offs.push(Events.On('ws_message', (e) => applyWsDelta(e.data as WsDelta)))
       offs.push(Events.On('stream_message', (e) => applyStreamDelta(e.data as StreamDelta)))
-      offs.push(Events.On('recording_changed', (e) => store.setRecording(e.data === true)))
     } catch {
       // ignore: runtime 不可用
     }

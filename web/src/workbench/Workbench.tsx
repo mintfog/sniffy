@@ -576,7 +576,7 @@ export default function Workbench() {
   // 暂停/继续「捕获」：端口始终监听，这里只控制是否把新流量记入表格。
   const toggleCapture = useCallback(() => {
     const next = !storeRecording
-    setStoreRecording(next) // 先切换按钮，后端的 recording_changed 随后到达，值相同
+    setStoreRecording(next) // 乐观更新；后端无录制状态推送
     void (next ? Bridge.startRecording() : Bridge.stopRecording()).catch(() => {})
   }, [setStoreRecording, storeRecording])
 
@@ -594,7 +594,7 @@ export default function Workbench() {
     void Bridge.clearSessions().catch(() => {})
   }, [clearAllData])
 
-  /** 仅清空本窗口的本地状态：后端已由别处清过，例如子窗口、管理 API 或 MCP */
+  /** 仅清空本窗口的本地状态（响应子窗口「清空」事件，后端已由发起方清过） */
   const clearLocal = useCallback(() => {
     setSelectedIds(new Set())
     setFocusedId(undefined)
@@ -927,7 +927,6 @@ export default function Workbench() {
         }),
       )
       offs.push(Events.On('data_cleared', () => clearLocal()))
-      offs.push(Events.On('sessions_cleared', () => clearLocal()))
       offs.push(Events.On('certificate_install_requested', openInstallCert))
       offs.push(
         Events.On('session_import_progress', (e: { data?: { read: number; total: number } }) => {
