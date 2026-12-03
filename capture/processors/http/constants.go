@@ -18,9 +18,12 @@ const (
 	MaxIdleConnsPerHost   = 100              // 每个主机的最大空闲连接数
 	MaxConnsPerHost       = 500              // 每个主机的最大连接数
 	IdleConnTimeout       = 90 * time.Second // 空闲连接超时时间
-	ResponseHeaderTimeout = 30 * time.Second // 响应头超时
 	ExpectContinueTimeout = 1 * time.Second  // 100-continue超时
 	ClientTimeout         = 10 * time.Minute // 客户端总超时时间
+	// ResponseHeaderTimeout 与总超时相同：长轮询、非流式的大模型接口等合法请求可能很久才回响应头，
+	// 代理不应先于客户端放弃。普通请求已受 ClientTimeout 约束，它实际限制的是不设总超时的流式客户端
+	// （StreamClientFrom）等待响应头的时间。
+	ResponseHeaderTimeout = ClientTimeout
 
 	// TLS相关常量
 	TLSHandshakeTimeout  = 30 * time.Second // TLS握手超时

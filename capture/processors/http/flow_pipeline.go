@@ -116,9 +116,12 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 	// 无总超时的客户端,避免长流与大文件被 10min 总超时强杀。
 	client := sharedHttpClient
 	var cancelUpstream context.CancelFunc
-	var readBudget time.Duration
+	var readDeadline time.Time
 	if streamingIntent(request) || largeBodyIntent(request) {
-		readBudget = client.Timeout // 豁免掉的那个总超时,普通响应上还要补回来(见下)
+		if client.Timeout > 0 {
+			// 豁免掉的那个总超时,普通响应上还要补回来(见下);从发出请求起算,等响应头的时间也计入。
+			readDeadline = time.Now().Add(client.Timeout)
+		}
 		client = sharedStreamClient
 		var uctx context.Context
 		uctx, cancelUpstream = context.WithCancel(request.Context())
@@ -177,8 +180,8 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 	// 长流与大文件,普通响应不在此列:补回同一份预算,否则一个迟迟不结束的响应会把本
 	// goroutine 连同已读的字节永久挂住(无总超时的客户端不会再管它)。
 	var bufferBudget *time.Timer
-	if cancelUpstream != nil && readBudget > 0 {
-		bufferBudget = time.AfterFunc(readBudget, cancelUpstream)
+	if !readDeadline.IsZero() {
+		bufferBudget = time.AfterFunc(time.Until(readDeadline), cancelUpstream)
 		defer bufferBudget.Stop()
 	}
 

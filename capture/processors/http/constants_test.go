@@ -26,7 +26,7 @@ func TestConstants(t *testing.T) {
 		{"MaxIdleConnsPerHost", MaxIdleConnsPerHost, 100},
 		{"MaxConnsPerHost", MaxConnsPerHost, 500},
 		{"IdleConnTimeout", IdleConnTimeout, 90 * time.Second},
-		{"ResponseHeaderTimeout", ResponseHeaderTimeout, 30 * time.Second},
+		{"ResponseHeaderTimeout", ResponseHeaderTimeout, 10 * time.Minute},
 		{"ExpectContinueTimeout", ExpectContinueTimeout, 1 * time.Second},
 		{"ClientTimeout", ClientTimeout, 10 * time.Minute},
 
@@ -97,7 +97,6 @@ func TestTimeoutValues(t *testing.T) {
 		maxValue time.Duration
 	}{
 		{"IdleConnTimeout", IdleConnTimeout, 60 * time.Second, 120 * time.Second},
-		{"ResponseHeaderTimeout", ResponseHeaderTimeout, 10 * time.Second, 60 * time.Second},
 		{"ExpectContinueTimeout", ExpectContinueTimeout, 500 * time.Millisecond, 5 * time.Second},
 		{"ClientTimeout", ClientTimeout, 5 * time.Minute, 30 * time.Minute},
 		{"TLSHandshakeTimeout", TLSHandshakeTimeout, 10 * time.Second, 60 * time.Second},

@@ -751,34 +751,49 @@ func TestHandleHttpProtocol_BufferedTruncationKeepsUpstreamContentLength(t *test
 	}
 }
 
-// 流式意图（Accept: text/event-stream）会换用无总超时的客户端，但上游回的若是普通响应，
-// 那份豁免必须收回：否则一个不肯结束的 body 会把处理 goroutine 永久挂住。
-func TestHandleHttpProtocol_StreamIntentPlainResponseHonoursTimeout(t *testing.T) {
+// startStalledUpstream 启动一个读完请求后等 headerDelay 才回响应头的上游：宣告 1000 字节 body
+// 只发 10 字节，之后既不发也不关，直到测试结束。
+func startStalledUpstream(t *testing.T, headerDelay time.Duration) net.Addr {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	// 上游宣告 1000 字节，只发 10 字节，然后既不发也不关。
 	stuck := make(chan struct{})
-	defer close(stuck)
+	t.Cleanup(func() {
+		close(stuck)
+		_ = ln.Close()
+	})
+	serve := func(c net.Conn) {
+		defer c.Close()
+		if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+			return
+		}
+		select {
+		case <-time.After(headerDelay):
+		case <-stuck:
+			return
+		}
+		fmt.Fprint(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n")
+		_, _ = c.Write([]byte("0123456789"))
+		<-stuck
+	}
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go func(c net.Conn) {
-				defer c.Close()
-				if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
-					return
-				}
-				fmt.Fprint(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n")
-				_, _ = c.Write([]byte("0123456789"))
-				<-stuck
-			}(c)
+			go serve(c)
 		}
 	}()
+	return ln.Addr()
+}
+
+// 流式意图（Accept: text/event-stream）会换用无总超时的客户端，但上游回的若是普通响应，
+// 那份豁免必须收回：否则一个不肯结束的 body 会把处理 goroutine 永久挂住。
+func TestHandleHttpProtocol_StreamIntentPlainResponseHonoursTimeout(t *testing.T) {
+	addr := startStalledUpstream(t, 0)
 	tr := &http.Transport{DisableCompression: true}
 	withTestUpstream(t, tr)
 	// 总超时压到 200ms（withTestUpstream 的 cleanup 仍会还原全局客户端）。
@@ -786,9 +801,9 @@ func TestHandleHttpProtocol_StreamIntentPlainResponseHonoursTimeout(t *testing.T
 
 	server := newTimeoutServer(10*time.Second, time.Second)
 	clientSide, done := startPipedProxy(t, server)
-	fmt.Fprintf(clientSide, "GET http://%s/sse HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n\r\n", ln.Addr(), ln.Addr())
+	fmt.Fprintf(clientSide, "GET http://%s/sse HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n\r\n", addr, addr)
 
-	req, _ := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/sse", nil)
+	req, _ := http.NewRequest(http.MethodGet, "http://"+addr.String()+"/sse", nil)
 	_ = clientSide.SetReadDeadline(time.Now().Add(3 * time.Second))
 	resp, err := http.ReadResponse(bufio.NewReader(clientSide), req)
 	if err != nil {
@@ -801,6 +816,42 @@ func TestHandleHttpProtocol_StreamIntentPlainResponseHonoursTimeout(t *testing.T
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("普通响应读取未在总超时后收尾")
+	}
+}
+
+// 补回的总超时从发出请求起算：上游很晚才回响应头时，留给读 body 的只剩总超时减去等头的时间。
+func TestHandleHttpProtocol_StreamIntentBudgetIncludesHeaderWait(t *testing.T) {
+	const (
+		total      = 800 * time.Millisecond
+		headerWait = time.Second
+	)
+	addr := startStalledUpstream(t, headerWait)
+	tr := &http.Transport{DisableCompression: true}
+	withTestUpstream(t, tr)
+	SetUpstreamClient(&http.Client{Transport: tr, Timeout: total})
+
+	server := newTimeoutServer(10*time.Second, time.Second)
+	clientSide, done := startPipedProxy(t, server)
+	sentAt := time.Now()
+	fmt.Fprintf(clientSide, "GET http://%s/sse HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n\r\n", addr, addr)
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+addr.String()+"/sse", nil)
+	_ = clientSide.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(clientSide), req)
+	if err != nil {
+		t.Fatalf("读取响应头: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("普通响应读取未收尾")
+	}
+	// 收尾时刻应在 headerWait 后不久；读 body 若另计一整份总超时，要到 headerWait+total 才收尾。
+	if elapsed := time.Since(sentAt); elapsed > headerWait+total/2 {
+		t.Fatalf("从发出请求到收尾耗时 %v，预期不超过 %v", elapsed, headerWait+total/2)
 	}
 }
 
