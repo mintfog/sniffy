@@ -56,13 +56,16 @@ func (f *fakeBypassBackend) ForgetDecryptBypass(host string) {
 	f.entries = slices.DeleteFunc(f.entries, func(e service.DecryptBypassEntry) bool { return e.Host == host })
 }
 
-func TestBridgeSetTunAppCaptured(t *testing.T) {
+func TestBridgeSetAppCaptured(t *testing.T) {
 	b := newTestBridge()
-	change, err := b.SetTunAppCaptured(filepath.Join(os.TempDir(), "curl"), "curl", true)
-	if err != nil || change.App != "curl" || change.Config.TunAppMode != "include" || !slices.Equal(change.Config.TunIncludeApps, []string{"curl"}) {
-		t.Fatalf("SetTunAppCaptured = %+v, %v", change, err)
+	change, err := b.SetAppCaptured(filepath.Join(os.TempDir(), "curl"), "curl", true)
+	if err != nil || change.App != "curl" || !change.Created || change.Profile.AppMode != "include" || !slices.Equal(change.Profile.Apps, []string{"curl"}) {
+		t.Fatalf("SetAppCaptured = %+v, %v", change, err)
 	}
-	if _, err := b.SetTunAppCaptured("", "", true); err == nil {
+	if b.GetCaptureProfiles().Active != change.Profile.ID {
+		t.Fatal("新建的方案应设为当前方案")
+	}
+	if _, err := b.SetAppCaptured("", "", true); err == nil {
 		t.Fatal("没有进程信息时应返回错误")
 	}
 }

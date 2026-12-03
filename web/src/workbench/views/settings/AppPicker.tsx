@@ -108,13 +108,13 @@ export function AppPicker({
         <header className="flex items-center gap-2 border-b border-line px-4 py-3">
           <AppWindow className="h-4 w-4 text-accent" />
           <span id="app-picker-title" className="text-[13px] font-semibold text-fg">
-            {t('settings.tun.picker.title')}
+            {t('settings.captureScope.picker.title')}
           </span>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('settings.tun.picker.cancel')}
-            title={t('settings.tun.picker.cancel')}
+            aria-label={t('settings.captureScope.picker.cancel')}
+            title={t('settings.captureScope.picker.cancel')}
             className="ml-auto text-fg-faint hover:text-fg"
           >
             <X className="h-4 w-4" />
@@ -126,26 +126,26 @@ export function AppPicker({
               <SegTabs<Source>
                 value={source}
                 onChange={setSource}
-                options={sources.map((key) => ({ key, label: t(`settings.tun.picker.tabs.${key}`) }))}
+                options={sources.map((key) => ({ key, label: t(`settings.captureScope.picker.tabs.${key}`) }))}
               />
             )}
             <IconButton
               size="sm"
               className="ml-auto"
-              aria-label={t('settings.tun.picker.refresh')}
-              title={t('settings.tun.picker.refresh')}
+              aria-label={t('settings.captureScope.picker.refresh')}
+              title={t('settings.captureScope.picker.refresh')}
               disabled={listing.loading}
               onClick={() => list(source)}
             >
               <RefreshCw className={cx('h-3.5 w-3.5', listing.loading && 'animate-spin')} />
             </IconButton>
           </div>
-          <div className="text-2xs leading-relaxed text-fg-muted">{t(`settings.tun.picker.hint.${source}`)}</div>
+          {source === 'installed' && <div className="text-2xs leading-relaxed text-fg-muted">{t('settings.captureScope.picker.installedHint')}</div>}
           <label className="flex items-center gap-2 rounded-wb border border-line bg-inset px-2 py-1 focus-within:border-accent">
             <Search className="h-3.5 w-3.5 text-fg-faint" />
             <input
-              aria-label={t('settings.tun.picker.search')}
-              placeholder={t('settings.tun.picker.search')}
+              aria-label={t('settings.captureScope.picker.search')}
+              placeholder={t('settings.captureScope.picker.search')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-faint"
@@ -155,14 +155,14 @@ export function AppPicker({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {listing.error && (
             <div role="alert" className="px-4 py-6 text-center text-[12px] text-danger">
-              {t(`settings.tun.picker.failed.${source}`, { reason: listing.error })}
+              {t(`settings.captureScope.picker.failed.${source}`, { reason: listing.error })}
             </div>
           )}
           {!listing.apps && listing.loading && (
-            <div className="px-4 py-6 text-center text-[12px] text-fg-faint">{t(`settings.tun.picker.loading.${source}`)}</div>
+            <div className="px-4 py-6 text-center text-[12px] text-fg-faint">{t(`settings.captureScope.picker.loading.${source}`)}</div>
           )}
           {listing.apps && !listing.loading && shown.length === 0 && (
-            <div className="px-4 py-6 text-center text-[12px] text-fg-faint">{t(`settings.tun.picker.empty.${source}`)}</div>
+            <div className="px-4 py-6 text-center text-[12px] text-fg-faint">{t(`settings.captureScope.picker.empty.${source}`)}</div>
           )}
           {shown.length > 0 && (
             <ul className="divide-y divide-line">
@@ -185,7 +185,7 @@ export function AppPicker({
                         <div className="truncate text-[13px] text-fg">{label}</div>
                         {app.path && <div className="truncate text-2xs text-fg-faint">{app.path}</div>}
                       </div>
-                      {already && <span className="shrink-0 text-2xs text-fg-faint">{t('settings.tun.picker.listed')}</span>}
+                      {already && <span className="shrink-0 text-2xs text-fg-faint">{t('settings.captureScope.picker.listed')}</span>}
                     </label>
                   </li>
                 )
@@ -194,9 +194,9 @@ export function AppPicker({
           )}
         </div>
         <footer className="flex items-center justify-end gap-2 border-t border-line px-4 py-2.5">
-          <Button onClick={onClose}>{t('settings.tun.picker.cancel')}</Button>
+          <Button onClick={onClose}>{t('settings.captureScope.picker.cancel')}</Button>
           <Button variant="primary" disabled={picked.size === 0} onClick={() => onAdd([...picked.values()].map(withIcon))}>
-            {t('settings.tun.picker.add', { count: picked.size })}
+            {t('settings.captureScope.picker.add', { count: picked.size })}
           </Button>
         </footer>
       </div>

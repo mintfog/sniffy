@@ -375,7 +375,7 @@ func TestProcessorSimpleBranchesAndTLSFailureRecord(t *testing.T) {
 	badGatewayRaw := newMockConn("")
 	badGatewayProcessor := New(newMockConnection(badGatewayRaw, server)).(*Processor)
 	request, _ := http.NewRequest(http.MethodGet, "http://example.test/", nil)
-	if err := badGatewayProcessor.forwardSimple(server, request); err != nil {
+	if err := badGatewayProcessor.forwardDirect(server, request, sharedHttpClient); err != nil {
 		t.Fatalf("forwardSimple fallback: %v", err)
 	}
 	if !strings.Contains(badGatewayRaw.WrittenData(), "502 Bad Gateway") {

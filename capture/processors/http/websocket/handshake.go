@@ -67,7 +67,7 @@ func (p *Processor) dialUpstreamFaithful() (net.Conn, *bufio.Reader, []byte, int
 		conn = tc
 	}
 
-	if err := writeFaithfulHandshake(conn, p.request); err != nil {
+	if err := WriteFaithfulHandshake(conn, p.request); err != nil {
 		_ = conn.Close()
 		return nil, nil, nil, 0, err
 	}
@@ -97,11 +97,11 @@ func isProxyHopHeader(name string) bool {
 	return false
 }
 
-// writeFaithfulHandshake 把客户端的 WebSocket 升级请求按原样(顺序+大小写)写到上游。
-// 优先用读取侧抓到的原始头序列 —— 它含客户端自己的 Sec-WebSocket-Key,使上游回的
-// Sec-WebSocket-Accept 与客户端预期一致(我们随后把该 101 原样转回客户端,校验自洽)。
+// WriteFaithfulHandshake 把客户端的升级请求(WebSocket 或其他 Upgrade)按原样(顺序+大小写)写到上游,
+// 只去掉发给代理本身的头。优先用读取侧抓到的原始头序列 —— WebSocket 的它含客户端自己的
+// Sec-WebSocket-Key,使上游回的 Sec-WebSocket-Accept 与客户端预期一致(随后把该 101 原样转回客户端,校验自洽)。
 // 缺失原始序列时回退按 Header map 重建(顺序不保真,但功能可用)。
-func writeFaithfulHandshake(w io.Writer, req *http.Request) error {
+func WriteFaithfulHandshake(w io.Writer, req *http.Request) error {
 	var b strings.Builder
 	b.WriteString(req.Method)
 	b.WriteByte(' ')

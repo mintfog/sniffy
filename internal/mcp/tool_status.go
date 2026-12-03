@@ -43,6 +43,7 @@ func (s *Server) getStatus(_ context.Context, _ *sdk.CallToolRequest, _ noInput)
 	}
 	fmt.Fprintf(&b, "HTTPS decryption: %s; root certificate trusted by this system: %s\n", onOff(cfg.EnableHTTPS), s.caTrust())
 	fmt.Fprintf(&b, "virtual network interface (TUN): %s\n", tunState(s.svc.TunStatus()))
+	b.WriteString(s.captureScopeState() + "\n")
 	n := s.svc.SessionCounts()
 	fmt.Fprintf(&b, "sessions (each kind keeps only the newest, up to its capacity): %d of %d HTTP, %d of %d WebSocket, %d of %d stream\n",
 		n.HTTP, n.HTTPCapacity, n.WebSocket, n.WebSocketCapacity, n.Stream, n.StreamCapacity)

@@ -205,6 +205,9 @@ func (s *Server) routes(mux router) {
 	mux.HandleFunc("/api/update/download", s.handleUpdateDownload)
 	mux.HandleFunc("/api/update/download/cancel", s.handleUpdateDownloadCancel)
 
+	mux.HandleFunc("/api/capture-profiles", s.handleCaptureProfiles)
+	mux.HandleFunc("/api/capture-profiles/", s.handleCaptureProfile)
+
 	mux.HandleFunc("/api/tun", s.handleTun)
 	mux.HandleFunc("/api/tun/decrypt-bypass", s.handleDecryptBypass)
 	mux.HandleFunc("/api/tun/decrypt-bypass/", s.handleDecryptBypassHost)

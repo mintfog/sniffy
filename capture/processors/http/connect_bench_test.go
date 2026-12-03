@@ -11,8 +11,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/mintfog/sniffy/internal/capturescope"
+	"github.com/mintfog/sniffy/internal/procinfo"
 )
 
 // benchConnTimeout 是单条基准连接从拨号到关闭的总期限。go test 的 -timeout 在基准阶段
@@ -156,5 +160,55 @@ func BenchmarkConnectPlainHTTP(b *testing.B) {
 		if err := getThroughTunnel(proxyAddr, target); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkConnectCaptureScope 量抓取范围方案给每条代理连接加上的判定开销：每轮新建一条盲隧道（目标在
+// 白名单内）并完成 1 字节往返。应用条件用真实的所属进程查找：名单里的程序没在运行时只读进程列表，
+// 名单是本进程时要扫描它打开的文件。
+func BenchmarkConnectCaptureScope(b *testing.B) {
+	restoreScopeGlobals(b)
+	SetDecryptScope(false, "all", nil, nil)
+	tunnelUpstream.Store(nil)
+	previous := captureScope.Load()
+	b.Cleanup(func() { captureScope.Store(previous) })
+
+	origin, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer origin.Close()
+	go serveEcho(origin)
+	proxy := startProxy(b)
+	defer proxy.Close()
+	proxyAddr, target := proxy.Addr().String(), origin.Addr().String()
+
+	filter, err := procinfo.NewAppFilter(nil)
+	if err != nil {
+		b.Skip(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		b.Fatal(err)
+	}
+	hosts := []string{"*.example.com", "127.0.0.1"}
+	for _, tc := range []struct {
+		name  string
+		scope *capturescope.Scope
+	}{
+		{"全部", nil},
+		{"主机白名单", capturescope.New(hosts, nil)},
+		{"应用条件_名单里的程序没在运行", capturescope.New(hosts, filter.Matcher(procinfo.AppScopeExclude, []string{"no-such-app"}))},
+		{"应用条件_名单是本进程", capturescope.New(hosts, filter.Matcher(procinfo.AppScopeExclude, []string{self}))},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			captureScope.Store(tc.scope)
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := echoThroughTunnel(proxyAddr, target); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

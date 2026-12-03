@@ -261,6 +261,7 @@ func (s *Server) modifyTools() []toolDef {
 		defineAudited(s, tierModify, deleteRuleTool, s.deleteRule),
 		defineAudited(s, tierModify, savePluginTool, s.savePlugin),
 		defineAudited(s, tierModify, deletePluginTool, s.deletePlugin),
+		defineAudited(s, tierModify, setCaptureProfileTool, s.setCaptureProfile),
 		defineAudited(s, tierNetwork, sendRequestTool, s.sendRequest),
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/netinfo"
 )
 
@@ -244,6 +245,21 @@ func TestPortalResponses(t *testing.T) {
 				t.Fatalf("入口响应头不完整: %+v", response)
 			}
 		})
+	}
+}
+
+// PAC 按当前方案的白名单生成，代理地址取拉取 PAC 用的地址。
+func TestPortalPAC(t *testing.T) {
+	previous := captureScope.Load()
+	t.Cleanup(func() { captureScope.Store(previous) })
+	captureScope.Store(capturescope.New([]string{"*.example.com"}, nil))
+	response, body := portalExchange(t, http.MethodGet, capturescope.PACPath+"?v=1", "")
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "application/x-ns-proxy-autoconfig" {
+		t.Fatalf("status=%d type=%q", response.StatusCode, response.Header.Get("Content-Type"))
+	}
+	want := capturescope.PAC([]string{"*.example.com"}, "127.0.0.1:8080")
+	if body != want {
+		t.Fatalf("PAC = %q，期望 %q", body, want)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/outboundtls"
 )
 
@@ -37,14 +38,18 @@ const maxHTTPMethodLen = 17
 // ServeTransparent 处理一条未经代理握手、直接交来、要抓取的连接，阻塞到连接结束。连接的 RemoteAddr
 // 须是应用的原始源地址，LocalAddr 须是它要连的原始目标地址。
 //
-// 按首批字节分流：TLS 交给 serveTransparentTLS，明文 HTTP 进请求循环，其余盲转发到原始目标。
-func ServeTransparent(conn types.Connection) error {
+// 按首批字节分流：TLS 交给 serveTransparentTLS，明文 HTTP 进请求循环，其余盲转发到原始目标。主机按调用方
+// 接受连接时取的抓取范围快照 scope 判定，调用方已确认连接满足它的应用条件；范围外的主机在嗅探出主机之后
+// 原样转发。
+func ServeTransparent(conn types.Connection, scope *capturescope.Scope) error {
 	client, server, reader := conn.GetConn(), conn.GetServer(), conn.GetReader()
 	p := &Processor{
 		conn: conn,
 		// 透明连接上的请求和 CONNECT 隧道内的一样，不经代理认证，也不会是在访问入口页。
 		proxyTunnel: true,
 		originalDst: client.LocalAddr().String(),
+		scope:       scope,
+		app:         appAllowed,
 	}
 
 	_ = client.SetReadDeadline(time.Now().Add(transparentSniffTimeout))
@@ -62,6 +67,10 @@ func ServeTransparent(conn types.Connection) error {
 		return p.handleHttpProtocol(server, reader, conn.GetWriter())
 	}
 	server.LogDebug("透明连接 %s：直通转发", p.originalDst)
+	// 认不出主机的连接比不了白名单，带白名单的方案下它们在范围外。
+	if p.scope.HasHosts() {
+		p.setThrottled(false)
+	}
 	return p.tunnel(p.originalDst)
 }
 
@@ -71,7 +80,8 @@ func ServeTransparent(conn types.Connection) error {
 // 没有 SNI 的是按 IP 直连 HTTPS 的应用，源站证书通常不含该 IP，代发请求时按 IP 校验必然失败，
 // 解密只会让应用断网，因此原样转发；能按 IP 代发成功的除外，见 decryptableByIP。
 func (p *Processor) serveTransparentTLS(server types.Server, reader *bufio.Reader) error {
-	if transparentTLSBlind.Load() {
+	blind := transparentTLSBlind.Load()
+	if blind && !p.scope.HasHosts() {
 		server.LogDebug("透明连接 %s：TLS 一律直通转发", p.originalDst)
 		return p.tunnel(p.originalDst)
 	}
@@ -85,6 +95,16 @@ func (p *Processor) serveTransparentTLS(server types.Server, reader *bufio.Reade
 	if byName {
 		_, port, _ := net.SplitHostPort(p.originalDst)
 		host = net.JoinHostPort(strings.ToLower(hello.ServerName), port)
+	}
+	if !p.scope.HostAllows(host) {
+		server.LogDebug("透明连接 %s（%s）：不在抓取范围内，直通转发", p.originalDst, host)
+		p.setThrottled(false)
+		return p.tunnel(p.originalDst)
+	}
+	// 一律直通时仍要先按主机判定：范围外的不受限速。
+	if blind {
+		server.LogDebug("透明连接 %s：TLS 一律直通转发", p.originalDst)
+		return p.tunnel(p.originalDst)
 	}
 	decrypt := hello != nil && (byName || decryptableByIP(host)) &&
 		offersHTTP(hello.SupportedProtos) && shouldDecrypt(host) && !mitmBypass.active(host)

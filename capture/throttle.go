@@ -40,6 +40,18 @@ func wrapThrottleConn(conn net.Conn) net.Conn {
 
 type throttleConn struct {
 	net.Conn
+	off atomic.Bool
+}
+
+// SetThrottled 打开或关闭这条连接的限速。抓取范围外的流量原样转发，不受网络限速：整条连接都在范围外时
+// 关掉即可；明文 HTTP 逐个请求判定，转发范围外的请求期间关掉，转发完再打开。
+func (c *throttleConn) SetThrottled(on bool) { c.off.Store(!on) }
+
+func (c *throttleConn) rate() int64 {
+	if c.off.Load() {
+		return 0
+	}
+	return throttleBytesPerSecond.Load()
 }
 
 // CloseWrite 把半关闭转给底层连接，盲转发靠它把应用的半关闭传给源站。
@@ -48,7 +60,7 @@ func (c *throttleConn) CloseWrite() error {
 }
 
 func (c *throttleConn) Read(p []byte) (int, error) {
-	rate := throttleBytesPerSecond.Load()
+	rate := c.rate()
 	if rate > 0 {
 		if chunk := throttleChunkSize(rate); len(p) > chunk {
 			p = p[:chunk]
@@ -64,7 +76,7 @@ func (c *throttleConn) Read(p []byte) (int, error) {
 func (c *throttleConn) Write(p []byte) (int, error) {
 	total := 0
 	for len(p) > 0 {
-		rate := throttleBytesPerSecond.Load()
+		rate := c.rate()
 		if rate <= 0 {
 			n, err := c.Conn.Write(p)
 			return total + n, err

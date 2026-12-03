@@ -15,6 +15,7 @@ import (
 	"github.com/mintfog/sniffy/ca"
 	"github.com/mintfog/sniffy/capture/types"
 	"github.com/mintfog/sniffy/internal/bodycache"
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/pipeline"
 	"github.com/mintfog/sniffy/internal/platform"
@@ -185,10 +186,11 @@ func Build(cfg types.Config, verbose bool) (*App, error) {
 	}
 	appFilter, err := procinfo.NewAppFilter(resolver)
 	if err != nil {
-		logger.Warn("不能识别连接所属的进程,经虚拟网卡的连接按应用筛选时一律视为不在名单里: %v", err)
+		logger.Warn("不能识别连接所属的进程,抓取范围方案按应用筛选时一律视为不在名单里: %v", err)
 	}
-	engine.SetTransparentFilter(appFilter.Capture)
-	svc.SetTunAppsApplier(appFilter.SetScope)
+	svc.SetCaptureScopeApplier(func(p service.CaptureProfile) {
+		engine.SetCaptureScope(capturescope.New(p.Hosts, appFilter.Matcher(p.AppMode, p.Apps)))
+	})
 	svc.SetAppCatalog(resolver)
 
 	updateCtx, updateCancel := context.WithCancel(context.Background())

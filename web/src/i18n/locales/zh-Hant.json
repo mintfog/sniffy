@@ -930,7 +930,20 @@
     "selectLanIp": "選擇內網位址",
     "systemProxyOff": "系統代理未開",
     "systemProxyOn": "系統代理已開",
-    "throttle": "網路限速"
+    "throttle": "網路限速",
+    "captureScope": {
+      "label": "擷取範圍",
+      "manage": "管理方案…",
+      "close": "關閉",
+      "hint": "依應用程式與主機決定擷取哪些流量",
+      "include": "只擷取 {{apps}}",
+      "exclude": "不擷取 {{apps}}",
+      "hosts": "{{count}} 個主機",
+      "appsMore": "{{first}} 等 {{count}} 個應用程式",
+      "noApps": "無應用程式",
+      "separator": " · ",
+      "switched": "已切換到「{{name}}」，對新連線生效"
+    }
   },
   "qrcode": {
     "error": {
@@ -1265,22 +1278,30 @@
       "tun": "TUN 模式",
       "tunHint": "不走系統代理的程式也能擷取"
     },
-    "tun": {
-      "note": "在「代理」選單中啟用；沒有管理員權限時，啟用需要授權。啟用期間全機 TCP 流量經虛擬網卡進入 Sniffy，ping 外網不通（暫不支援 ICMP）。",
+    "captureScope": {
+      "note": "範圍外的流量照常連網，但不解密、不記錄，也不受限速。切換方案只影響之後新建的連線。",
+      "profile": "方案",
+      "all": "全部",
+      "allHint": "內建方案，不能修改或刪除",
+      "noLimit": "不限應用程式和主機",
+      "active": "目前方案",
+      "activate": "設為目前方案",
+      "newProfile": "新增方案",
+      "defaultName": "新方案",
+      "name": "方案名稱",
+      "delete": "刪除方案",
+      "deleteConfirm": "刪除方案「{{name}}」？",
+      "cancel": "取消",
       "appMode": "擷取的應用程式",
-      "appModeHint": "依發起連線的程式決定是否擷取經 TUN 的連線。不擷取的連線照常經虛擬網卡原樣轉發，不解密、不記錄；設定了不在本機的上游代理時，同樣經它連出。變更立即生效，只影響此後的新連線",
+      "appModeHint": "手機等經代理連接埠連入的其他裝置無法辨識應用程式，只依主機白名單判定",
       "appModes": {
         "all": "全部應用程式",
         "include": "只擷取名單中的應用程式",
         "exclude": "名單中的應用程式除外"
       },
-      "apps": {
-        "include": "只擷取這些應用程式",
-        "exclude": "不擷取這些應用程式"
-      },
-      "appsHint": "點「新增應用程式」從正在連網的程式或已安裝的應用程式中勾選，也可以選擇程式檔案。macOS 上選取 App 即包括它的全部輔助處理程序。無法辨識所屬程式的連線（如其他使用者執行的程式）視為不在名單中",
-      "appsHintLinux": "點「新增應用程式」從正在連網的程式中勾選，也可以選擇程式檔案。無法辨識所屬程式的連線（如其他使用者執行的程式）視為不在名單中",
-      "appsEditHint": "每行一個程式名稱或完整路徑。程式名稱與工作階段清單中的處理程序名稱一致，不區分大小寫，Windows 上可以省略 .exe，macOS 上填 App 的名稱（帶不帶 .app 皆可）即包括它的全部輔助處理程序；路徑可以是程式檔案，也可以是程式所在的目錄",
+      "appsHint": "無法辨識應用程式的連線（如其他使用者執行的程式）視為不在名單中",
+      "appsHintMac": "選取 App 即包括它的全部輔助處理程序。無法辨識應用程式的連線（如其他使用者執行的程式）視為不在名單中",
+      "appsEditHint": "每行一個程式名稱或完整路徑。程式名稱即工作階段清單中的處理程序名稱，不區分大小寫，Windows 上可省略 .exe，macOS 上填 App 名稱（帶不帶 .app 皆可）；路徑可以是程式檔案或它所在的目錄",
       "appsPlaceholder": {
         "windows": "chrome\nCode.exe\nC:\\Program Files\\Postman",
         "mac": "Google Chrome\ncurl\n/Applications/Postman.app",
@@ -1295,18 +1316,21 @@
       "running": "執行中",
       "notRunning": "未執行",
       "appsEmpty": {
-        "include": "名單是空的：經 TUN 的應用程式現在都不擷取。點「新增應用程式」從正在連網的程式中選擇。",
-        "exclude": "名單是空的：經 TUN 的應用程式全部照常擷取。"
+        "include": "名單是空的，現在不擷取任何應用程式",
+        "exclude": "名單是空的，所有應用程式照常擷取"
+      },
+      "appsErrors": {
+        "relative": "「{{value}}」不是完整路徑：請填程式名稱，或從根目錄（/）寫起的完整路徑，未儲存",
+        "relativeWindows": "「{{value}}」不是完整路徑：請填程式名稱，或從磁碟機代號寫起的完整路徑（如 C:\\Program Files\\…），未儲存",
+        "foreign": "「{{value}}」是 Windows 的路徑寫法，本機無法使用，未儲存",
+        "invalid": "「{{value}}」不是有效的程式名稱或路徑，未儲存",
+        "tooMany": "最多 {{max}} 項，未儲存"
       },
       "picker": {
         "title": "新增應用程式",
         "tabs": {
           "network": "正在連網",
           "installed": "已安裝"
-        },
-        "hint": {
-          "network": "此刻有網路連線的程式，勾選後加入名單。",
-          "installed": "本機安裝的應用程式，勾選後加入名單。有些應用程式由其他處理程序連網，選了也可能擷取不到，這時改從「正在連網」中選擇。"
         },
         "search": "搜尋程式",
         "refresh": "重新整理清單",
@@ -1324,15 +1348,18 @@
         },
         "listed": "已在名單中",
         "cancel": "取消",
-        "add": "加入名單（{{count}}）"
+        "add": "加入名單（{{count}}）",
+        "installedHint": "有些應用程式由其他處理程序連網，選了也可能擷取不到，這時改從「正在連網」中選擇"
       },
-      "appsErrors": {
-        "relative": "「{{value}}」不是完整路徑：請填程式名稱，或從根目錄（/）寫起的完整路徑，未儲存",
-        "relativeWindows": "「{{value}}」不是完整路徑：請填程式名稱，或從磁碟機代號寫起的完整路徑（如 C:\\Program Files\\…），未儲存",
-        "foreign": "「{{value}}」是 Windows 的路徑寫法，本機無法使用，未儲存",
-        "invalid": "「{{value}}」不是有效的程式名稱或路徑，未儲存",
-        "tooMany": "最多 {{max}} 項，未儲存"
-      },
+      "hosts": "主機白名單",
+      "hostsHint": "*.example.com 同時比對裸網域與子網域；留空不限主機。設了白名單時系統代理改用 PAC，不讀取 PAC 的程式會擷取不到",
+      "hostsPlaceholder": "example.com\n*.example.org\n10.0.0.1",
+      "saveFailed": "未儲存：{{error}}",
+      "deleteConfirmActive": "刪除方案「{{name}}」？它是目前方案，刪除後回到「全部」。",
+      "appList": "應用程式名單"
+    },
+    "tun": {
+      "note": "在「代理」選單中啟用；沒有管理員權限時，啟用需要授權。啟用期間全機 TCP 流量經虛擬網卡進入 Sniffy，ping 外網不通（暫不支援 ICMP）。",
       "ipv6": "接管 IPv6",
       "ipv6Hint": "有 IPv6 預設路由時一併接管 IPv6 流量，下次啟用時生效",
       "blockQuic": "攔截 QUIC",
@@ -1658,21 +1685,24 @@
       },
       "select": "選擇",
       "selectAll": "全選",
-      "tunApp": {
-        "title": "TUN 模式",
+      "captureApp": {
+        "title": "擷取範圍",
         "capture": "只擷取這個應用程式",
         "skip": "不擷取這個應用程式",
+        "created": "已新增方案「{{profile}}」並切換過去",
         "captured": "已設為只擷取「{{app}}」",
+        "added": "已把「{{app}}」加入只擷取的名單",
+        "unexcluded": "已恢復擷取「{{app}}」",
         "skipped": "已設為不擷取「{{app}}」",
         "removed": "已不再擷取「{{app}}」",
-        "onlyList": "經 TUN 的連線現在只擷取：{{list}}。其餘應用程式照常連網，但不解密、不記錄。",
-        "exceptList": "經 TUN 的連線現在不擷取：{{list}}，其餘照常擷取。",
-        "nothing": "名單空了：經 TUN 的應用程式現在都不擷取，照常連網。",
+        "onlyList": "方案「{{profile}}」現在只擷取：{{list}}。其餘應用程式照常連網，但不解密、不記錄。",
+        "exceptList": "方案「{{profile}}」現在不擷取：{{list}}，其餘照常擷取。",
+        "exceptNone": "方案「{{profile}}」現在不排除任何應用程式，全部照常擷取。",
+        "nothing": "方案「{{profile}}」的名單空了：所有應用程式現在都不擷取，照常連網。",
         "more": "{{list}} 等 {{count}} 個應用程式",
         "separator": "、",
-        "whenOn": "開啟 TUN 模式後生效。",
-        "where": "可以在「設定 → 代理與網路 → TUN 模式」中調整。",
-        "failed": "無法修改應用程式名單"
+        "where": "可以在工具列的「擷取範圍」中調整。",
+        "failed": "無法修改擷取範圍"
       }
     },
     "filter": {
@@ -2096,6 +2126,7 @@
         "delete_rule": "刪除重寫規則",
         "save_plugin": "安裝或修改 JS 外掛，新外掛預設不啟用",
         "delete_plugin": "刪除外掛",
+        "set_capture_profile": "切換擷取範圍方案",
         "send_request": "傳送請求，或以工作階段為藍本重送"
       }
     },

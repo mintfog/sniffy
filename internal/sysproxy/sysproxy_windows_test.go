@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,6 +30,10 @@ type fakeProxyKey struct {
 	err     error
 	enabled uint64
 	server  string
+	pac     string
+	// marked 为真时注册表里有 autoDetectMark;flags 是 WinINet 连接标志。
+	marked bool
+	flags  uint32
 }
 
 func (k *fakeProxyKey) record(op, name string, value any) error {
@@ -48,11 +53,22 @@ func (k *fakeProxyKey) SetDWordValue(name string, value uint32) error {
 }
 
 func (k *fakeProxyKey) GetIntegerValue(name string) (uint64, uint32, error) {
-	return k.enabled, registry.DWORD, k.record("integer", name, nil)
+	err := k.record("integer", name, nil)
+	if err == nil && name == autoDetectMark && !k.marked {
+		err = registry.ErrNotExist
+	}
+	return k.enabled, registry.DWORD, err
 }
 
 func (k *fakeProxyKey) GetStringValue(name string) (string, uint32, error) {
+	if name == "AutoConfigURL" {
+		return k.pac, registry.SZ, k.record("get", name, nil)
+	}
 	return k.server, registry.SZ, k.record("get", name, nil)
+}
+
+func (k *fakeProxyKey) DeleteValue(name string) error {
+	return k.record("delete", name, nil)
 }
 
 func (k *fakeProxyKey) Close() error {
@@ -69,6 +85,12 @@ func fakeWindowsProxy(key *fakeProxyKey, openErr error) windowsProxy {
 			return key, nil
 		},
 		refresh: func() { *key.calls = append(*key.calls, registryCall{"refresh", "", nil}) },
+		connFlags: func() (uint32, error) {
+			return key.flags, key.record("flags", "", nil)
+		},
+		setConnFlags: func(flags uint32) error {
+			return key.record("setflags", "", flags)
+		},
 	}
 }
 
@@ -79,13 +101,15 @@ func TestWindowsProxyWrites(t *testing.T) {
 		name   string
 		clear  bool
 		writes []registryCall
+		// autoDetect 是刷新之后处理「自动检测设置」的读取:设置时读连接标志,清除时找记号。
+		autoDetect registryCall
 	}{
 		{"设置", false, []registryCall{
 			{"string", "ProxyServer", "proxy.example:3128"},
 			{"string", "ProxyOverride", "localhost;127.0.0.1;<local>"},
 			{"dword", "ProxyEnable", uint32(1)},
-		}},
-		{"清除", true, []registryCall{{"dword", "ProxyEnable", uint32(0)}}},
+		}, registryCall{"flags", "", nil}},
+		{"清除", true, []registryCall{{"dword", "ProxyEnable", uint32(0)}}, registryCall{"integer", autoDetectMark, nil}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -116,12 +140,12 @@ func TestWindowsProxyWrites(t *testing.T) {
 						err = proxy.set("proxy.example", 3128)
 					}
 
-					want := []registryCall{{"open", "", uint32(registry.SET_VALUE)}}
+					want := []registryCall{{"open", "", uint32(registry.SET_VALUE | registry.QUERY_VALUE)}}
 					switch {
 					case fail == -2:
 						require.NoError(t, err)
 						want = append(want, tt.writes...)
-						want = append(want, registryCall{"refresh", "", nil}, registryCall{"close", "", nil})
+						want = append(want, registryCall{"get", "AutoConfigURL", nil}, registryCall{"refresh", "", nil}, tt.autoDetect, registryCall{"close", "", nil})
 					case fail == -1:
 						require.ErrorIs(t, err, failure)
 						assert.Contains(t, err.Error(), "打开注册表失败")
@@ -178,6 +202,9 @@ func TestWindowsProxyPointsTo(t *testing.T) {
 			proxy := fakeWindowsProxy(key, openErr)
 			assert.Equal(t, tt.want, proxy.pointsTo("localhost", 8080))
 			want := []registryCall{{"open", "", uint32(registry.QUERY_VALUE)}}
+			if !tt.openError {
+				want = append(want, registryCall{"get", "AutoConfigURL", nil})
+			}
 			if tt.reads > 0 {
 				want = append(want, registryCall{"integer", "ProxyEnable", nil})
 			}
@@ -188,6 +215,133 @@ func TestWindowsProxyPointsTo(t *testing.T) {
 				want = append(want, registryCall{"close", "", nil})
 			}
 			assert.Equal(t, want, calls)
+		})
+	}
+}
+
+// 清除时只撤销本程序设过的 AutoConfigURL：记着用户原有的 PAC 就还原它，没有就删掉。设固定代理时系统里在用的
+// PAC 会盖过手动代理，故换成本程序不带版本的 PAC 并记下用户原有的；只剩本程序没记着用户 PAC 的地址时删掉。
+// 设 PAC 时把用户原有的 AutoConfigURL 记进写入的地址。指向本端口的 PAC 也算指向本程序。
+func TestWindowsProxyPAC(t *testing.T) {
+	t.Parallel()
+	const corp = "http://wpad.corp/proxy.pac"
+	own := PACURL("127.0.0.1", 8080, "v1")
+	ownWithCorp := withUserPAC(own, corp)
+	require.Equal(t, "http://127.0.0.1:8080/sniffy.pac?prev=http%3A%2F%2Fwpad.corp%2Fproxy.pac&v=v1", ownWithCorp)
+	takenOver := &registryCall{"string", "AutoConfigURL", withUserPAC(PACURL("127.0.0.1", 8080, ""), corp)}
+	for _, tt := range []struct {
+		name, pac  string
+		set, clear *registryCall
+	}{
+		{"本程序的 PAC", own, &registryCall{"delete", "AutoConfigURL", nil}, &registryCall{"delete", "AutoConfigURL", nil}},
+		{"本程序的 PAC 记着用户的", ownWithCorp, takenOver, &registryCall{"string", "AutoConfigURL", corp}},
+		{"用户的 PAC", corp, takenOver, nil},
+		{"未设置", "", nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for _, clear := range []bool{false, true} {
+				var calls []registryCall
+				key := &fakeProxyKey{calls: &calls, pac: tt.pac}
+				proxy := fakeWindowsProxy(key, nil)
+				want := tt.set
+				if clear {
+					want = tt.clear
+					require.NoError(t, proxy.clear())
+				} else {
+					require.NoError(t, proxy.set("127.0.0.1", 8080))
+				}
+				var writes []registryCall
+				for _, c := range calls {
+					if c.name == "AutoConfigURL" && c.op != "get" {
+						writes = append(writes, c)
+					}
+				}
+				if want == nil {
+					assert.Empty(t, writes, "clear=%v", clear)
+				} else {
+					assert.Equal(t, []registryCall{*want}, writes, "clear=%v", clear)
+				}
+			}
+		})
+	}
+
+	for _, tt := range []struct{ name, current, want string }{
+		{"未设置", "", own},
+		{"用户的 PAC", corp, ownWithCorp},
+		{"本程序的 PAC 沿用记下的", withUserPAC(PACURL("127.0.0.1", 8080, "v0"), corp), ownWithCorp},
+	} {
+		t.Run("SetPAC/"+tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls []registryCall
+			key := &fakeProxyKey{calls: &calls, pac: tt.current}
+			require.NoError(t, fakeWindowsProxy(key, nil).setPAC(own))
+			assert.Equal(t, []registryCall{
+				{"open", "", uint32(registry.SET_VALUE | registry.QUERY_VALUE)},
+				{"get", "AutoConfigURL", nil},
+				{"string", "AutoConfigURL", tt.want},
+				{"dword", "ProxyEnable", uint32(0)},
+				{"refresh", "", nil},
+				{"flags", "", nil},
+				{"close", "", nil},
+			}, calls)
+		})
+	}
+
+	var calls []registryCall
+	key := &fakeProxyKey{calls: &calls, pac: ownWithCorp}
+	assert.True(t, fakeWindowsProxy(key, nil).pointsTo("127.0.0.1", 8080))
+	assert.False(t, fakeWindowsProxy(key, nil).pointsTo("127.0.0.1", 8081))
+}
+
+// 设置时「自动检测设置」开着就留记号再关掉，清除时按记号恢复；先留记号，关掉之后才崩溃也能恢复。
+func TestWindowsAutoDetect(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("WinINet 调用失败")
+	for _, tt := range []struct {
+		name    string
+		clear   bool
+		flags   uint32
+		marked  bool
+		failAt  string
+		wantErr bool
+		tail    []registryCall
+	}{
+		{name: "设置时开着就关掉", flags: 0xb, tail: []registryCall{
+			{"flags", "", nil}, {"dword", autoDetectMark, uint32(1)}, {"setflags", "", uint32(0x3)}, {"refresh", "", nil},
+		}},
+		{name: "设置时关着不动", flags: 0x3, tail: []registryCall{{"flags", "", nil}}},
+		{name: "读不到连接标志就跳过", flags: 0xb, failAt: "flags:", tail: []registryCall{{"flags", "", nil}}},
+		{name: "关不掉就报错，记号留给撤销", flags: 0xb, failAt: "setflags:", wantErr: true, tail: []registryCall{
+			{"flags", "", nil}, {"dword", autoDetectMark, uint32(1)}, {"setflags", "", uint32(0x3)},
+		}},
+		{name: "清除时按记号恢复", clear: true, flags: 0x1, marked: true, tail: []registryCall{
+			{"integer", autoDetectMark, nil}, {"flags", "", nil}, {"setflags", "", uint32(0x9)}, {"delete", autoDetectMark, nil}, {"refresh", "", nil},
+		}},
+		{name: "清除时没有记号不动", clear: true, flags: 0x1, tail: []registryCall{{"integer", autoDetectMark, nil}}},
+		{name: "恢复失败保留记号", clear: true, flags: 0x1, marked: true, failAt: "setflags:", wantErr: true, tail: []registryCall{
+			{"integer", autoDetectMark, nil}, {"flags", "", nil}, {"setflags", "", uint32(0x9)},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var calls []registryCall
+			key := &fakeProxyKey{calls: &calls, flags: tt.flags, marked: tt.marked, failAt: tt.failAt, err: failure}
+			proxy := fakeWindowsProxy(key, nil)
+			var err error
+			if tt.clear {
+				err = proxy.clear()
+			} else {
+				err = proxy.set("127.0.0.1", 8080)
+			}
+			if tt.wantErr {
+				require.ErrorIs(t, err, failure)
+			} else {
+				require.NoError(t, err)
+			}
+			refresh := slices.Index(calls, registryCall{"refresh", "", nil})
+			require.GreaterOrEqual(t, refresh, 0)
+			assert.Equal(t, append(tt.tail, registryCall{"close", "", nil}), calls[refresh+1:])
 		})
 	}
 }
@@ -208,7 +362,9 @@ func TestWindowsProxyRegistryLifecycle(t *testing.T) {
 		open: func(access uint32) (proxyKey, error) {
 			return registry.OpenKey(registry.CURRENT_USER, path, access)
 		},
-		refresh: func() { refreshes++ },
+		refresh:      func() { refreshes++ },
+		connFlags:    func() (uint32, error) { return 0x3, nil },
+		setConnFlags: func(uint32) error { return errors.New("自动检测本来就关着，不应改写连接标志") },
 	}
 	assert.False(t, proxy.pointsTo("127.0.0.1", 8080))
 	for _, address := range []struct {

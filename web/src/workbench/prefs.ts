@@ -689,8 +689,18 @@ export function usePrefsBridge() {
         push(usePrefs.getState(), changed)
       }, 400)
     })
+    // 后端自行改了开关（切换方案后重设系统代理失败而关闭）；回灌引起的关闭推送会顺带清理撤销不干净的残留设置。
+    let offSystemProxy = () => {}
+    try {
+      offSystemProxy = Events.On('system_proxy', (e: { data?: unknown }) => {
+        if (typeof e?.data === 'boolean') usePrefs.getState().set({ systemProxy: e.data })
+      })
+    } catch {
+      /* 非 Wails 环境（浏览器预览）：没有后端 */
+    }
     return () => {
       unsub()
+      offSystemProxy()
       // 卸载前把挂起的防抖推送补发一次，避免刚翻转的开关（如系统代理）在 400ms 内被丢弃。
       if (timer) {
         clearTimeout(timer)

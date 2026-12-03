@@ -28,6 +28,8 @@ const (
 	EventMCPState           EventType = "mcp_state"           // MCP 接入状态变了，载荷是修订号
 	EventRulesChanged       EventType = "rules_changed"       // 拦截规则增删改或到期，界面重新查询
 	EventPluginsChanged     EventType = "plugins_changed"     // 插件增删改或启停，界面重新查询
+	EventCaptureScope       EventType = "capture_scope"       // 抓取范围方案增删改或切换，界面重新查询
+	EventSystemProxy        EventType = "system_proxy"        // 系统代理开关被后端改动（如切换方案后重设失败而关闭），载荷是新开关
 )
 
 // Event 是广播到事件总线上的一条消息。

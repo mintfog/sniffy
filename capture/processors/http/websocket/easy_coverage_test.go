@@ -146,8 +146,8 @@ func TestHandshakeHelpers(t *testing.T) {
 	req.Host = "example.test"
 	req.Header.Set("Upgrade", "websocket")
 	var out bytes.Buffer
-	if err := writeFaithfulHandshake(&out, req); err != nil {
-		t.Fatalf("writeFaithfulHandshake: %v", err)
+	if err := WriteFaithfulHandshake(&out, req); err != nil {
+		t.Fatalf("WriteFaithfulHandshake: %v", err)
 	}
 	written := out.String()
 	for _, fragment := range []string{"GET /socket?q=1 HTTP/1.1", "Host: example.test", "Upgrade: websocket"} {

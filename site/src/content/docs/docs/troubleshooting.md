@@ -177,7 +177,7 @@ cat ~/.config/sniffy/api_token
 
 在 [GitHub Issues](https://github.com/mintfog/sniffy/issues) 提一个 issue，附上：
 
-- Sniffy 版本（「设置 - 关于」或 `sniffy -version`）
+- Sniffy 版本（「设置 - 关于与更新」或 `sniffy -version`）
 - 操作系统与版本
 - 复现步骤
 - 相关日志片段与必要的脱敏信息

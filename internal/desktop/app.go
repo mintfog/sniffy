@@ -15,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/mintfog/sniffy/internal/app"
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/flow"
 	"github.com/mintfog/sniffy/internal/mcp"
@@ -63,13 +64,19 @@ func New(a *app.App) *Bridge {
 	return b
 }
 
-// applySystemProxy 按开关把系统代理指向引擎实际监听端口(127.0.0.1:port)或释放。
+// applySystemProxy 按开关把系统代理指向引擎实际监听端口(127.0.0.1:port)或释放。当前抓取范围方案
+// 带主机白名单时指向该端口上的 PAC,白名单外的主机直连、不经 sniffy。
 // 启用时先乐观置位,确保即便部分网络服务设置失败,退出时也会尝试清理。
 func (b *Bridge) applySystemProxy(enabled bool) error {
 	var err error
 	if enabled {
 		b.setSysProxyOn(true)
-		err = sysproxy.Set(sysProxyHost, b.app.Engine.Config().GetPort())
+		port := b.app.Engine.Config().GetPort()
+		if hosts := b.app.Service.ActiveCaptureProfile().Hosts; len(hosts) > 0 {
+			err = sysproxy.SetPAC(sysproxy.PACURL(sysProxyHost, port, capturescope.PACVersion(hosts)))
+		} else {
+			err = sysproxy.Set(sysProxyHost, port)
+		}
 	} else {
 		// 仅在确实清除成功后才置位:Clear 失败时保持 sysProxyOn=true,让退出钩子兜底重试,
 		// 避免系统代理残留指向已失效端口。

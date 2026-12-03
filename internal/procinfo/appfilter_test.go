@@ -13,6 +13,15 @@ import (
 	"github.com/mintfog/sniffy/pkg/process"
 )
 
+// capture 按 mode 与 entries 判定连接，不限应用时恒为真。
+func capture(f *AppFilter, mode string, entries []string, client, target net.Addr) (bool, error) {
+	m := f.Matcher(mode, entries)
+	if m == nil {
+		return true, nil
+	}
+	return m(client, target)
+}
+
 // pidDetector 只实现按 PID 查询，按连接查询会触发 panic。
 type pidDetector struct {
 	detectorFunc
@@ -71,8 +80,7 @@ func TestAppFilterCapture(t *testing.T) {
 		{name: "名单以外的应用，不在名单里", mode: AppScopeExclude, entries: []string{"no-such-app"}, capture: true},
 		{name: "名单以外的应用，名单为空", mode: AppScopeExclude, capture: true},
 	} {
-		f.SetScope(tc.mode, tc.entries)
-		if got, err := f.Capture(client, target); got != tc.capture || err != nil {
+		if got, err := capture(f, tc.mode, tc.entries, client, target); got != tc.capture || err != nil {
 			t.Errorf("%s: Capture = (%v, %v)，期望 %v", tc.name, got, err, tc.capture)
 		}
 	}
@@ -91,16 +99,14 @@ func TestAppFilterUnknownOwner(t *testing.T) {
 	gone := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
 	target := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2}
 	for mode, want := range map[string]bool{AppScopeInclude: false, AppScopeExclude: true} {
-		f.SetScope(mode, []string{self})
-		if got, _ := f.Capture(gone, target); got != want {
+		if got, _ := capture(f, mode, []string{self}, gone, target); got != want {
 			t.Errorf("%s: Capture = %v，期望 %v", mode, got, want)
 		}
 	}
 
 	unavailable := &AppFilter{}
 	for mode, want := range map[string]bool{AppScopeInclude: false, AppScopeExclude: true} {
-		unavailable.SetScope(mode, []string{self})
-		if got, err := unavailable.Capture(gone, target); got != want || err == nil {
+		if got, err := capture(unavailable, mode, []string{self}, gone, target); got != want || err == nil {
 			t.Errorf("识别不了所属进程时 %s: Capture = (%v, %v)，期望 %v 并带错误", mode, got, err, want)
 		}
 	}
@@ -126,9 +132,8 @@ func TestAppFilterHandsOwnerToResolver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.SetScope(AppScopeInclude, []string{self})
 	client, target := selfConnection(t)
-	if ok, err := f.Capture(client, target); !ok || err != nil {
+	if ok, err := capture(f, AppScopeInclude, []string{self}, client, target); !ok || err != nil {
 		t.Fatalf("Capture = (%v, %v)", ok, err)
 	}
 	// 同一源地址连往别处的连接不取这条线索。
@@ -139,19 +144,5 @@ func TestAppFilterHandsOwnerToResolver(t *testing.T) {
 	info := r.Resolve(client, target)
 	if info == nil || info.PID != uint32(os.Getpid()) || queried != uint32(os.Getpid()) {
 		t.Fatalf("补全结果 %+v，按 PID %d 查询，期望本进程 %d", info, queried, os.Getpid())
-	}
-}
-
-// BenchmarkAppFilterCaptureAll 量默认的全部抓取时每条透明连接多出的开销。
-func BenchmarkAppFilterCaptureAll(b *testing.B) {
-	f := &AppFilter{}
-	f.SetScope(AppScopeAll, nil)
-	client := &net.TCPAddr{IP: net.IPv4(172, 29, 113, 1), Port: 50000}
-	target := &net.TCPAddr{IP: net.IPv4(203, 0, 113, 80), Port: 443}
-	b.ReportAllocs()
-	for b.Loop() {
-		if ok, _ := f.Capture(client, target); !ok {
-			b.Fatal("全部抓取时不应放过连接")
-		}
 	}
 }

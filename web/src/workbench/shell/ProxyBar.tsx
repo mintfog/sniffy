@@ -3,6 +3,7 @@ import { ChevronDown, CircleDot, Gauge, Globe, Network, Pause, Pencil, Play, Puz
 import { useTranslation } from 'react-i18next'
 import type { LANAddr } from '@/lib/bridge'
 import type { WorkbenchView } from './IconRail'
+import { CaptureScopeMenu } from './CaptureScopeMenu'
 import { LanIpMenu } from './LanIpMenu'
 import { CountBadge, cx, IconButton, Tooltip } from '../ui/primitives'
 import { isTunClosing, isTunOn, isTunTransient, toggleTun, useTunPhase, type TunPhase } from '../lib/tun'
@@ -224,6 +225,7 @@ export function ProxyBar({
           {systemProxy ? t('proxyBar.systemProxyOn') : t('proxyBar.systemProxyOff')}
         </span>
         {!capturing && <span className="inline-flex h-5 items-center rounded-full bg-warn/12 px-2 text-[11px] font-medium leading-[14px] text-warn [[data-theme=dark]_&]:bg-warn/16">{t('proxyBar.paused')}</span>}
+        <CaptureScopeMenu />
         <Tooltip label={t('proxyBar.editProxyConfig')} placement="bottom">
           <button
             type="button"

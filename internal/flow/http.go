@@ -141,15 +141,34 @@ func ApplyRequestToHTTP(f *Flow, req *http.Request) *http.Request {
 		req.Header.Del("Content-Length")
 	}
 
-	// 计算最终线缆头序列(保真路径用):以原始顺序/大小写为骨架,回填当前头值。
-	if len(r.RawHeaders) > 0 {
+	return withWireHeaders(req, r.RawHeaders)
+}
+
+// PassthroughRequest 整理一个不经插件、不记录的转发请求:只去掉逐跳头(gRPC 要的 TE: trailers 保留),请求体与
+// Content-Length、Content-Encoding 原样沿用,本函数不读请求体(转发时怎么读见 forward.Transport.RoundTrip);
+// 头部按读取侧抓到的原始顺序与大小写回放。
+// 因 ctx 的写入会复制 *http.Request,调用方必须改用返回的请求。
+func PassthroughRequest(req *http.Request) *http.Request {
+	keepTETrailers := hasToken(req.Header.Values("TE"), "trailers")
+	StripHopByHop(req.Header)
+	if keepTETrailers {
+		req.Header.Set("TE", "trailers")
+	}
+	req.RequestURI = ""
+	raw, _ := RawHeadersFrom(req.Context())
+	return withWireHeaders(req, raw)
+}
+
+// withWireHeaders 以 raw(读取侧抓到的原始头序列)的顺序与大小写为骨架回填 req 当前的头值,经 ctx 附给保真
+// 转发器;raw 为空时退化为标准 net/http 行为。
+func withWireHeaders(req *http.Request, raw [][2]string) *http.Request {
+	if len(raw) > 0 {
 		vals := cloneHTTPHeader(req.Header)
-		if r.Host != "" {
+		if req.Host != "" {
 			// http.ReadRequest 把 Host 从 Header 挪到 req.Host;回放时需补回到原始位置。
-			vals["Host"] = []string{r.Host}
+			vals["Host"] = []string{req.Host}
 		}
-		ordered := reconcileOrderedHeaders(r.RawHeaders, vals)
-		req = req.WithContext(WithOrderedHeaders(req.Context(), ordered))
+		req = req.WithContext(WithOrderedHeaders(req.Context(), reconcileOrderedHeaders(raw, vals)))
 	}
 
 	// 回退路径忠实性:出站头里根本没有 UA 时,用空值哨兵阻止 net/http 注入

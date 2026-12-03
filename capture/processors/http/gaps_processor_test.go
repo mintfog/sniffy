@@ -343,7 +343,7 @@ func TestForwardSimpleClientWriteFailure(t *testing.T) {
 	p := New(newMockConnection(raw, server)).(*Processor)
 	request, _ := http.NewRequest(http.MethodGet, "http://example.test/", nil)
 
-	if err := p.forwardSimple(server, request); !errors.Is(err, wantErr) {
+	if err := p.forwardDirect(server, request, sharedHttpClient); !errors.Is(err, wantErr) {
 		t.Fatalf("forwardSimple 写失败 = %v, want %v", err, wantErr)
 	}
 }

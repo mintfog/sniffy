@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	httpproc "github.com/mintfog/sniffy/capture/processors/http"
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/capturescope"
 )
 
 // transparentTestConn 给 net.Pipe 的一端套上透明连接的地址约定。
@@ -253,6 +255,15 @@ func TestServeTransparentRelaysAfterEarlyHalfClose(t *testing.T) {
 	}
 }
 
+// setAppMatcher 下发只带应用条件的抓取范围快照，nil 为不限范围。
+func setAppMatcher(m capturescope.AppMatcher) {
+	if m == nil {
+		httpproc.SetCaptureScope(nil)
+		return
+	}
+	httpproc.SetCaptureScope(capturescope.New(nil, m))
+}
+
 // TestServeTransparentThrottlesOnlyCaptured：开着限速时只有要抓取的透明连接受限速约束，所属应用不在
 // 抓取范围内的原样转发、不限速。
 func TestServeTransparentThrottlesOnlyCaptured(t *testing.T) {
@@ -260,12 +271,12 @@ func TestServeTransparentThrottlesOnlyCaptured(t *testing.T) {
 	SetThrottle(true, 1024)
 	t.Cleanup(func() {
 		SetThrottle(false, 0)
-		SetTransparentFilter(nil)
+		setAppMatcher(nil)
 	})
 	// 限速下来回一趟至少 8 秒。
 	payload := bytes.Repeat([]byte{0x00, 0x01}, 4<<10)
 	for _, capture := range []bool{false, true} {
-		SetTransparentFilter(func(net.Addr, net.Addr) (bool, error) { return capture, nil })
+		setAppMatcher(func(net.Addr, net.Addr) (bool, error) { return capture, nil })
 		tl := newTestTCPListener(defaultTestConfig())
 		tl.SetLogger(&recordingLogger{})
 		proxySide, appSide := newTransparentPipe(t, origin.Addr())
@@ -293,9 +304,9 @@ func TestServeTransparentThrottlesOnlyCaptured(t *testing.T) {
 // 结论为准，不抓的连接照样转发到原始目标。
 func TestServeTransparentAsksFilter(t *testing.T) {
 	origin := startEchoOrigin(t)
-	t.Cleanup(func() { SetTransparentFilter(nil) })
+	t.Cleanup(func() { setAppMatcher(nil) })
 	var client, target string
-	SetTransparentFilter(func(c, d net.Addr) (bool, error) {
+	setAppMatcher(func(c, d net.Addr) (bool, error) {
 		client, target = c.String(), d.String()
 		return false, errors.New("查不到")
 	})

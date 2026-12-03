@@ -177,7 +177,7 @@ In `logs/` in the configuration directory, rotated daily and kept for 7 days. On
 
 Open an issue on [GitHub Issues](https://github.com/mintfog/sniffy/issues) with:
 
-- The Sniffy version (Settings - About, or `sniffy -version`)
+- The Sniffy version (Settings - About & Updates, or `sniffy -version`)
 - Your operating system and version
 - Steps to reproduce
 - Relevant log excerpts, redacted as needed

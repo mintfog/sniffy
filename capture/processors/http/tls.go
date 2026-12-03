@@ -165,7 +165,7 @@ func (t *TLSHandler) handleTlsHandshake(server types.Server, reader *bufio.Reade
 			firstRequest = &h2FirstRequest{}
 			conn.firstRequest = firstRequest
 		}
-		return serveHTTP2(server, conn, t.processor.originalDst, host, firstRequest)
+		return serveHTTP2(server, conn, t.processor.originalDst, host, firstRequest, t.processor.scope)
 	}
 
 	if transparent {

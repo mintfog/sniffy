@@ -45,6 +45,17 @@ func darwinWriteSteps(clear bool) []commandStep {
 	return steps
 }
 
+var darwinServices = []string{"Wi-Fi", "办公网络's $(name); USB"}
+
+// darwinPACReads 是 Set、Clear 末尾逐个服务读自动代理设置的步骤；读到的不是本程序的 PAC，不再停用。
+func darwinPACReads() []commandStep {
+	var steps []commandStep
+	for _, svc := range darwinServices {
+		steps = append(steps, commandStep{args: []string{"-getautoproxyurl", svc}, stdout: "URL: (null)\nEnabled: No\n"})
+	}
+	return steps
+}
+
 func TestProxyWrites(t *testing.T) {
 	for _, clear := range []bool{false, true} {
 		t.Run(fmt.Sprintf("清除=%v", clear), func(t *testing.T) {
@@ -55,7 +66,7 @@ func TestProxyWrites(t *testing.T) {
 				return Set("::1", 3128)
 			}
 			t.Run("全部成功", func(t *testing.T) {
-				mockCommand(t, "networksetup", darwinWriteSteps(clear))
+				mockCommand(t, "networksetup", append(darwinWriteSteps(clear), darwinPACReads()...))
 				require.NoError(t, invoke())
 			})
 			for i := 1; i < len(darwinWriteSteps(clear)); i++ {
@@ -64,7 +75,7 @@ func TestProxyWrites(t *testing.T) {
 					steps[i].exitCode = 5
 					steps[i].stdout = "写入详情"
 					steps[i].stderr = "权限不足"
-					mockCommand(t, "networksetup", steps)
+					mockCommand(t, "networksetup", append(steps, darwinPACReads()...))
 					err := invoke()
 					var exitErr *exec.ExitError
 					require.ErrorAs(t, err, &exitErr)
@@ -80,7 +91,7 @@ func TestProxyWrites(t *testing.T) {
 					steps[i].exitCode = i
 					steps[i].stderr = fmt.Sprintf("失败%d", i)
 				}
-				mockCommand(t, "networksetup", steps)
+				mockCommand(t, "networksetup", append(steps, darwinPACReads()...))
 				err := invoke()
 				require.Error(t, err)
 				joined, ok := err.(interface{ Unwrap() []error })
@@ -95,6 +106,70 @@ func TestProxyWrites(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Set、Clear 只停用本程序设过的 PAC；SetPAC 写入地址并关掉 Web/安全 Web 代理。
+func TestDarwinPAC(t *testing.T) {
+	const corp = "http://wpad.corp/proxy.pac"
+	own := PACURL("127.0.0.1", 8080, "v1")
+	ownWithCorp := withUserPAC(own, corp)
+
+	t.Run("Clear 撤销本程序的 PAC，记着用户的就还原", func(t *testing.T) {
+		reads := []commandStep{
+			{args: []string{"-getautoproxyurl", darwinServices[0]}, stdout: "URL: " + own + "\nEnabled: Yes\n"},
+			{args: []string{"-setautoproxystate", darwinServices[0], "off"}},
+			{args: []string{"-getautoproxyurl", darwinServices[1]}, stdout: "URL: " + ownWithCorp + "\nEnabled: Yes\n"},
+			{args: []string{"-setautoproxyurl", darwinServices[1], corp}},
+		}
+		mockCommand(t, "networksetup", append(darwinWriteSteps(true), reads...))
+		require.NoError(t, Clear())
+	})
+	t.Run("Clear 不动用户的 PAC", func(t *testing.T) {
+		var reads []commandStep
+		for _, svc := range darwinServices {
+			reads = append(reads, commandStep{args: []string{"-getautoproxyurl", svc}, stdout: "URL: " + corp + "\nEnabled: Yes\n"})
+		}
+		mockCommand(t, "networksetup", append(darwinWriteSteps(true), reads...))
+		require.NoError(t, Clear())
+	})
+
+	t.Run("Set 接管在用的 PAC，只剩本程序的就停用", func(t *testing.T) {
+		reads := []commandStep{
+			{args: []string{"-getautoproxyurl", darwinServices[0]}, stdout: "URL: " + corp + "\nEnabled: Yes\n"},
+			{args: []string{"-setautoproxyurl", darwinServices[0], withUserPAC(PACURL("::1", 3128, ""), corp)}},
+			{args: []string{"-getautoproxyurl", darwinServices[1]}, stdout: "URL: " + own + "\nEnabled: Yes\n"},
+			{args: []string{"-setautoproxystate", darwinServices[1], "off"}},
+		}
+		mockCommand(t, "networksetup", append(darwinWriteSteps(false), reads...))
+		require.NoError(t, Set("::1", 3128))
+	})
+	t.Run("SetPAC 记下在用的用户 PAC", func(t *testing.T) {
+		current := map[string]string{
+			darwinServices[0]: "URL: " + corp + "\nEnabled: Yes\n",
+			darwinServices[1]: "URL: " + corp + "\nEnabled: No\n",
+		}
+		want := map[string]string{darwinServices[0]: ownWithCorp, darwinServices[1]: own}
+		steps := []commandStep{darwinListStep()}
+		for _, svc := range darwinServices {
+			steps = append(steps,
+				commandStep{args: []string{"-getautoproxyurl", svc}, stdout: current[svc]},
+				commandStep{args: []string{"-setautoproxyurl", svc, want[svc]}},
+				commandStep{args: []string{"-setwebproxystate", svc, "off"}},
+				commandStep{args: []string{"-setsecurewebproxystate", svc, "off"}},
+			)
+		}
+		mockCommand(t, "networksetup", steps)
+		require.NoError(t, SetPAC(own))
+	})
+	t.Run("PointsTo 认本程序的 PAC", func(t *testing.T) {
+		mockCommand(t, "networksetup", []commandStep{
+			darwinListStep(),
+			{args: []string{"-getwebproxy", darwinServices[0]}, stdout: "Enabled: No\n"},
+			{args: []string{"-getwebproxy", darwinServices[1]}, stdout: "Enabled: No\n"},
+			{args: []string{"-getautoproxyurl", darwinServices[0]}, stdout: "URL: " + own + "\nEnabled: Yes\n"},
+		})
+		assert.True(t, PointsTo("127.0.0.1", 8080))
+	})
 }
 
 func TestUnavailableServices(t *testing.T) {
@@ -147,6 +222,7 @@ func TestMissingNetworksetup(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	assert.True(t, errors.Is(Set("localhost", 8080), exec.ErrNotFound))
 	assert.True(t, errors.Is(Clear(), exec.ErrNotFound))
+	assert.True(t, errors.Is(SetPAC("http://127.0.0.1:8080/sniffy.pac"), exec.ErrNotFound))
 	assert.False(t, PointsTo("localhost", 8080))
 }
 
@@ -172,6 +248,9 @@ func TestPointsTo(t *testing.T) {
 				{args: []string{"-getwebproxy", "Wi-Fi"}, stdout: tt.first, exitCode: tt.firstExit},
 				{args: []string{"-getwebproxy", "办公网络's $(name); USB"}, stdout: tt.second},
 			}[:tt.reads+1]
+			if !tt.want {
+				steps = append(steps, darwinPACReads()...)
+			}
 			mockCommand(t, "networksetup", steps)
 			assert.Equal(t, tt.want, PointsTo("::1", 3128))
 		})

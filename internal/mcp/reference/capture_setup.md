@@ -2,7 +2,7 @@
 
 Sniffy captures traffic through a proxy. To begin, configure the target client to use Sniffy's listening address.
 
-The default port is `8080`. You can change it under Settings - Proxy - Listen Port; the change takes effect after you restart the app. In headless mode, pass `-port`.
+The default port is `8080`. You can change it under Settings - Proxy & Network - Listen Port; the change takes effect after you restart the app. In headless mode, pass `-port`.
 
 Sniffy identifies the protocol automatically, so one listening port handles all of these:
 
@@ -24,7 +24,9 @@ Platform support:
 - **Windows**: Updates the system WinINet proxy settings.
 - **Linux**: Supports GNOME. For other desktop environments, configure the proxy manually or use environment variables.
 
-Turning it off restores the "no proxy" setting. To have it enabled on every launch, turn on Settings - Proxy - Auto-enable at Startup.
+If the system already uses a PAC file (such as one set by your company network), Sniffy takes it over while the system proxy is on, and the original PAC file doesn't apply during that time. On Windows, "Automatically detect settings" is also turned off during that time. For sites that can only be reached through your company proxy, such as intranet sites, set the company proxy as the [upstream proxy](#upstream-proxy).
+
+Turning it off restores the original PAC file and "Automatically detect settings", or the "no proxy" setting if no proxy was configured before. To have it enabled on every launch, turn on Settings - Proxy & Network - Auto-enable at Startup.
 
 Caution:
 While the system proxy is enabled, applications that use it connect through Sniffy. Disable it after debugging; if the settings remain after Sniffy exits, those applications may lose network access.
@@ -78,9 +80,26 @@ The network menu in the proxy bar lists every usable LAN address. If both Wi-Fi 
 
 Phones also need the root certificate; see [Phones and remote clients](https://gosniffy.com/en/docs/mobile/).
 
+## Capture scope
+
+A capture scope profile decides which traffic Sniffy captures. Each profile has two parts:
+
+- **Apps**: all apps, only the selected apps, or all apps except the selected ones.
+- **Hosts**: an optional host allowlist, written like the HTTPS decryption scope: `*.example.com` matches both the bare domain and its subdomains. Leave it empty for no host limit.
+
+Only traffic that meets both conditions is decrypted, passed through rules and plugins, and recorded. Traffic outside the scope is forwarded unchanged: it isn't decrypted or recorded, and throttling doesn't apply to it. The proxy port, the system proxy and the virtual network interface all follow the active profile. The built-in profile "All" has no limits and can't be changed or deleted.
+
+Switch profiles from the "Capture Scope" menu in the toolbar or from the tray menu. Choose "Manage Profiles…" in that menu to create, edit and delete profiles. You can also right-click a session and choose "Capture Only This App" or "Don't Capture This App" to change the active profile; when the active profile is "All", a new profile named after the app is created and becomes active.
+
+Notes:
+
+- Devices on your network that connect through the proxy port can't be matched to an app, so only the host allowlist applies to them.
+- When the profile has a host allowlist and the system proxy is on, the system proxy switches to a PAC file served by Sniffy, so hosts outside the allowlist connect directly without going through Sniffy. Programs that don't read PAC files aren't captured then; configure them manually or use the virtual network interface. A PAC file the system already used (such as one set by your company network) is restored when you turn off the system proxy.
+- Switching profiles affects new connections only. Connections that are already open keep the profile they started with.
+
 ## Proxy authentication
 
-When the proxy is accessible on your LAN, enable username and password authentication under Settings - Proxy - Sniffy Proxy Authentication to restrict access. Clients must provide Basic credentials or receive `407 Proxy Authentication Required`.
+When the proxy is accessible on your LAN, enable username and password authentication under Settings - Proxy & Network - Sniffy Proxy Authentication to restrict access. Clients must provide Basic credentials or receive `407 Proxy Authentication Required`.
 
 Both username and password are required. The password is stored in `config.json` in the configuration directory (mode `0600`). The API never returns it in plaintext and only reports whether it is set, through the `proxyPasswordSet` boolean.
 
@@ -89,7 +108,7 @@ Android's manual Wi-Fi proxy settings typically have no username or password fie
 
 ## Upstream proxy
 
-When you need to go out through a corporate gateway or another proxy, set its address under Settings - Proxy - Upstream Proxy, for example `http://gateway.example.com:3128`. Everything Sniffy forwards then takes that extra hop.
+When you need to go out through a corporate gateway or another proxy, set its address under Settings - Proxy & Network - Upstream Proxy, for example `http://gateway.example.com:3128`. Everything Sniffy forwards then takes that extra hop.
 
 If the upstream proxy requires authentication, turn on "Username and Password" and enter its credentials. The password is stored in `config.json`; API responses expose only `upstreamPasswordSet` and remove embedded credentials from the upstream URL.
 
@@ -97,7 +116,7 @@ Upstream proxy changes apply immediately to new connections without restarting.
 
 ## Throttling
 
-Settings - Proxy - Network Throttle limits **each connection in each direction** in KiB/s, to reproduce timeouts, retries, and load-order problems on slow networks. The range is 1–1048576 KiB/s, default 128.
+Settings - Proxy & Network - Network Throttle limits **each connection in each direction** in KiB/s, to reproduce timeouts, retries, and load-order problems on slow networks. The range is 1–1048576 KiB/s, default 128.
 
 Changes apply to existing connections immediately, without reconnecting.
 

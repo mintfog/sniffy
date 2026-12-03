@@ -18,8 +18,6 @@ import (
 	"sync"
 
 	"github.com/mintfog/sniffy/internal/outboundtls"
-	"github.com/mintfog/sniffy/internal/procinfo"
-	"github.com/mintfog/sniffy/pkg/process"
 )
 
 // configFileName 持久化配置在 configDir 下的文件名。
@@ -83,14 +81,10 @@ type AppConfig struct {
 	// TunBypass 是不进虚拟网卡的目标网段（CIDR），发往其中的流量照常走物理网卡、不被抓取，改动在
 	// 下次开启时生效。经 update 写入的已规范化，见 normalizeTunBypass。
 	TunBypass []string `json:"tunBypass,omitempty"`
-	// TunAppMode 是经虚拟网卡的连接按所属应用的抓取范围："all"（空值同此）全部抓取，"include" 只抓
-	// TunIncludeApps 里的应用，"exclude" 抓 TunExcludeApps 以外的应用。不抓的连接原样转发，不解密也
-	// 不记录。即时生效，只影响此后的新连接。两份名单各归各的模式，切换模式时另一份原样保留。
-	TunAppMode string `json:"tunAppMode,omitempty"`
-	// TunIncludeApps、TunExcludeApps 的每项是程序名或绝对路径，匹配规则见 process.AppSet。经 update
-	// 写入的已规范化，见 process.NormalizeAppEntries。
-	TunIncludeApps []string `json:"tunIncludeApps,omitempty"`
-	TunExcludeApps []string `json:"tunExcludeApps,omitempty"`
+	// CaptureProfiles 是用户建的抓取范围方案，不含内置的「全部」；CaptureProfile 是当前方案的 ID，空值或
+	// 找不到时按「全部」处理。经 Service 的方案接口写入的已规范化，见 normalizeCaptureProfile。
+	CaptureProfiles []CaptureProfile `json:"captureProfiles,omitempty"`
+	CaptureProfile  string           `json:"captureProfile,omitempty"`
 	// MCPEnabled 开启 MCP 的读取档；MCPAllowModify、MCPAllowNetwork 另开修改档与发请求档，
 	// MCPRevealSecrets 允许读取类工具输出凭据原文。
 	// 只能经设置或启动参数修改，MCP 工具不改它们。
@@ -112,7 +106,7 @@ func defaultAppConfig() AppConfig {
 		Port: 8080, EnableHTTPS: true, Recording: true, SystemProxy: true, AutoProxy: true,
 		ThrottleKiBps: defaultThrottleKiBps, RunInBackground: true, DecryptScope: "all",
 		LargeBodyPassthrough: true, LargeBodyKiB: defaultLargeBodyKiB, UpdateCheck: true,
-		TunIPv6: true, TunBlockQUIC: true, TunAppMode: procinfo.AppScopeAll,
+		TunIPv6: true, TunBlockQUIC: true,
 		MCPHTTPPort: DefaultMCPHTTPPort,
 	}
 }
@@ -149,9 +143,6 @@ type ConfigView struct {
 	TunIPv6              bool            `json:"tunIPv6"`
 	TunBlockQUIC         bool            `json:"tunBlockQUIC"`
 	TunBypass            []string        `json:"tunBypass,omitempty"`
-	TunAppMode           string          `json:"tunAppMode,omitempty"`
-	TunIncludeApps       []string        `json:"tunIncludeApps,omitempty"`
-	TunExcludeApps       []string        `json:"tunExcludeApps,omitempty"`
 	MCPEnabled           bool            `json:"mcpEnabled"`
 	MCPAllowModify       bool            `json:"mcpAllowModify"`
 	MCPAllowNetwork      bool            `json:"mcpAllowNetwork"`
@@ -192,9 +183,6 @@ func PublicConfig(c AppConfig) ConfigView {
 		TunIPv6:              c.TunIPv6,
 		TunBlockQUIC:         c.TunBlockQUIC,
 		TunBypass:            slices.Clone(c.TunBypass),
-		TunAppMode:           c.TunAppMode,
-		TunIncludeApps:       slices.Clone(c.TunIncludeApps),
-		TunExcludeApps:       slices.Clone(c.TunExcludeApps),
 		MCPEnabled:           c.MCPEnabled,
 		MCPAllowModify:       c.MCPAllowModify,
 		MCPAllowNetwork:      c.MCPAllowNetwork,
@@ -381,8 +369,8 @@ func (cs *configStore) load() {
 	_ = os.Chmod(cs.path, 0o600)
 	// 以当前默认值为底解码,文件中缺失的字段保持默认而不是被清零。
 	c := cs.cfg
-	if ok, tlsNormalized := readConfigFile(cs.path, &c); ok {
-		normalized := normalizeUpstreamConfig(&c) || tlsNormalized
+	if ok, rewrite := readConfigFile(cs.path, &c); ok {
+		normalized := normalizeUpstreamConfig(&c) || rewrite
 		if !validThrottleKiBps(c.ThrottleKiBps) {
 			c.ThrottleKiBps = defaultThrottleKiBps
 		}
@@ -400,8 +388,9 @@ func (cs *configStore) load() {
 	}
 }
 
-// TLS 名单单独解码,损坏时只撤销例外,保留其他配置。
-func readConfigFile(path string, into *AppConfig) (loaded, tlsNormalized bool) {
+// readConfigFile 解码配置文件。TLS 名单单独解码,损坏时只撤销例外,保留其他配置。rewrite 报告结果与
+// 文件内容不同（规范化或迁移过），需要写回。
+func readConfigFile(path string, into *AppConfig) (loaded, rewrite bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return false, false
@@ -412,12 +401,16 @@ func readConfigFile(path string, into *AppConfig) (loaded, tlsNormalized bool) {
 	disk := struct {
 		*AppConfig
 		TLSInsecureHosts json.RawMessage `json:"tlsInsecureHosts"`
+		legacyTunApps
 	}{AppConfig: into}
 	if err := json.Unmarshal(data, &disk); err != nil {
 		return false, false
 	}
+	migrated := migrateTunApps(into, disk.legacyTunApps)
+	profilesNormalized := normalizeCaptureProfiles(into)
+	profilesChanged := migrated || profilesNormalized
 	if len(disk.TLSInsecureHosts) == 0 {
-		return true, false
+		return true, profilesChanged
 	}
 	var hosts []string
 	if err := json.Unmarshal(disk.TLSInsecureHosts, &hosts); err != nil {
@@ -430,7 +423,7 @@ func readConfigFile(path string, into *AppConfig) (loaded, tlsNormalized bool) {
 		return true, true
 	}
 	into.TLSInsecureHosts = normalized
-	return true, !slices.Equal(hosts, normalized)
+	return true, profilesChanged || !slices.Equal(hosts, normalized)
 }
 
 // LoadSaved 读取 configDir 下持久化的 config.json。
@@ -443,11 +436,11 @@ func LoadSaved(configDir string) (AppConfig, bool) {
 	_ = os.Chmod(path, 0o600)
 	// 下面的迁移会把整个结构体写回文件,必须以出厂默认值为底解码。
 	c := defaultAppConfig()
-	ok, tlsNormalized := readConfigFile(path, &c)
+	ok, rewrite := readConfigFile(path, &c)
 	if !ok {
 		return AppConfig{}, false
 	}
-	if normalizeUpstreamConfig(&c) || tlsNormalized {
+	if normalizeUpstreamConfig(&c) || rewrite {
 		saveConfigFile(path, c)
 	}
 	return c, true
@@ -486,8 +479,7 @@ func (cs *configStore) snapshotLocked() AppConfig {
 	c.TLSInsecureHosts = slices.Clone(c.TLSInsecureHosts)
 	c.BizStatusRules = cloneBizStatusRules(c.BizStatusRules)
 	c.TunBypass = slices.Clone(c.TunBypass)
-	c.TunIncludeApps = slices.Clone(c.TunIncludeApps)
-	c.TunExcludeApps = slices.Clone(c.TunExcludeApps)
+	c.CaptureProfiles = cloneCaptureProfiles(c.CaptureProfiles)
 	return c
 }
 
@@ -495,6 +487,19 @@ func (cs *configStore) get() AppConfig {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()
 	return cs.snapshotLocked()
+}
+
+// mutate 在副本上运行 fn，成功后整体写入并持久化，返回写入后的快照；fn 出错时什么都不改。
+func (cs *configStore) mutate(fn func(*AppConfig) error) (AppConfig, error) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	c := cs.snapshotLocked()
+	if err := fn(&c); err != nil {
+		return cs.snapshotLocked(), err
+	}
+	cs.cfg = c
+	cs.save()
+	return cs.snapshotLocked(), nil
 }
 
 // setSystemProxy 仅更新并持久化系统代理当前开关,不触发任何应用动作。
@@ -599,16 +604,6 @@ func (cs *configStore) update(patch map[string]any) AppConfig {
 	}
 	if bypass, ok := stringListPatch(patch["tunBypass"], normalizeTunBypass); ok {
 		cs.cfg.TunBypass = bypass
-	}
-	switch mode, _ := patch["tunAppMode"].(string); mode {
-	case procinfo.AppScopeAll, procinfo.AppScopeInclude, procinfo.AppScopeExclude:
-		cs.cfg.TunAppMode = mode
-	}
-	if apps, ok := stringListPatch(patch["tunIncludeApps"], process.NormalizeAppEntries); ok {
-		cs.cfg.TunIncludeApps = apps
-	}
-	if apps, ok := stringListPatch(patch["tunExcludeApps"], process.NormalizeAppEntries); ok {
-		cs.cfg.TunExcludeApps = apps
 	}
 	if v, ok := patch["mcpEnabled"].(bool); ok {
 		cs.cfg.MCPEnabled = v

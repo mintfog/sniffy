@@ -124,7 +124,7 @@ func Run(dist fs.FS) error {
 
 	// 在运行窗口前拦截关闭事件，保留从托盘唤醒的窗口。
 	setupMainWindowLifecycle(mainWin, sniffyApp.Service)
-	setupSystemTray(wapp, mainWin, labels)
+	setupSystemTray(wapp, mainWin, labels, sniffyApp.Service)
 
 	sniffyApp.Engine.SetPortalInstallHandler(func() {
 		showWindow(mainWin)

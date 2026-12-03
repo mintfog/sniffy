@@ -1,18 +1,18 @@
 import type { Platform } from '@/lib/platform'
 
 /** 应用名单的条目上限，与后端一致。 */
-export const MAX_TUN_APPS = 256
+export const MAX_APP_ENTRIES = 256
 
 /** 单项的长度上限（UTF-8 字节数），与后端一致。 */
-export const MAX_TUN_APP_BYTES = 32767
+export const MAX_APP_ENTRY_BYTES = 32767
 
-export type TunAppsProblem =
+export type AppEntriesProblem =
   | { kind: 'relative'; value: string }
   | { kind: 'foreign'; value: string }
   | { kind: 'invalid'; value: string }
   | { kind: 'tooMany'; max: number }
 
-export type TunAppsParse = { list: string[]; problem?: undefined } | { list?: undefined; problem: TunAppsProblem }
+export type AppEntriesParse = { list: string[]; problem?: undefined } | { list?: undefined; problem: AppEntriesProblem }
 
 const WINDOWS_SEPARATOR = /[\\/]/
 // 与后端的 unicode.IsControl 一致：C0、DEL 与 C1 控制字符。
@@ -25,18 +25,18 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
  * 带反斜杠的是 Windows 的写法。返回去掉首尾空白、空行与重复行后的各项（路径的规范化由后端完成），
  * 或第一处问题。
  */
-export function parseTunApps(text: string, platform: Platform): TunAppsParse {
+export function parseAppEntries(text: string, platform: Platform): AppEntriesParse {
   const windows = platform === 'windows'
   const items = [...new Set(text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))]
   for (const value of items) {
-    if (CONTROL.test(value) || value === '.' || value === '..' || utf8Length(value) > MAX_TUN_APP_BYTES) {
+    if (CONTROL.test(value) || value === '.' || value === '..' || utf8Length(value) > MAX_APP_ENTRY_BYTES) {
       return { problem: { kind: 'invalid', value } }
     }
     if (!windows && value.includes('\\')) return { problem: { kind: 'foreign', value } }
     const path = windows ? windowsPath(value) : unixPath(value)
     if (path && !path.absolute) return { problem: { kind: 'relative', value } }
   }
-  if (items.length > MAX_TUN_APPS) return { problem: { kind: 'tooMany', max: MAX_TUN_APPS } }
+  if (items.length > MAX_APP_ENTRIES) return { problem: { kind: 'tooMany', max: MAX_APP_ENTRIES } }
   return { list: items }
 }
 

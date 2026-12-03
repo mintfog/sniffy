@@ -23,6 +23,7 @@ import (
 	"github.com/mintfog/sniffy/ca"
 	"github.com/mintfog/sniffy/capture/processors/http/websocket"
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/flow"
 	"github.com/mintfog/sniffy/internal/outboundtls"
 	"github.com/mintfog/sniffy/internal/pipeline"
@@ -176,12 +177,17 @@ type Processor struct {
 	// request.Close 推导出的关闭场景:代理自己生成的无响应体阻断、请求体读到一半失败
 	// (读指针停在 body 中间)、以及已宣告 Content-Length 却写不满的截断响应。
 	closeAfterResponse bool
+
+	// scope 是这条连接在接受时取的抓取范围快照，app 缓存它的应用条件判定，见 inScope。
+	scope *capturescope.Scope
+	app   appVerdict
 }
 
 // New 创建新的HTTP处理器
 func New(conn types.Connection) types.ProtocolProcessor {
 	return &Processor{
-		conn: conn,
+		conn:  conn,
+		scope: captureScope.Load(),
 	}
 }
 
@@ -255,6 +261,9 @@ func (p *Processor) handleHttpProtocol(server types.Server, reader *bufio.Reader
 			return p.handleConnect(server, reader, writer)
 		}
 		if websocket.IsWebSocketRequest(request) {
+			if !p.requestInScope(server, request) {
+				return p.serveOutOfScope(server, request)
+			}
 			server.LogDebug("处理WebSocket请求")
 			return p.handleWebSocket(server)
 		}
@@ -443,8 +452,13 @@ func isTimeout(err error) bool {
 // handleConnect 应答 CONNECT 请求；回完 200 后连接上的字节都属于隧道。
 func (p *Processor) handleConnect(server types.Server, reader *bufio.Reader, writer *bufio.Writer) error {
 	server.LogDebug("处理CONNECT请求，目标地址：%s", p.request.Host)
-	// 解密后的请求由管道处理，盲隧道只在直连时检查目标。
-	decrypt := shouldDecrypt(p.request.Host)
+	// 解密后的请求由管道处理，盲隧道只在直连时检查目标。抓取范围外的目标与解密范围外的一样走盲隧道，
+	// 不记录；抓取范围外的还不受网络限速。
+	capture := p.inScope(server, p.request.Host)
+	if !capture {
+		p.setThrottled(false)
+	}
+	decrypt := capture && shouldDecrypt(p.request.Host)
 	if conn := p.conn.GetConn(); conn != nil && !decrypt && tunnelUpstream.Load().For(false) == nil && isSelfRequest(p.request, conn.LocalAddr(), p.isHttps) {
 		p.closeAfterResponse = true
 		return p.writeAbort(server, flow.AbortDecision(http.StatusLoopDetected, selfRequestReason))
@@ -535,12 +549,15 @@ func (p *Processor) handleRequest(server types.Server) error {
 	if isCertDomain(request.Host) {
 		return p.serveIOSProfile(server)
 	}
+	if !p.requestInScope(server, request) {
+		return p.serveOutOfScope(server, request)
+	}
 
 	p.normalizeRequestURL(request)
 
 	// 无管道(独立测试)时退化为简单转发,保留旧行为。
 	if activePipeline == nil {
-		return p.forwardSimple(server, request)
+		return p.forwardDirect(server, request, sharedHttpClient)
 	}
 
 	return p.handleViaPipeline(server, request)
@@ -610,20 +627,20 @@ func (p *Processor) normalizeRequestURL(request *http.Request) {
 	request.RequestURI = ""
 }
 
-// forwardSimple 简单转发(无插件管道),用于独立测试场景。
-func (p *Processor) forwardSimple(server types.Server, request *http.Request) error {
+// forwardDirect 经 client 转发，不经插件管道、不记录：用于范围外的请求与没有管道的独立测试。
+func (p *Processor) forwardDirect(server types.Server, request *http.Request, client *http.Client) error {
 	if conn := p.conn.GetConn(); conn != nil && !p.isHttps && !p.proxyTunnel {
-		if response := proxyPortalResponse(server, request, conn.LocalAddr(), conn.RemoteAddr(), sharedHttpClient); response != nil {
+		if response := proxyPortalResponse(server, request, conn.LocalAddr(), conn.RemoteAddr(), client); response != nil {
 			defer response.Body.Close()
 			p.closeAfterResponse = true
 			return response.Write(p.clientWriter(server))
 		}
 	}
-	if conn := p.conn.GetConn(); conn != nil && isSelfRequest(request, conn.LocalAddr(), p.isHttps) && clientRoutesDirectly(sharedHttpClient, request) {
+	if conn := p.conn.GetConn(); conn != nil && isSelfRequest(request, conn.LocalAddr(), p.isHttps) && clientRoutesDirectly(client, request) {
 		p.closeAfterResponse = true
 		return p.writeAbort(server, flow.AbortDecision(http.StatusLoopDetected, selfRequestReason))
 	}
-	resp, err := sharedHttpClient.Do(request)
+	resp, err := client.Do(request)
 	if err != nil {
 		server.LogError("请求失败: %v", err)
 		writer := p.conn.GetWriter()
@@ -631,7 +648,7 @@ func (p *Processor) forwardSimple(server types.Server, request *http.Request) er
 		return writer.Flush()
 	}
 	defer resp.Body.Close()
-	// forwardSimple 直接使用 resp.Write；若它向客户端写出了 Connection: close，当前
+	// forwardDirect 直接使用 resp.Write；若它向客户端写出了 Connection: close，当前
 	// 处理器也必须在响应后停止读取，避免宣告关闭后又复用同一连接。注意 resp.Write 在
 	// 「长度未知且非 chunked」时会在自己的副本上补写 Connection: close，而入参 resp 的
 	// Close 仍为 false，故这里同口径再判一次。

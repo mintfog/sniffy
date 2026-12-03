@@ -476,7 +476,7 @@ func TestWriteFaithfulHandshakeDropsProxyHeaders(t *testing.T) {
 	for name, req := range map[string]*http.Request{"原始头序列": raw, "Header map 回退": newReq()} {
 		t.Run(name, func(t *testing.T) {
 			var b strings.Builder
-			if err := writeFaithfulHandshake(&b, req); err != nil {
+			if err := WriteFaithfulHandshake(&b, req); err != nil {
 				t.Fatal(err)
 			}
 			got := b.String()

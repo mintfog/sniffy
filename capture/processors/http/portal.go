@@ -27,6 +27,7 @@ import (
 
 	"github.com/mintfog/sniffy/ca"
 	"github.com/mintfog/sniffy/capture/types"
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/netinfo"
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -185,7 +186,7 @@ func proxyPortalResponse(server types.Server, request *http.Request, addr, remot
 		return nil
 	}
 	switch request.URL.EscapedPath() {
-	case "/", "/sniffy-ca.crt", "/sniffy.mobileconfig", "/sniffy-portal.js", "/sniffy-qr.png", "/favicon.ico":
+	case "/", "/sniffy-ca.crt", "/sniffy.mobileconfig", "/sniffy-portal.js", "/sniffy-qr.png", "/favicon.ico", capturescope.PACPath:
 		if request.Method != http.MethodGet && request.Method != http.MethodHead {
 			return nil
 		}
@@ -288,6 +289,11 @@ func portalContent(request *http.Request, local *net.TCPAddr, remote net.Addr, l
 		return http.StatusOK, ca.ExportRootCertPEM(root)
 	case "/favicon.ico":
 		return http.StatusNoContent, nil
+	case capturescope.PACPath:
+		// 代理地址取 PAC 是从哪个地址拉的：本机系统代理拉的是回环地址，手机等设备填的是局域网地址。
+		header.Set("Content-Type", "application/x-ns-proxy-autoconfig")
+		proxy := net.JoinHostPort(local.IP.String(), strconv.Itoa(local.Port))
+		return http.StatusOK, []byte(capturescope.PAC(captureScope.Load().Hosts(), proxy))
 	default:
 		return http.StatusNotFound, []byte("页面不存在，请访问 / 打开 Sniffy 连接指南。\n")
 	}

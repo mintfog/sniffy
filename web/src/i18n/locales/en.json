@@ -930,7 +930,20 @@
     "selectLanIp": "Select LAN address",
     "systemProxyOff": "System proxy off",
     "systemProxyOn": "System proxy on",
-    "throttle": "Throttle"
+    "throttle": "Throttle",
+    "captureScope": {
+      "label": "Capture Scope",
+      "manage": "Manage Profiles…",
+      "close": "Close",
+      "hint": "Choose which apps and hosts are captured",
+      "include": "Only {{apps}}",
+      "exclude": "Except {{apps}}",
+      "hosts": "{{count}} hosts",
+      "appsMore": "{{first}} and {{count}} apps in total",
+      "noApps": "no apps",
+      "separator": " · ",
+      "switched": "Switched to \"{{name}}\" for new connections"
+    }
   },
   "qrcode": {
     "error": {
@@ -1266,22 +1279,30 @@
       "tun": "TUN mode",
       "tunHint": "Capture apps that bypass the system proxy"
     },
-    "tun": {
-      "note": "Turn it on from the Proxy menu; without administrator privileges, turning it on requires authorization. While it is on, all TCP traffic flows into Sniffy through a virtual adapter, and ping to the internet fails (ICMP is not supported yet).",
+    "captureScope": {
+      "note": "Traffic outside the profile still goes online, but isn't decrypted, recorded or throttled. Switching profiles affects new connections only.",
+      "profile": "Profile",
+      "all": "All",
+      "allHint": "Built-in profile. It can't be changed or deleted",
+      "noLimit": "No app or host limit",
+      "active": "Active",
+      "activate": "Make Active",
+      "newProfile": "New Profile",
+      "defaultName": "New Profile",
+      "name": "Profile Name",
+      "delete": "Delete Profile",
+      "deleteConfirm": "Delete the profile \"{{name}}\"?",
+      "cancel": "Cancel",
       "appMode": "Captured Apps",
-      "appModeHint": "Decide by the originating program whether connections through TUN are captured. Connections that are not captured still pass through the virtual adapter unchanged, without decryption or recording; when an upstream proxy on another machine is set, they also go out through it. Changes take effect immediately for new connections",
+      "appModeHint": "Phones and other devices connecting through the proxy port can't be matched to an app, so only the host allowlist applies to them",
       "appModes": {
         "all": "All Apps",
         "include": "Listed Apps Only",
         "exclude": "Except Listed Apps"
       },
-      "apps": {
-        "include": "Apps to Capture",
-        "exclude": "Apps to Exclude"
-      },
-      "appsHint": "Use Add Apps to pick from programs online now or installed apps, or choose a program file. On macOS an app covers all of its helper processes. Connections whose program cannot be identified (such as programs run by other users) are treated as not listed",
-      "appsHintLinux": "Use Add Apps to pick from programs online now, or choose a program file. Connections whose program cannot be identified (such as programs run by other users) are treated as not listed",
-      "appsEditHint": "One program name or full path per line. Names match the process names shown in the session list, case-insensitively; on Windows the .exe can be omitted, and on macOS an app name (with or without .app) covers all of its helper processes. A path can be a program file or the folder it lives in",
+      "appsHint": "Connections whose app can't be identified (such as programs run by other users) are treated as not listed",
+      "appsHintMac": "An app covers all of its helper processes. Connections whose app can't be identified (such as programs run by other users) are treated as not listed",
+      "appsEditHint": "One program name or full path per line. Names match the process names in the session list, case-insensitively; on Windows the .exe can be omitted, and on macOS use the app name (with or without .app). A path can be a program file or the folder it lives in",
       "appsPlaceholder": {
         "windows": "chrome\nCode.exe\nC:\\Program Files\\Postman",
         "mac": "Google Chrome\ncurl\n/Applications/Postman.app",
@@ -1296,18 +1317,21 @@
       "running": "Running",
       "notRunning": "Not running",
       "appsEmpty": {
-        "include": "The list is empty: no apps going through TUN mode are captured. Use Add Apps to pick from programs with network connections.",
-        "exclude": "The list is empty: all apps going through TUN mode are captured."
+        "include": "The list is empty, so no apps are captured",
+        "exclude": "The list is empty, so all apps are captured"
+      },
+      "appsErrors": {
+        "relative": "\"{{value}}\" is not a full path: enter a program name, or a path starting from the root (/). Not saved",
+        "relativeWindows": "\"{{value}}\" is not a full path: enter a program name, or a path starting with a drive letter (such as C:\\Program Files\\…). Not saved",
+        "foreign": "\"{{value}}\" is a Windows path, which does not apply on this computer. Not saved",
+        "invalid": "\"{{value}}\" is not a valid program name or path. Not saved",
+        "tooMany": "At most {{max}} entries. Not saved"
       },
       "picker": {
         "title": "Add Apps",
         "tabs": {
           "network": "Online Now",
           "installed": "Installed"
-        },
-        "hint": {
-          "network": "Programs with network connections right now. Checked ones are added to the list.",
-          "installed": "Apps installed on this computer. Checked ones are added to the list. Some apps go online through another process and may still not be captured; pick those from Online Now instead."
         },
         "search": "Search programs",
         "refresh": "Refresh list",
@@ -1325,15 +1349,18 @@
         },
         "listed": "Already listed",
         "cancel": "Cancel",
-        "add": "Add ({{count}})"
+        "add": "Add ({{count}})",
+        "installedHint": "Some apps go online through another process and may still not be captured; pick those from Online Now instead"
       },
-      "appsErrors": {
-        "relative": "\"{{value}}\" is not a full path: enter a program name, or a path starting from the root (/). Not saved",
-        "relativeWindows": "\"{{value}}\" is not a full path: enter a program name, or a path starting with a drive letter (such as C:\\Program Files\\…). Not saved",
-        "foreign": "\"{{value}}\" is a Windows path, which does not apply on this computer. Not saved",
-        "invalid": "\"{{value}}\" is not a valid program name or path. Not saved",
-        "tooMany": "At most {{max}} entries. Not saved"
-      },
+      "hosts": "Host Allowlist",
+      "hostsHint": "*.example.com matches both the bare domain and its subdomains. Leave empty for no host limit. With an allowlist the system proxy switches to a PAC file, and programs that don't read PAC files aren't captured",
+      "hostsPlaceholder": "example.com\n*.example.org\n10.0.0.1",
+      "saveFailed": "Not saved: {{error}}",
+      "deleteConfirmActive": "Delete the profile \"{{name}}\"? It's the active profile, so \"All\" becomes active.",
+      "appList": "App List"
+    },
+    "tun": {
+      "note": "Turn it on from the Proxy menu; without administrator privileges, turning it on requires authorization. While it is on, all TCP traffic flows into Sniffy through a virtual adapter, and ping to the internet fails (ICMP is not supported yet).",
       "ipv6": "Capture IPv6",
       "ipv6Hint": "Also capture IPv6 traffic when an IPv6 default route exists; applies the next time TUN mode is turned on",
       "blockQuic": "Block QUIC",
@@ -1659,21 +1686,24 @@
       },
       "select": "Select",
       "selectAll": "Select All",
-      "tunApp": {
-        "title": "TUN Mode",
+      "captureApp": {
+        "title": "Capture Scope",
         "capture": "Capture Only This App",
         "skip": "Don't Capture This App",
+        "created": "Created and switched to the profile \"{{profile}}\"",
         "captured": "Capturing only {{app}}",
+        "added": "Added {{app}} to the capture list",
+        "unexcluded": "{{app}} is captured again",
         "skipped": "{{app}} is no longer captured",
         "removed": "{{app}} removed from the capture list",
-        "onlyList": "Connections through TUN mode are now captured only for: {{list}}. Other apps keep working but are not decrypted or recorded.",
-        "exceptList": "Connections through TUN mode are now captured except for: {{list}}.",
-        "nothing": "The list is now empty: no apps going through TUN mode are captured; they keep working.",
+        "onlyList": "The profile \"{{profile}}\" now captures only: {{list}}. Other apps keep working but are not decrypted or recorded.",
+        "exceptList": "The profile \"{{profile}}\" now captures everything except: {{list}}.",
+        "exceptNone": "The profile \"{{profile}}\" now captures every app.",
+        "nothing": "The list of \"{{profile}}\" is now empty: no apps are captured; they keep working.",
         "more": "{{list}}, {{count}} apps in total",
         "separator": ", ",
-        "whenOn": "Takes effect once TUN mode is on.",
-        "where": "You can adjust this under Settings → Proxy & Network → TUN mode.",
-        "failed": "Couldn't change the app list"
+        "where": "You can adjust this from Capture Scope in the toolbar.",
+        "failed": "Couldn't change the capture scope"
       }
     },
     "filter": {
@@ -2102,6 +2132,7 @@
         "delete_rule": "Delete a rewrite rule",
         "save_plugin": "Install or change a JS plugin; new plugins start disabled by default",
         "delete_plugin": "Delete a plugin",
+        "set_capture_profile": "Switch the capture scope profile",
         "send_request": "Send a request, or resend a captured session"
       }
     },

@@ -12,5 +12,6 @@ import "errors"
 var errUnsupported = errors.New("当前平台不支持设置系统代理")
 
 func Set(host string, port int) error     { return errUnsupported }
+func SetPAC(pacURL string) error          { return errUnsupported }
 func Clear() error                        { return errUnsupported }
 func PointsTo(host string, port int) bool { return false }

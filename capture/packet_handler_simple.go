@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"sync/atomic"
 	"time"
 
 	"github.com/mintfog/sniffy/capture/processors"
@@ -103,27 +102,17 @@ func (h *SimplePacketHandler) HandleConnection(conn net.Conn, info *types.Connec
 	}
 }
 
-// TransparentFilter 决定透明连接是否进抓包链路。client、target 是连接的 RemoteAddr 与 LocalAddr，
-// 即应用的原始源地址与原始目标地址。err 只用于记录，是否抓取仍以 capture 为准。
-type TransparentFilter func(client, target net.Addr) (capture bool, err error)
-
-var transparentFilter atomic.Pointer[TransparentFilter]
-
-// SetTransparentFilter 设置透明连接的过滤器，nil 表示全部抓取。只影响此后的新连接。
-func SetTransparentFilter(f TransparentFilter) {
-	if f == nil {
-		transparentFilter.Store(nil)
-	} else {
-		transparentFilter.Store(&f)
-	}
-}
-
-// HandleTransparent 处理一条透明连接，地址约定见 TCPListener.ServeTransparent。过滤器要抓取的连接与
-// 代理入站连接一样套上限速后进抓包链路；其余由 httpproc.RelayTransparent 原样转发到原始目标，不解密、
-// 不记录、不限速。
+// HandleTransparent 处理一条透明连接，地址约定见 TCPListener.ServeTransparent。接受时取抓取范围快照：满足
+// 应用条件的连接与代理入站连接一样套上限速后进抓包链路，嗅探出主机后再按白名单判定；不满足的由
+// httpproc.RelayTransparent 原样转发到原始目标，不解密、不记录、不限速。
 func (h *SimplePacketHandler) HandleTransparent(conn net.Conn) {
-	serve := httpproc.ServeTransparent
-	if h.captureTransparent(conn) {
+	scope := httpproc.LoadCaptureScope()
+	capture, err := scope.AppAllows(conn.RemoteAddr(), conn.LocalAddr())
+	if err != nil {
+		h.LogDebug("透明连接 %s：查找所属进程: %v", conn.LocalAddr(), err)
+	}
+	serve := func(c types.Connection) error { return httpproc.ServeTransparent(c, scope) }
+	if capture {
 		conn = wrapThrottleConn(conn)
 	} else {
 		h.LogDebug("透明连接 %s：所属应用不在抓取范围内，直通转发", conn.LocalAddr())
@@ -133,7 +122,7 @@ func (h *SimplePacketHandler) HandleTransparent(conn net.Conn) {
 	defer connection.Close()
 
 	h.LogDebug("处理透明连接: %s -> %s", conn.RemoteAddr(), conn.LocalAddr())
-	err := serve(connection)
+	err = serve(connection)
 	var dialErr *httpproc.TunnelDialError
 	switch {
 	case err == nil:
@@ -142,19 +131,6 @@ func (h *SimplePacketHandler) HandleTransparent(conn net.Conn) {
 	default:
 		h.LogError("透明连接处理失败: %v", err)
 	}
-}
-
-// captureTransparent 按过滤器判断透明连接是否进抓包链路，没有过滤器时全部抓取。
-func (h *SimplePacketHandler) captureTransparent(conn net.Conn) bool {
-	filter := transparentFilter.Load()
-	if filter == nil {
-		return true
-	}
-	capture, err := (*filter)(conn.RemoteAddr(), conn.LocalAddr())
-	if err != nil {
-		h.LogDebug("透明连接 %s：查找所属进程: %v", conn.LocalAddr(), err)
-	}
-	return capture
 }
 
 func (h *SimplePacketHandler) HandleError(err error, context string) {

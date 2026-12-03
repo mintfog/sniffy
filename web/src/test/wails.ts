@@ -61,6 +61,7 @@ export function resetWails(initial = updateState()) {
       if (method === 'GetMCPActivity' || method === 'GetMCPClientConfigs') return []
       if (method === 'GetMCPCatalog') return { tools: [], prompts: [] }
       if (/^(Get|Forget|Clear)DecryptBypass$/.test(method)) return []
+      if (method === 'GetCaptureProfiles') return { active: 'all', profiles: [{ id: 'all', name: '', appMode: 'all' }] }
       return true
     })
   wails.on

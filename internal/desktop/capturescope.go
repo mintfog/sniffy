@@ -14,18 +14,24 @@ import (
 	"github.com/mintfog/sniffy/internal/service"
 )
 
-// ---- 虚拟网卡按应用抓取的名单 ----
+// ---- 抓取范围方案与应用名单 ----
 
-// TunAppChange 是会话右键「只抓 / 不抓这个应用」之后的结果：加入或移出名单的条目，与改后的配置。
-type TunAppChange struct {
-	App    string             `json:"app"`
-	Config service.ConfigView `json:"config"`
+func (b *Bridge) GetCaptureProfiles() service.CaptureProfiles { return b.app.Service.CaptureProfiles() }
+
+// SaveCaptureProfile 新建（ID 为空）或修改方案，见 service.Service.SaveCaptureProfile。
+func (b *Bridge) SaveCaptureProfile(p service.CaptureProfile) (service.CaptureProfile, error) {
+	return b.app.Service.SaveCaptureProfile(p)
 }
 
-// SetTunAppCaptured 见 service.Service.SetTunAppCaptured。
-func (b *Bridge) SetTunAppCaptured(path, name string, capture bool) (TunAppChange, error) {
-	app, c, err := b.app.Service.SetTunAppCaptured(path, name, capture)
-	return TunAppChange{App: app, Config: service.PublicConfig(c)}, err
+func (b *Bridge) DeleteCaptureProfile(id string) error { return b.app.Service.DeleteCaptureProfile(id) }
+
+func (b *Bridge) SetActiveCaptureProfile(id string) (service.CaptureProfile, error) {
+	return b.app.Service.SetActiveCaptureProfile(id)
+}
+
+// SetAppCaptured 见 service.Service.SetAppCaptured。
+func (b *Bridge) SetAppCaptured(path, name string, capture bool) (service.AppCaptureChange, error) {
+	return b.app.Service.SetAppCaptured(path, name, capture)
 }
 
 func (b *Bridge) GetNetworkApps() ([]procinfo.AppChoice, error) { return b.app.Service.NetworkApps() }
@@ -33,8 +39,8 @@ func (b *Bridge) GetInstalledApps() ([]procinfo.AppChoice, error) {
 	return b.app.Service.InstalledApps()
 }
 func (b *Bridge) GetAppIcons(paths []string) []procinfo.AppIcon { return b.app.Service.AppIcons(paths) }
-func (b *Bridge) GetTunAppsRunning(apps []string) ([]bool, error) {
-	return b.app.Service.TunAppsRunning(apps)
+func (b *Bridge) GetAppsRunning(apps []string) ([]bool, error) {
+	return b.app.Service.AppsRunning(apps)
 }
 
 // PickProgram 弹出系统的选择文件对话框，返回选中的程序路径，取消时为空。title 是对话框标题（已按界面语言）。

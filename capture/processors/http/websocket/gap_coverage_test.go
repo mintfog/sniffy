@@ -308,7 +308,7 @@ func startResettingUpstream(t *testing.T) (string, *sync.WaitGroup) {
 }
 
 // TestDialUpstreamFaithfulUpstreamWriteFailure 覆盖握手写失败分支:上游收到连接即 RST,
-// 而请求头被撑到远超发送缓冲,writeFaithfulHandshake 必然在写到一半时失败。
+// 而请求头被撑到远超发送缓冲,WriteFaithfulHandshake 必然在写到一半时失败。
 func TestDialUpstreamFaithfulUpstreamWriteFailure(t *testing.T) {
 	addr, serverDone := startResettingUpstream(t)
 	server := newMockServer()

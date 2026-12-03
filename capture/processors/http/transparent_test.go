@@ -62,7 +62,7 @@ func startTransparentLogged(t *testing.T, dst net.Addr) (net.Conn, <-chan error,
 	go func() {
 		defer close(exited)
 		defer proxySide.Close()
-		done <- ServeTransparent(types.NewConnection(conn, server))
+		done <- ServeTransparent(types.NewConnection(conn, server), captureScope.Load())
 	}()
 	// 等处理协程退出再让后注册的清理还原包级全局，否则两者竞态。
 	t.Cleanup(func() {
@@ -707,7 +707,7 @@ func TestTransparentReaderRelease(t *testing.T) {
 				remote: &net.TCPAddr{IP: net.IPv4(10, 0, 0, 2), Port: 50000},
 			}, newMockServer())
 			done := make(chan error, 1)
-			go func() { done <- ServeTransparent(conn) }()
+			go func() { done <- ServeTransparent(conn, captureScope.Load()) }()
 			tc.exchange(t, app)
 			app.Close()
 			select {

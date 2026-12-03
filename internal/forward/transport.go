@@ -191,21 +191,27 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.cfg.Disabled || !ok || req.Method == http.MethodConnect || isUpgrade(req) {
 		return t.fallback(req, nil)
 	}
-	// 读出 body(已是内存中的 identity 字节),以便回退 / 重试时可重发。
-	var body []byte
-	if req.Body != nil {
-		body, _ = io.ReadAll(req.Body)
-		_ = req.Body.Close()
-	}
-
 	// 绕开 http.Transport 也就绕开了它的头部校验,这里补回最低限度的那道(见 ValidateHeaderPairs)。
-	// 放在读 body 之后:RoundTripper 的契约要求任何返回路径都已关闭 req.Body。
 	if err := flow.ValidateHeaderPairs(ordered); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close() // RoundTripper 的契约要求任何返回路径都已关闭 req.Body
+		}
 		return nil, err
 	}
 
-	if len(body) > t.cfg.MaxFaithfulBody {
-		return t.fallback(req, body) // 超大请求体:交并发读写的标准 Transport 以防流控死锁
+	// 读出 body,以便回退 / 重试时可重发。最多读到超出保真上限的那个字节:超大请求体交并发读写的标准 Transport
+	// 以防流控死锁,已读的前段接回剩余部分边读边发,原样转发的大请求体(见 flow.PassthroughRequest)不整个进内存。
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(io.LimitReader(req.Body, int64(t.cfg.MaxFaithfulBody)+1))
+		if len(body) > t.cfg.MaxFaithfulBody {
+			req.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), req.Body), req.Body}
+			return t.fallback(req, nil)
+		}
+		_ = req.Body.Close()
 	}
 
 	var proxyURL *url.URL

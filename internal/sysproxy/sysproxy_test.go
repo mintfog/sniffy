@@ -187,3 +187,46 @@ func FuzzParseGetWebProxy(f *testing.F) {
 		assert.Equal(t, port, gotPort)
 	})
 }
+
+func TestPACURL(t *testing.T) {
+	assert.Equal(t, "http://127.0.0.1:8080/sniffy.pac?v=ab12", PACURL("127.0.0.1", 8080, "ab12"))
+	assert.Equal(t, "http://[::1]:8080/sniffy.pac", PACURL("::1", 8080, ""))
+	for raw, want := range map[string]bool{
+		PACURL("127.0.0.1", 8080, "x"):         true,
+		PACURL("::1", 9090, ""):                true,
+		"http://192.168.1.2:8080/sniffy.pac":   false,
+		"https://127.0.0.1:8080/sniffy.pac":    false,
+		"http://127.0.0.1:8080/wpad.dat":       false,
+		"http://localhost:8080/sniffy.pac":     false,
+		"":                                     false,
+		"http://127.0.0.1:notaport/sniffy.pac": false,
+	} {
+		assert.Equal(t, want, isOwnPAC(raw), raw)
+	}
+	assert.True(t, pacPointsTo(PACURL("127.0.0.1", 8080, "x"), "127.0.0.1", 8080))
+	assert.False(t, pacPointsTo(PACURL("127.0.0.1", 8080, "x"), "127.0.0.1", 8081))
+}
+
+// 用户原有的 PAC 地址（含它自己的查询参数）记进本程序的地址后原样取回；本程序的地址沿用它记下的，
+// 记了以后仍认作指向本端口的 PAC。
+func TestWithUserPAC(t *testing.T) {
+	own := PACURL("127.0.0.1", 8080, "v1")
+	const corp = "http://wpad.corp/proxy.pac?site=sh&x=1"
+	recorded := withUserPAC(own, corp)
+	assert.Equal(t, corp, userPAC(recorded))
+	assert.True(t, pacPointsTo(recorded, "127.0.0.1", 8080))
+
+	assert.Equal(t, recorded, withUserPAC(own, withUserPAC(PACURL("127.0.0.1", 8080, "v0"), corp)))
+	assert.Equal(t, own, withUserPAC(own, ""))
+	assert.Equal(t, own, withUserPAC(own, PACURL("127.0.0.1", 9090, "v0")))
+	assert.Empty(t, userPAC(own))
+}
+
+func TestParseGetAutoProxyURL(t *testing.T) {
+	u, on := parseGetAutoProxyURL("URL: http://127.0.0.1:8080/sniffy.pac?v=1\nEnabled: Yes\n")
+	assert.Equal(t, "http://127.0.0.1:8080/sniffy.pac?v=1", u)
+	assert.True(t, on)
+	u, on = parseGetAutoProxyURL("URL: (null)\nEnabled: No\n")
+	assert.Equal(t, "(null)", u)
+	assert.False(t, on)
+}

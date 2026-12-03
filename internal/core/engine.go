@@ -33,6 +33,7 @@ import (
 	httpproc "github.com/mintfog/sniffy/capture/processors/http"
 	"github.com/mintfog/sniffy/capture/types"
 	"github.com/mintfog/sniffy/internal/bodycache"
+	"github.com/mintfog/sniffy/internal/capturescope"
 	"github.com/mintfog/sniffy/internal/forward"
 	"github.com/mintfog/sniffy/internal/netbind"
 	"github.com/mintfog/sniffy/internal/outboundtls"
@@ -480,8 +481,8 @@ func (e *Engine) ForgetCertRejections() { httpproc.ForgetCertRejections() }
 // httpproc.SetTransparentCATrusted。
 func (e *Engine) SetTransparentCATrusted(trusted bool) { httpproc.SetTransparentCATrusted(trusted) }
 
-// SetTransparentFilter 设置透明连接按所属应用的过滤器，见 capture.SetTransparentFilter。
-func (e *Engine) SetTransparentFilter(f capture.TransparentFilter) { capture.SetTransparentFilter(f) }
+// SetCaptureScope 下发抓取范围方案的判定快照，nil 表示不限范围，只影响此后的新连接。见 httpproc.SetCaptureScope。
+func (e *Engine) SetCaptureScope(s *capturescope.Scope) { httpproc.SetCaptureScope(s) }
 
 // BypassHosts 返回透明连接直通名单里已生效的记录。
 func (e *Engine) BypassHosts() []httpproc.BypassHost { return httpproc.BypassHosts() }

@@ -930,7 +930,20 @@
     "selectLanIp": "选择内网地址",
     "systemProxyOff": "系统代理未开",
     "systemProxyOn": "系统代理已开",
-    "throttle": "网络限速"
+    "throttle": "网络限速",
+    "captureScope": {
+      "label": "抓取范围",
+      "manage": "管理方案…",
+      "close": "关闭",
+      "hint": "按应用与主机决定抓哪些流量",
+      "include": "只抓 {{apps}}",
+      "exclude": "不抓 {{apps}}",
+      "hosts": "{{count}} 个主机",
+      "appsMore": "{{first}} 等 {{count}} 个应用",
+      "noApps": "无应用",
+      "separator": " · ",
+      "switched": "已切换到「{{name}}」，对新连接生效"
+    }
   },
   "qrcode": {
     "error": {
@@ -1265,22 +1278,30 @@
       "tun": "TUN 模式",
       "tunHint": "不走系统代理的程序也能抓包"
     },
-    "tun": {
-      "note": "在「代理」菜单中开启；没有管理员权限时，开启需要授权。开启期间全机 TCP 流量经虚拟网卡进入 Sniffy，ping 外网不通（暂不支持 ICMP）。",
+    "captureScope": {
+      "note": "范围外的流量照常联网，但不解密、不记录，也不受限速。切换方案只影响之后新建的连接。",
+      "profile": "方案",
+      "all": "全部",
+      "allHint": "内置方案，不能修改或删除",
+      "noLimit": "不限应用和主机",
+      "active": "当前方案",
+      "activate": "设为当前方案",
+      "newProfile": "新建方案",
+      "defaultName": "新方案",
+      "name": "方案名称",
+      "delete": "删除方案",
+      "deleteConfirm": "删除方案「{{name}}」？",
+      "cancel": "取消",
       "appMode": "抓取的应用",
-      "appModeHint": "按发起连接的程序决定是否抓取经 TUN 的连接。不抓的连接照常经虚拟网卡原样转发，不解密、不记录；设置了不在本机的上游代理时，同样经它连出。改动立即生效，只影响此后的新连接",
+      "appModeHint": "手机等经代理端口接入的其他设备识别不出应用，只按主机白名单判定",
       "appModes": {
         "all": "全部应用",
         "include": "只抓名单里的应用",
         "exclude": "名单里的应用除外"
       },
-      "apps": {
-        "include": "只抓这些应用",
-        "exclude": "不抓这些应用"
-      },
-      "appsHint": "点「添加应用」从正在联网的程序或已安装的应用里勾选，也可以选择程序文件。macOS 上选中 App 即包括它的全部辅助进程。识别不了所属程序的连接（如其它用户运行的程序）按不在名单里处理",
-      "appsHintLinux": "点「添加应用」从正在联网的程序里勾选，也可以选择程序文件。识别不了所属程序的连接（如其它用户运行的程序）按不在名单里处理",
-      "appsEditHint": "每行一个程序名或完整路径。程序名与会话列表里的进程名一致，不区分大小写，Windows 上可以省略 .exe，macOS 上填 App 的名字（带不带 .app 都行）即包括它的全部辅助进程；路径可以是程序文件，也可以是程序所在的目录",
+      "appsHint": "识别不出应用的连接（如其他用户运行的程序）按不在名单里处理",
+      "appsHintMac": "选中 App 即包括它的全部辅助进程。识别不出应用的连接（如其他用户运行的程序）按不在名单里处理",
+      "appsEditHint": "每行一个程序名或完整路径。程序名即会话列表里的进程名，不区分大小写，Windows 上可省略 .exe，macOS 上填 App 名（带不带 .app 都行）；路径可以是程序文件或它所在的目录",
       "appsPlaceholder": {
         "windows": "chrome\nCode.exe\nC:\\Program Files\\Postman",
         "mac": "Google Chrome\ncurl\n/Applications/Postman.app",
@@ -1295,18 +1316,21 @@
       "running": "运行中",
       "notRunning": "未运行",
       "appsEmpty": {
-        "include": "名单是空的：经 TUN 的应用现在都不抓。点「添加应用」从正在联网的程序里选。",
-        "exclude": "名单是空的：经 TUN 的应用全部照常抓取。"
+        "include": "名单是空的，现在不抓任何应用",
+        "exclude": "名单是空的，所有应用照常抓取"
+      },
+      "appsErrors": {
+        "relative": "「{{value}}」不是完整路径：填程序名，或从根目录（/）写起的完整路径，未保存",
+        "relativeWindows": "「{{value}}」不是完整路径：填程序名，或从盘符写起的完整路径（如 C:\\Program Files\\…），未保存",
+        "foreign": "「{{value}}」是 Windows 的路径写法，本机用不了，未保存",
+        "invalid": "「{{value}}」不是有效的程序名或路径，未保存",
+        "tooMany": "最多 {{max}} 项，未保存"
       },
       "picker": {
         "title": "添加应用",
         "tabs": {
           "network": "正在联网",
           "installed": "已安装"
-        },
-        "hint": {
-          "network": "此刻有网络连接的程序，勾选后加入名单。",
-          "installed": "本机安装的应用，勾选后加入名单。有些应用由别的进程联网，选了也可能抓不到，这时改从「正在联网」里选。"
         },
         "search": "搜索程序",
         "refresh": "刷新列表",
@@ -1324,15 +1348,18 @@
         },
         "listed": "已在名单里",
         "cancel": "取消",
-        "add": "加入名单（{{count}}）"
+        "add": "加入名单（{{count}}）",
+        "installedHint": "有些应用由别的进程联网，选了也可能抓不到，这时改从「正在联网」里选"
       },
-      "appsErrors": {
-        "relative": "「{{value}}」不是完整路径：填程序名，或从根目录（/）写起的完整路径，未保存",
-        "relativeWindows": "「{{value}}」不是完整路径：填程序名，或从盘符写起的完整路径（如 C:\\Program Files\\…），未保存",
-        "foreign": "「{{value}}」是 Windows 的路径写法，本机用不了，未保存",
-        "invalid": "「{{value}}」不是有效的程序名或路径，未保存",
-        "tooMany": "最多 {{max}} 项，未保存"
-      },
+      "hosts": "主机白名单",
+      "hostsHint": "*.example.com 同时匹配裸域与子域；留空不限主机。设了白名单时系统代理改用 PAC，不读 PAC 的程序会抓不到",
+      "hostsPlaceholder": "example.com\n*.example.org\n10.0.0.1",
+      "saveFailed": "未保存：{{error}}",
+      "deleteConfirmActive": "删除方案「{{name}}」？它是当前方案，删除后回到「全部」。",
+      "appList": "应用名单"
+    },
+    "tun": {
+      "note": "在「代理」菜单中开启；没有管理员权限时，开启需要授权。开启期间全机 TCP 流量经虚拟网卡进入 Sniffy，ping 外网不通（暂不支持 ICMP）。",
       "ipv6": "接管 IPv6",
       "ipv6Hint": "有 IPv6 默认路由时一并接管 IPv6 流量，下次开启时生效",
       "blockQuic": "拦截 QUIC",
@@ -1658,21 +1685,24 @@
       },
       "select": "选择",
       "selectAll": "全选",
-      "tunApp": {
-        "title": "TUN 模式",
+      "captureApp": {
+        "title": "抓取范围",
         "capture": "只抓这个应用",
         "skip": "不抓这个应用",
+        "created": "已新建方案「{{profile}}」并切换过去",
         "captured": "已设为只抓「{{app}}」",
+        "added": "已把「{{app}}」加入只抓的名单",
+        "unexcluded": "已恢复抓取「{{app}}」",
         "skipped": "已设为不抓「{{app}}」",
         "removed": "已不再抓「{{app}}」",
-        "onlyList": "经 TUN 的连接现在只抓：{{list}}。其余应用照常联网，但不解密、不记录。",
-        "exceptList": "经 TUN 的连接现在不抓：{{list}}，其余照常抓取。",
-        "nothing": "名单空了：经 TUN 的应用现在都不抓，照常联网。",
+        "onlyList": "方案「{{profile}}」现在只抓：{{list}}。其余应用照常联网，但不解密、不记录。",
+        "exceptList": "方案「{{profile}}」现在不抓：{{list}}，其余照常抓取。",
+        "exceptNone": "方案「{{profile}}」现在不排除任何应用，全部照常抓取。",
+        "nothing": "方案「{{profile}}」的名单空了：所有应用现在都不抓，照常联网。",
         "more": "{{list}} 等 {{count}} 个应用",
         "separator": "、",
-        "whenOn": "开启 TUN 模式后生效。",
-        "where": "可以在「设置 → 代理与网络 → TUN 模式」里调整。",
-        "failed": "没能修改应用名单"
+        "where": "可以在工具栏的「抓取范围」里调整。",
+        "failed": "没能修改抓取范围"
       }
     },
     "filter": {
@@ -2096,6 +2126,7 @@
         "delete_rule": "删除重写规则",
         "save_plugin": "安装或修改 JS 插件，新插件默认不启用",
         "delete_plugin": "删除插件",
+        "set_capture_profile": "切换抓取范围方案",
         "send_request": "发出请求，或以会话为蓝本重发"
       }
     },

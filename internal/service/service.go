@@ -53,8 +53,8 @@ type Service struct {
 	// applyDecryptScope 由装配层注入,把 HTTPS 解密范围下发给引擎。为 nil 时静默跳过。
 	applyDecryptScope     func(enabled bool, mode string, allow, deny []string) error
 	applyTLSInsecureHosts func([]string) error
-	// applyTunApps 由装配层注入,把经虚拟网卡的连接按所属应用的抓取范围下发给引擎。
-	applyTunApps func(mode string, apps []string)
+	// applyCaptureScope 由装配层注入,把当前的抓取范围方案下发给引擎。
+	applyCaptureScope func(CaptureProfile)
 	// mcp 让设置页改的 MCP 开关与档位即时生效，回调由装配层注入。
 	mcp mcpRuntime
 	// apps 由装配层注入,列出可加入应用名单的程序与图标。为 nil 时列不出联网的程序。
@@ -624,9 +624,6 @@ func (s *Service) updateConfigLocked(patch map[string]any) AppConfig {
 	s.applyScope(c)
 	if s.applyTLSInsecureHosts != nil && !slices.Equal(previous.TLSInsecureHosts, c.TLSInsecureHosts) {
 		_ = s.applyTLSInsecureHosts(slices.Clone(c.TLSInsecureHosts))
-	}
-	if s.applyTunApps != nil && (previous.TunAppMode != c.TunAppMode || !slices.Equal(previous.tunScopeApps(), c.tunScopeApps())) {
-		s.applyTunApps(c.TunAppMode, slices.Clone(c.tunScopeApps()))
 	}
 	// 前端每次推送都带 systemProxy,故以「值变化」为准,避免无关配置变更反复执行外部命令;
 	// 接管失败留下残留时,关闭请求即使值未变也要再清理一次。
