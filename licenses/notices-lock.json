@@ -2,7 +2,7 @@
   "inputs": {
     "go.mod": "cb0bbc08f2df059588da1cbfcda2af8fd0b2af5ef5df9844fa2609fdcee45566",
     "web/package-lock.json": "bc20a6951b71bda4d4c7947887cf53b9548e8ee59eafc813c6bab11fd0f0ab29",
-    "site/package-lock.json": "fc4d9cf960a9fffc4945e2465023f1c6043c0594bd6cdb3d8672923b42b31ff1",
+    "site/package-lock.json": "936f75f5726de59e4d8c7a1546c3f68e4a5dc245b2579a9e2f079665b320979f",
     "licenses/components.json": "ee1cc7667bb4beb06f230231f59605101f579dd6d89aa8b260b89030e4709ca8",
     "licenses/upstream.json": "4fa5639e19610ee310ec0d55de2bbb21a4f0de60f34c28fb6dfb65bc54559134",
     "LICENSE": "9dc615a92b71d6f404adb1db60412f4f2d036e6a3965bc32f5fd06b280067559",

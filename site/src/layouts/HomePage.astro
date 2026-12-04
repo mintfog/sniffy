@@ -6,6 +6,7 @@ import FeatureSection from "../components/FeatureSection.astro";
 import DemoShowcaseSection from "../components/DemoShowcaseSection.astro";
 import PluginSection from "../components/PluginSection.astro";
 import EditionSection from "../components/EditionSection.astro";
+import FaqSection from "../components/FaqSection.astro";
 import OpenSourceSection from "../components/OpenSourceSection.astro";
 import { siteCopy, type Lang } from "../i18n/ui";
 
@@ -22,5 +23,6 @@ const { lang } = Astro.props;
   <DemoShowcaseSection lang={lang} />
   <PluginSection lang={lang} />
   <EditionSection lang={lang} />
+  <FaqSection lang={lang} />
   <OpenSourceSection lang={lang} />
 </SiteLayout>

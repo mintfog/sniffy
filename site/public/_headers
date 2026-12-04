@@ -7,3 +7,20 @@
 /release.json
   Cache-Control: public, max-age=300
   Access-Control-Allow-Origin: *
+
+# 文档的 Markdown 版本供 AI 工具读取，规范地址仍是对应的 HTML 页面：/docs/rules.md 对应 /docs/rules/。
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://gosniffy.com/:splat/>; rel="canonical"
+  Access-Control-Allow-Origin: *
+
+# llms.txt 是给 AI 工具直接读取的纯文本，不该作为网页出现在搜索结果里。
+/llms*
+  Content-Type: text/plain; charset=utf-8
+  X-Robots-Tag: noindex
+  Access-Control-Allow-Origin: *
+
+/en/llms*
+  Content-Type: text/plain; charset=utf-8
+  X-Robots-Tag: noindex
+  Access-Control-Allow-Origin: *

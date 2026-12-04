@@ -11,7 +11,9 @@ import {
   type DownloadCopy,
   type Lang,
 } from "../i18n/ui";
-import { ogImage, softwareJsonLd } from "../lib/seo";
+import { faqEntries } from "../data/faq";
+import { release } from "../data/release";
+import { ogImage, sitePageJsonLd } from "../lib/seo";
 
 interface Props {
   lang: Lang;
@@ -22,6 +24,15 @@ interface Props {
 const { lang, path, meta } = Astro.props;
 const canonical = new URL(localePath(lang, path), Astro.site);
 const image = ogImage(lang, Astro.site!);
+const jsonLd = sitePageJsonLd({
+  lang,
+  site: Astro.site!,
+  url: canonical.href,
+  title: meta.title,
+  description: meta.description,
+  release,
+  faq: path === "/" ? faqEntries(lang) : undefined,
+});
 ---
 
 <!doctype html>
@@ -64,11 +75,7 @@ const image = ogImage(lang, Astro.site!);
     <link rel="icon" type="image/png" href="/sniffy-mark.png" />
     <link rel="apple-touch-icon" href="/sniffy-mark.png" />
     <title>{meta.title}</title>
-    <script
-      type="application/ld+json"
-      is:inline
-      set:html={softwareJsonLd(lang, Astro.site!)}
-    />
+    <script type="application/ld+json" is:inline set:html={jsonLd} />
   </head>
   <body>
     <a class="skip-link" href="#main">

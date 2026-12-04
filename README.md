@@ -126,6 +126,7 @@ function onRequest(flow) {
 - 需要用脚本按业务条件处理流量时，见[插件开发文档](https://gosniffy.com/docs/plugins/)中关于钩子限制、文本与二进制载荷、编码转换、哈希签名和本地存储的说明。
 - 测试环境使用自签名证书或内部 CA 时，可在[出站 TLS 证书校验](https://gosniffy.com/docs/https/#出站方向的证书校验)查看源站证书的信任配置。
 - 在服务器上运行 Sniffy 时，[Headless 部署](https://gosniffy.com/docs/headless/)与[管理 API](https://gosniffy.com/docs/api/)介绍了启动方式、认证、远程访问和接口用法。
+- 想让 Claude Code、Cursor 等 AI 工具读懂 Sniffy 时，可以把 [llms.txt](https://gosniffy.com/llms.txt) 或合并版 [llms-full.txt](https://gosniffy.com/llms-full.txt) 交给它，用法见[在 AI 工具中使用文档](https://gosniffy.com/docs/llms/)。
 
 ## Headless 模式
 

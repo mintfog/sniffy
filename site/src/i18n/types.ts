@@ -48,6 +48,18 @@ export type FeatureKey =
 
 export type DemoKey = "sse" | "breakpoint" | "mock";
 
+export type FaqKey =
+  | "what"
+  | "free"
+  | "platforms"
+  | "https"
+  | "mobile"
+  | "streaming"
+  | "compare"
+  | "headless"
+  | "mcp"
+  | "privacy";
+
 export interface HomeCopy {
   meta: {
     title: string;
@@ -55,6 +67,8 @@ export interface HomeCopy {
     ogTitle: string;
     ogDescription: string;
     ogImageAlt: string;
+    /** 结构化数据里 SoftwareApplication.screenshot 的说明文字。 */
+    screenshotAlt: string;
   };
   a11y: {
     skipLink: string;
@@ -199,6 +213,12 @@ export interface HomeCopy {
     commandCopied: string;
     commandCopyFailed: string;
   };
+  faq: {
+    title: string;
+    description: string;
+    /** link 是延伸阅读的链接文字，目标地址见 data/faq.ts。 */
+    items: Record<FaqKey, { question: string; answer: string; link?: string }>;
+  };
   oss: {
     title: string;
     description: string;
@@ -228,6 +248,7 @@ export interface HomeCopy {
       rules: string;
       plugins: string;
       api: string;
+      aiDocs: string;
       github: string;
       issues: string;
       license: string;
@@ -239,7 +260,7 @@ export interface HomeCopy {
 }
 
 export interface DownloadCopy {
-  meta: Omit<HomeCopy["meta"], "ogImageAlt">;
+  meta: Omit<HomeCopy["meta"], "ogImageAlt" | "screenshotAlt">;
   loading: string;
   title: Paragraph;
   description: Paragraph;
@@ -357,8 +378,26 @@ export interface WorkbenchCopy {
   };
 }
 
+/** llms.txt 与文档 Markdown 版本里的说明文字，{url} 等占位符由生成时替换。 */
+export interface LlmsCopy {
+  facts: {
+    website: string;
+    docs: string;
+    download: string;
+    source: string;
+    release: string;
+    releaseNotes: string;
+    fullText: string;
+    otherLanguage: string;
+  };
+  markdownNote: string;
+  pageSource: string;
+  lastUpdated: string;
+}
+
 export interface SiteCopy {
   home: HomeCopy;
   download: DownloadCopy;
   workbench: WorkbenchCopy;
+  llms: LlmsCopy;
 }

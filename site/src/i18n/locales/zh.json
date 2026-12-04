@@ -5,7 +5,8 @@
       "description": "开源跨平台抓包工具，可以查看 HTTP/HTTPS、WebSocket、gRPC 和 SSE，支持改包规则、断点拦截和 JavaScript 插件。",
       "ogTitle": "Sniffy — 开源跨平台抓包调试工具",
       "ogDescription": "可以查看 HTTP/HTTPS、WebSocket、gRPC 和 SSE，支持改包、断点与 JS 插件，Apache 2.0 开源。",
-      "ogImageAlt": "Sniffy — 开源跨平台的网络抓包与调试工具，展示工作台请求列表与 JSON 响应详情"
+      "ogImageAlt": "Sniffy — 开源跨平台的网络抓包与调试工具，展示工作台请求列表与 JSON 响应详情",
+      "screenshotAlt": "Sniffy 工作台中的 HTTPS 流量列表、请求头和 JSON 响应体"
     },
     "a11y": {
       "skipLink": "跳转到正文",
@@ -212,6 +213,61 @@
       "commandCopied": "已复制",
       "commandCopyFailed": "请选中命令后手动复制"
     },
+    "faq": {
+      "title": "常见问题",
+      "description": "第一次用 Sniffy 时最常问到的几件事。",
+      "items": {
+        "what": {
+          "question": "Sniffy 是什么？",
+          "answer": "Sniffy 是一款开源、跨平台的网络抓包与调试工具，以本机代理的方式工作，支持 macOS、Windows 和 Linux。它可以记录并解密 HTTP / HTTPS 请求，查看 WebSocket、gRPC 和 SSE 消息，还能用重写规则、断点和 JavaScript 插件实时修改请求与响应。",
+          "link": "浏览使用文档"
+        },
+        "free": {
+          "question": "Sniffy 收费吗？",
+          "answer": "不收费。Sniffy 以 Apache 2.0 协议开源，源码托管在 GitHub，个人和商业项目都可以免费使用，也不需要注册账号。",
+          "link": "查看 GitHub 仓库"
+        },
+        "platforms": {
+          "question": "Sniffy 支持哪些系统和协议？",
+          "answer": "桌面版支持 macOS（Apple 芯片与 Intel）、Windows 10/11（x64）和 Linux（x64），提供安装包与免安装版；无界面版提供 Linux、macOS、Windows 的 x64 与 ARM64 可执行文件。协议方面支持 HTTP/1.1、HTTP/2、HTTPS、WebSocket、gRPC、SSE 和 SOCKS5，会话可以导入、导出为 HAR 文件。",
+          "link": "下载 Sniffy"
+        },
+        "https": {
+          "question": "怎样用 Sniffy 抓取 HTTPS 流量？",
+          "answer": "Sniffy 以中间人（MITM）代理的方式解密 HTTPS：首次启动时会在本机生成一张根证书，在需要调试的设备上安装并信任它即可。解密范围可以用白名单或黑名单限定，银行、支付等敏感域名以及使用证书固定的应用可以直接放行，不做解密。",
+          "link": "HTTPS 解密与根证书"
+        },
+        "mobile": {
+          "question": "Sniffy 能抓 iPhone 和 Android 手机上的包吗？",
+          "answer": "可以。让手机和电脑连到同一个局域网，把手机 Wi-Fi 的 HTTP 代理设为电脑的内网地址和 8080 端口，再按 Sniffy 里的引导安装根证书。Android 7 及以上系统中，很多应用默认不信任用户安装的证书，这类应用的 HTTPS 内容可能无法解密。",
+          "link": "移动设备抓包指南"
+        },
+        "streaming": {
+          "question": "Sniffy 能查看大模型接口的 SSE 流式输出吗？",
+          "answer": "可以。SSE、gRPC 和分块传输的流式响应会按消息逐条记录，每条消息一到达就显示在详情面板里，适合调试 /v1/chat/completions 这类大模型聊天接口的流式输出；JavaScript 插件还可以逐条改写这些消息。",
+          "link": "流式会话说明"
+        },
+        "compare": {
+          "question": "Sniffy 和 Charles、Fiddler、mitmproxy 有什么区别？",
+          "answer": "它们都是通过代理查看和修改 HTTP(S) 流量的调试工具。Sniffy 的特点是：以 Apache 2.0 协议完全开源；桌面版在 macOS、Windows、Linux 上是同一套界面；规则覆盖不了的逻辑可以直接写 JavaScript 插件，保存即生效；同一套抓包引擎还提供无界面版，可以部署在服务器或 CI 中，通过 REST API 控制；内置 MCP，能让 AI 助手直接读取抓到的流量。"
+        },
+        "headless": {
+          "question": "Sniffy 可以在服务器或 CI 里运行吗？",
+          "answer": "可以。Sniffy 无界面版是单文件命令行程序，启动后代理监听 8080 端口，管理 API 监听本机 8888 端口。你可以通过 REST 接口查询会话、修改规则和插件，用 WebSocket 订阅实时流量事件。管理 API 默认要求 Bearer token 认证，对外监听时默认要求配置 HTTPS。",
+          "link": "无界面版部署文档"
+        },
+        "mcp": {
+          "question": "能让 Claude Code、Cursor 等 AI 助手使用 Sniffy 吗？",
+          "answer": "可以。Sniffy 内置 MCP 服务，开启后 Claude Code、Cursor、VS Code 等 AI 助手可以搜索和阅读抓到的会话、汇总失败的请求、对比两次请求的差异；你另外开放权限后，它还能新建规则与 Mock、编写插件，或经 Sniffy 发出请求。MCP 默认关闭，Cookie、Authorization 等凭据默认脱敏。",
+          "link": "MCP 接入说明"
+        },
+        "privacy": {
+          "question": "Sniffy 会上传抓到的数据吗？",
+          "answer": "不会。Sniffy 抓到的流量只保存在你自己的电脑上：会话保存在内存中，较大的响应体缓存在本机的缓存目录，根证书私钥也只存放在本机。",
+          "link": "配置与数据目录"
+        }
+      }
+    },
     "oss": {
       "title": "Apache 2.0 开源",
       "description": "代码全在 GitHub，抓包数据也都留在本地。准备上手可以直接下载客户端，觉得顺手的话点个 Star，有建议或插件也欢迎来交流。",
@@ -241,6 +297,7 @@
         "rules": "重写规则",
         "plugins": "JavaScript 插件",
         "api": "管理 API",
+        "aiDocs": "AI 可读文档",
         "github": "GitHub 仓库",
         "issues": "Issues",
         "license": "Apache 2.0 许可证",
@@ -409,5 +466,20 @@
     "binaryFormat": "独立二进制",
     "appImageUnavailable": "尚未发布",
     "recommended": "推荐"
+  },
+  "llms": {
+    "facts": {
+      "website": "官网：{url}",
+      "docs": "文档首页：{url}",
+      "download": "下载：{url}",
+      "source": "源码：{url}（Apache License 2.0）",
+      "release": "最新版本：{version}（{date} 发布）",
+      "releaseNotes": "更新说明：{url}",
+      "fullText": "全部文档合并版：{url}",
+      "otherLanguage": "英文版（English）：{url}"
+    },
+    "markdownNote": "下面的链接都指向文档的 Markdown 版本；任意文档页把地址末尾的 / 换成 .md 也能取得。",
+    "pageSource": "来源：{url}",
+    "lastUpdated": "最近更新：{date}"
   }
 }

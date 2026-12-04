@@ -1,5 +1,27 @@
 import { defineConfig } from "astro/config";
+import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
+import { sidebar } from "./src/data/sidebar.ts";
+import { newestCommitDates } from "./src/lib/git-history.ts";
+
+const docsDir = "src/content/docs";
+
+const locales = {
+  root: { label: "简体中文", lang: "zh-CN" },
+  en: { label: "English", lang: "en" },
+};
+
+/** 文档页地址与内容文件一一对应：/en/docs/api/ 对应 en/docs/api.mdx 或 en/docs/api/index.mdx。 */
+function docLastModified(url) {
+  const slug = new URL(url).pathname.replace(/^\/|\/$/g, "");
+  const dates = newestCommitDates(docsDir);
+  for (const name of [slug, `${slug}/index`]) {
+    for (const ext of [".md", ".mdx"]) {
+      const date = dates.get(`${docsDir}/${name}${ext}`);
+      if (date) return date;
+    }
+  }
+}
 
 export default defineConfig({
   site: "https://gosniffy.com",
@@ -7,13 +29,10 @@ export default defineConfig({
   scopedStyleStrategy: "where",
   integrations: [
     starlight({
-      title: { "zh-CN": "sniffy", en: "sniffy" },
+      title: "Sniffy",
       favicon: "/sniffy-mark.png",
       defaultLocale: "root",
-      locales: {
-        root: { label: "简体中文", lang: "zh-CN" },
-        en: { label: "English", lang: "en" },
-      },
+      locales,
       social: [
         {
           icon: "github",
@@ -22,202 +41,25 @@ export default defineConfig({
         },
       ],
       customCss: ["./src/styles/docs.css"],
-      components: { SiteTitle: "./src/components/docs/SiteTitle.astro" },
+      components: {
+        SiteTitle: "./src/components/docs/SiteTitle.astro",
+        PageTitle: "./src/components/docs/PageTitle.astro",
+      },
       routeMiddleware: "./src/route-middleware.ts",
-      sidebar: [
-        {
-          label: "文档首页",
-          slug: "docs",
-          translations: { en: "Documentation" },
-        },
-        {
-          label: "开始使用",
-          translations: { en: "Getting started" },
-          items: [
-            {
-              label: "安装",
-              slug: "docs/install",
-              translations: { en: "Installation" },
-            },
-            {
-              label: "桌面版快速开始",
-              slug: "docs/desktop",
-              translations: { en: "Desktop quick start" },
-            },
-            {
-              label: "HTTPS 解密与根证书",
-              slug: "docs/https",
-              translations: { en: "HTTPS and the root certificate" },
-            },
-          ],
-        },
-        {
-          label: "抓包",
-          translations: { en: "Capturing traffic" },
-          items: [
-            {
-              label: "接入流量",
-              slug: "docs/capture",
-              translations: { en: "Routing traffic" },
-            },
-            {
-              label: "移动设备与远程客户端",
-              slug: "docs/mobile",
-              translations: { en: "Phones and remote clients" },
-            },
-            {
-              label: "工作台导览",
-              slug: "docs/workbench",
-              translations: { en: "The workbench" },
-            },
-          ],
-        },
-        {
-          label: "改写与调试",
-          translations: { en: "Editing and debugging" },
-          items: [
-            {
-              label: "请求构造器",
-              slug: "docs/compose",
-              translations: { en: "Request composer" },
-            },
-            {
-              label: "重写规则",
-              slug: "docs/rules",
-              translations: { en: "Rewrite rules" },
-            },
-            {
-              label: "断点",
-              slug: "docs/breakpoints",
-              translations: { en: "Breakpoints" },
-            },
-            {
-              label: "JavaScript 插件",
-              slug: "docs/plugins",
-              translations: { en: "JavaScript plugins" },
-            },
-          ],
-        },
-        {
-          label: "集成",
-          translations: { en: "Integrations" },
-          items: [
-            {
-              label: "MCP",
-              slug: "docs/mcp",
-              translations: { en: "MCP" },
-            },
-          ],
-        },
-        {
-          label: "部署",
-          translations: { en: "Deployment" },
-          items: [
-            {
-              label: "无界面版",
-              slug: "docs/headless",
-              translations: { en: "Headless service" },
-            },
-          ],
-        },
-        {
-          label: "管理 API",
-          translations: { en: "Management API" },
-          items: [
-            {
-              label: "概览",
-              slug: "docs/api",
-              translations: { en: "Overview" },
-            },
-            {
-              label: "认证与安全",
-              slug: "docs/api/auth",
-              translations: { en: "Authentication and security" },
-            },
-            {
-              label: "约定与错误",
-              slug: "docs/api/conventions",
-              translations: { en: "Conventions and errors" },
-            },
-            {
-              label: "状态、统计与录制",
-              slug: "docs/api/status",
-              translations: { en: "Status, statistics, recording" },
-            },
-            {
-              label: "配置",
-              slug: "docs/api/config",
-              translations: { en: "Configuration" },
-            },
-            {
-              label: "会话",
-              slug: "docs/api/sessions",
-              translations: { en: "Sessions" },
-            },
-            {
-              label: "WebSocket 与流式会话",
-              slug: "docs/api/streams",
-              translations: { en: "WebSocket and streaming sessions" },
-            },
-            {
-              label: "请求构造器",
-              slug: "docs/api/compose",
-              translations: { en: "Request composer" },
-            },
-            {
-              label: "重写规则",
-              slug: "docs/api/rules",
-              translations: { en: "Rewrite rules" },
-            },
-            {
-              label: "断点",
-              slug: "docs/api/breakpoints",
-              translations: { en: "Breakpoints" },
-            },
-            {
-              label: "插件",
-              slug: "docs/api/plugins",
-              translations: { en: "Plugins" },
-            },
-            {
-              label: "证书",
-              slug: "docs/api/certificates",
-              translations: { en: "Certificates" },
-            },
-            {
-              label: "导出",
-              slug: "docs/api/export",
-              translations: { en: "Export" },
-            },
-            {
-              label: "实时事件",
-              slug: "docs/api/events",
-              translations: { en: "Live events" },
-            },
-          ],
-        },
-        {
-          label: "参考",
-          translations: { en: "Reference" },
-          items: [
-            {
-              label: "配置参考",
-              slug: "docs/configuration",
-              translations: { en: "Configuration reference" },
-            },
-            {
-              label: "疑难排查",
-              slug: "docs/troubleshooting",
-              translations: { en: "Troubleshooting" },
-            },
-            {
-              label: "第三方依赖与许可证",
-              slug: "docs/third-party",
-              translations: { en: "Third-party licenses" },
-            },
-          ],
-        },
-      ],
+      sidebar,
+    }),
+    // Starlight 发现这里已接入 sitemap 时会跳过自带的那份，i18n 需与上面的 locales 保持一致。
+    sitemap({
+      i18n: {
+        defaultLocale: "root",
+        locales: Object.fromEntries(
+          Object.entries(locales).map(([key, { lang }]) => [key, lang]),
+        ),
+      },
+      serialize(item) {
+        const date = docLastModified(item.url);
+        return date ? { ...item, lastmod: date.toISOString() } : item;
+      },
     }),
   ],
 });

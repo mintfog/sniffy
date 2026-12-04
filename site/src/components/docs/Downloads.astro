@@ -1,13 +1,12 @@
 ---
 import { release } from "../../data/release";
 import { siteCopy } from "../../i18n/ui";
+import { formatAssetLabel, formatSize, pageRelease } from "../../lib/downloads";
 import {
-  desktopAssets,
-  formatAssetLabel,
-  formatSize,
-  isAppImage,
-  pageRelease,
-} from "../../lib/downloads";
+  downloadTableLabels,
+  editionAssets,
+  osNames,
+} from "../../lib/download-table";
 
 interface Props {
   /** desktop 列安装包与 AppImage，headless 列免安装可执行文件。 */
@@ -17,30 +16,9 @@ interface Props {
 const { edition } = Astro.props;
 
 const zh = !Astro.currentLocale || Astro.currentLocale.startsWith("zh");
-const t = zh
-  ? { os: "系统", arch: "架构", file: "文件", size: "大小", version: "版本" }
-  : {
-      os: "Platform",
-      arch: "Architecture",
-      file: "File",
-      size: "Size",
-      version: "Version",
-    };
-
-const osNames: Record<string, string> = {
-  darwin: "macOS",
-  windows: "Windows",
-  linux: "Linux",
-};
-
+const t = downloadTableLabels(zh);
 const archNames = siteCopy[zh ? "zh" : "en"].download.archNames;
-
-const assets =
-  edition === "desktop"
-    ? desktopAssets(release).filter(
-        (asset) => asset.kind === "installer" || isAppImage(asset),
-      )
-    : release.assets.filter((asset) => asset.edition === "headless");
+const assets = editionAssets(release, edition);
 ---
 
 <div

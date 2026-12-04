@@ -126,6 +126,7 @@ Hooks run on requests, responses, WebSocket messages, and streaming messages. Th
 - **[Plugin documentation](https://gosniffy.com/en/docs/plugins/)**: Runtime limits, text and binary payloads, and helper APIs.
 - **[Outbound TLS verification](https://gosniffy.com/en/docs/https/#outbound-certificate-verification)**: How Sniffy verifies upstream certificates and how to configure trust for internal test servers.
 - **[Headless deployment](https://gosniffy.com/en/docs/headless/) and [Management API](https://gosniffy.com/en/docs/api/)**: Startup, authentication, remote access, and API reference.
+- **[Docs for AI tools](https://gosniffy.com/en/docs/llms/)**: Give Claude Code, Cursor, and other AI tools [llms.txt](https://gosniffy.com/en/llms.txt) or the full-text [llms-full.txt](https://gosniffy.com/en/llms-full.txt), or copy any page as Markdown.
 
 ## Headless mode
 

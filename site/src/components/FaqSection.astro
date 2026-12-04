@@ -1,0 +1,147 @@
+---
+import Icon from "./Icon.astro";
+import { faqEntries } from "../data/faq";
+import { siteCopy, type Lang } from "../i18n/ui";
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = siteCopy[lang].home.faq;
+const entries = faqEntries(lang);
+---
+
+<section id="faq" class="faq-band frame-section" aria-labelledby="faq-title">
+  <div class="frame-inner section-pad">
+    <div class="faq-layout">
+      <div class="faq-head">
+        <h2 id="faq-title">{copy.title}</h2>
+        <p>{copy.description}</p>
+      </div>
+
+      <div class="faq-list">
+        {entries.map((entry, index) => {
+          const external = entry.link && !entry.link.href.startsWith("/");
+          return (
+            <details class="faq-item" open={index === 0}>
+              <summary>
+                <h3>{entry.question}</h3>
+                <Icon name="caret" size={18} />
+              </summary>
+              <div class="faq-answer">
+                <p>{entry.answer}</p>
+                {entry.link && (
+                  <a
+                    class="text-link"
+                    href={entry.link.href}
+                    target={external ? "_blank" : undefined}
+                    rel={external ? "noopener noreferrer" : undefined}
+                  >
+                    {entry.link.label}
+                    <Icon name={external ? "arrowUpRight" : "arrow"} size={14} />
+                  </a>
+                )}
+              </div>
+            </details>
+          );
+        })}
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .faq-band {
+    background: var(--bg);
+  }
+  .faq-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.62fr);
+    gap: 56px;
+    align-items: start;
+  }
+  .faq-head {
+    position: sticky;
+    top: 96px;
+  }
+  .faq-head p {
+    margin-top: 10px;
+    font-size: 15.5px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+
+  .faq-list {
+    border-top: 1px solid var(--line);
+  }
+  .faq-item {
+    border-bottom: 1px solid var(--line);
+  }
+  .faq-item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 18px 2px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .faq-item summary::-webkit-details-marker {
+    display: none;
+  }
+  .faq-item h3 {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.5;
+    transition: color 150ms ease;
+  }
+  .faq-item summary:hover h3 {
+    color: var(--accent);
+  }
+  .faq-item summary :global(svg) {
+    color: var(--faint);
+    transition:
+      transform 180ms ease,
+      color 150ms ease;
+  }
+  .faq-item[open] summary :global(svg) {
+    transform: rotate(180deg);
+    color: var(--accent);
+  }
+  .faq-answer {
+    padding: 0 2px 22px;
+  }
+  .faq-answer p {
+    max-width: 68ch;
+    font-size: 14.5px;
+    line-height: 1.78;
+    color: var(--muted);
+  }
+  .faq-answer .text-link {
+    margin-top: 12px;
+    font-size: 13px;
+  }
+
+  @media (max-width: 920px) {
+    .faq-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 24px;
+    }
+    .faq-head {
+      position: static;
+      max-width: 640px;
+    }
+  }
+  @media (max-width: 600px) {
+    .faq-head p {
+      font-size: 14.5px;
+    }
+    .faq-item summary {
+      padding-block: 16px;
+    }
+    .faq-item h3 {
+      font-size: 15px;
+    }
+  }
+</style>

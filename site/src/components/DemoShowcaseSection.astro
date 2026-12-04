@@ -112,15 +112,25 @@ const firstCopy = copy.items[first.id];
           ></canvas>
           <img
             class="stage-media"
-            src={`${mediaBase}/${first.file}`}
             alt={firstCopy.alt}
             width="1152"
             height="720"
             crossorigin="anonymous"
-            loading="lazy"
             decoding="async"
+            hidden
             data-stage-image
           />
+          <noscript>
+            <img
+              class="stage-media"
+              src={`${mediaBase}/${first.file}`}
+              alt={firstCopy.alt}
+              width="1152"
+              height="720"
+              loading="lazy"
+              decoding="async"
+            />
+          </noscript>
         </div>
 
         <div class="stage-footer">
@@ -311,9 +321,18 @@ const firstCopy = copy.items[first.id];
       }
     };
     reducedMotion.addEventListener("change", syncReducedMotion);
-    if (reducedMotion.matches) {
-      void showSource(activeSrc, false);
-    }
+
+    // 演示区离首屏不到浏览器原生懒加载的预取距离（Chrome 为 1250～2500px），loading="lazy" 会在打开首页时就下载 GIF，
+    // 所以 img 不带 src，由这里在演示区接近视口时加载；点过标签说明已经加载，不再重复。
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        if (loadToken === 0) void showSource(activeSrc, false);
+      },
+      { rootMargin: "200px 0px" },
+    );
+    observer.observe(panel);
   }
 </script>
 

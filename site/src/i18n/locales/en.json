@@ -5,7 +5,8 @@
       "description": "Open-source network proxy for HTTP/HTTPS, WebSocket, gRPC, and SSE traffic with rewrite rules, breakpoints, and JavaScript plugins.",
       "ogTitle": "Sniffy — Open-source cross-platform proxy & debugger",
       "ogDescription": "Inspect HTTP/HTTPS, WebSocket, gRPC, and SSE traffic with rules, breakpoints, and JS plugins. Apache 2.0.",
-      "ogImageAlt": "Sniffy — Open-source proxy & traffic debugger, showing the workbench request list and JSON details"
+      "ogImageAlt": "Sniffy — Open-source proxy & traffic debugger, showing the workbench request list and JSON details",
+      "screenshotAlt": "The Sniffy workbench showing captured HTTPS traffic, request headers, and a JSON response"
     },
     "a11y": {
       "skipLink": "Skip to content",
@@ -217,6 +218,61 @@
       "commandCopied": "Copied",
       "commandCopyFailed": "Select the command and copy it manually"
     },
+    "faq": {
+      "title": "Frequently asked questions",
+      "description": "Quick answers to what people ask most when they first try Sniffy.",
+      "items": {
+        "what": {
+          "question": "What is Sniffy?",
+          "answer": "Sniffy is an open-source, cross-platform tool for capturing and debugging network traffic. It runs as a local proxy on macOS, Windows, and Linux, records and decrypts HTTP and HTTPS requests, shows WebSocket, gRPC, and SSE messages, and lets you modify requests and responses on the fly with rewrite rules, breakpoints, and JavaScript plugins.",
+          "link": "Read the docs"
+        },
+        "free": {
+          "question": "Is Sniffy free?",
+          "answer": "Yes. Sniffy is open source under the Apache 2.0 license, with its source code on GitHub. It's free for personal and commercial use, and it doesn't require an account.",
+          "link": "View on GitHub"
+        },
+        "platforms": {
+          "question": "Which platforms and protocols does Sniffy support?",
+          "answer": "The Sniffy desktop app runs on macOS (Apple silicon and Intel), Windows 10/11 (x64), and Linux (x64), with installers and standalone builds. The headless edition ships x64 and ARM64 binaries for Linux, macOS, and Windows. Sniffy handles HTTP/1.1, HTTP/2, HTTPS, WebSocket, gRPC, SSE, and SOCKS5, and can import and export sessions as HAR files.",
+          "link": "Download Sniffy"
+        },
+        "https": {
+          "question": "How do I capture HTTPS traffic with Sniffy?",
+          "answer": "Sniffy decrypts HTTPS as a man-in-the-middle (MITM) proxy. On first launch it generates a root certificate on your machine; install and trust it on each device you want to debug. You can limit decryption with an allowlist or a blocklist, so sensitive domains such as banking or payments, and apps that use certificate pinning, pass through without being decrypted.",
+          "link": "HTTPS and the root certificate"
+        },
+        "mobile": {
+          "question": "Can Sniffy capture traffic from an iPhone or Android phone?",
+          "answer": "Yes. Put the phone and the computer on the same network, set the phone's Wi-Fi HTTP proxy to the computer's LAN address and port 8080, then install the root certificate by following the guide in Sniffy. On Android 7 and later, many apps don't trust user-installed certificates by default, so their HTTPS content may not be decryptable.",
+          "link": "Phone setup guide"
+        },
+        "streaming": {
+          "question": "Can Sniffy show streaming SSE output from LLM APIs?",
+          "answer": "Yes. SSE, gRPC, and chunked streaming responses are recorded message by message and show up in the detail panel as they arrive, which makes Sniffy handy for debugging streamed output from LLM chat endpoints such as /v1/chat/completions. JavaScript plugins can also rewrite these messages one at a time.",
+          "link": "Streaming sessions"
+        },
+        "compare": {
+          "question": "How is Sniffy different from Charles, Fiddler, or mitmproxy?",
+          "answer": "All of them are proxy-based tools for inspecting and modifying HTTP(S) traffic. What sets Sniffy apart: it's fully open source under Apache 2.0; the desktop app has the same interface on macOS, Windows, and Linux; logic that rules can't express goes into JavaScript plugins that take effect on save; the same capture engine also runs headless on servers or in CI, controlled through a REST API; and built-in MCP lets AI assistants read the traffic you capture."
+        },
+        "headless": {
+          "question": "Can Sniffy run on a server or in CI?",
+          "answer": "Yes. The Sniffy headless edition is a single-binary CLI: the proxy listens on port 8080 and the management API on local port 8888. You can query sessions and update rules and plugins over REST, and subscribe to live traffic events over WebSocket. The management API requires a Bearer token by default, and serving it on a non-local address requires HTTPS by default.",
+          "link": "Headless setup"
+        },
+        "mcp": {
+          "question": "Can AI assistants like Claude Code or Cursor use Sniffy?",
+          "answer": "Yes. Sniffy has a built-in MCP server. Once you turn it on, Claude Code, Cursor, VS Code, and other AI assistants can search and read captured sessions, summarize failing requests, and compare two requests. With extra permissions you grant, they can also create rules and mocks, write plugins, or send requests through Sniffy. MCP is off by default, and credentials such as cookies and Authorization headers are redacted by default.",
+          "link": "MCP setup"
+        },
+        "privacy": {
+          "question": "Does Sniffy upload my traffic anywhere?",
+          "answer": "No. Traffic captured by Sniffy stays on your own computer: sessions are kept in memory, large response bodies are cached in a local cache directory, and the root certificate's private key is stored only on your machine.",
+          "link": "Config and data folders"
+        }
+      }
+    },
     "oss": {
       "title": "Open source under Apache 2.0",
       "description": "All the code lives on GitHub and your traffic stays local. Grab a build to get started, drop a Star if you find it handy, or open an issue and PR anytime.",
@@ -246,6 +302,7 @@
         "rules": "Rewrite Rules",
         "plugins": "JavaScript Plugins",
         "api": "Management API",
+        "aiDocs": "Docs for AI Tools",
         "github": "GitHub Repository",
         "issues": "Issues",
         "license": "Apache 2.0 License",
@@ -416,5 +473,20 @@
     "binaryFormat": "Binary",
     "appImageUnavailable": "Not released yet",
     "recommended": "Recommended"
+  },
+  "llms": {
+    "facts": {
+      "website": "Website: {url}",
+      "docs": "Documentation: {url}",
+      "download": "Download: {url}",
+      "source": "Source code: {url} (Apache License 2.0)",
+      "release": "Latest release: {version} (published {date})",
+      "releaseNotes": "Release notes: {url}",
+      "fullText": "All docs in one file: {url}",
+      "otherLanguage": "Chinese version (简体中文): {url}"
+    },
+    "markdownNote": "Every link below points to the Markdown version of a docs page. For any docs page, replace the trailing / in its URL with .md to get the same.",
+    "pageSource": "Source: {url}",
+    "lastUpdated": "Last updated: {date}"
   }
 }

@@ -5,10 +5,12 @@ import zh from "./locales/zh.json";
 export { languages, localePath, otherLang } from "./types";
 export type {
   DemoKey,
+  FaqKey,
   FeatureKey,
   Lang,
   HomeCopy,
   DownloadCopy,
+  LlmsCopy,
   Paragraph,
   SiteCopy,
   WorkbenchCopy,

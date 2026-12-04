@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Sniffy 官网与使用文档",
   "scripts": {
-    "prebuild": "node ../scripts/generate-third-party-notices.mjs --check-inputs",
+    "prebuild": "node scripts/fetch-git-history.mjs && node ../scripts/generate-third-party-notices.mjs --check-inputs",
     "dev": "astro dev --host 0.0.0.0",
     "build": "astro build",
     "preview": "astro preview --host 0.0.0.0",
@@ -13,6 +13,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@astrojs/sitemap": "^3.7.4",
     "@astrojs/starlight": "^0.42.1",
     "@fontsource-variable/dm-sans": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
