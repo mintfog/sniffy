@@ -8,7 +8,6 @@ export default defineConfig({
   integrations: [
     starlight({
       title: { "zh-CN": "sniffy", en: "sniffy" },
-      logo: { src: "./public/sniffy-mark.png" },
       favicon: "/sniffy-mark.png",
       defaultLocale: "root",
       locales: {
@@ -23,6 +22,7 @@ export default defineConfig({
         },
       ],
       customCss: ["./src/styles/docs.css"],
+      components: { SiteTitle: "./src/components/docs/SiteTitle.astro" },
       routeMiddleware: "./src/route-middleware.ts",
       sidebar: [
         {
