@@ -1278,6 +1278,7 @@
       "theme": "Theme",
       "themeDark": "Dark",
       "themeLight": "Light",
+      "themeSystem": "System",
       "title": "Appearance & Language"
     },
     "decrypt": {

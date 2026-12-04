@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { Events } from '@wailsio/runtime'
@@ -26,6 +26,8 @@ import {
  */
 
 export type { ThemeMode }
+/** system 表示跟随系统深浅色。 */
+export type ThemePreference = 'system' | ThemeMode
 export type Corner = 'default' | 'large' | 'none'
 export type BodyMode = 'tree' | 'raw' | 'hex'
 export type DecryptScope = 'all' | 'allow' | 'deny'
@@ -53,7 +55,7 @@ export const MAX_THROTTLE_KIBPS = 1024 * 1024
 
 export interface Prefs {
   // —— 全局外观（跨窗口同步） ——
-  theme: ThemeMode
+  theme: ThemePreference
   palette: PaletteKey
   /** palette==='custom' 时的种子色，亮、暗各一套；存用户原始输入，推导时再校正 */
   customPalette: CustomPalette
@@ -129,7 +131,7 @@ interface PrefsStore extends Prefs {
 }
 
 const DEFAULTS: Prefs = {
-  theme: 'dark',
+  theme: 'system',
   palette: 'neutral',
   customPalette: DEFAULT_CUSTOM_PALETTE,
   corner: 'default',
@@ -295,7 +297,8 @@ export const usePrefs = create<PrefsStore>()(
     }),
     {
       name: 'sniffy-prefs',
-      version: 5,
+      // index.html 的首帧脚本只读 version >= 6 的 theme；以后的迁移若改动 theme，要同步改那里。
+      version: 6,
       storage: createJSONStorage(() => prefsStringStorage),
       // 只持久化数据字段（动作不入库）
       partialize: (s) => {
@@ -308,15 +311,14 @@ export const usePrefs = create<PrefsStore>()(
       migrate: (persisted, version) => {
         const p = persisted as (Partial<Prefs> & LegacyAccentPrefs) | undefined
         if (!p || typeof p !== 'object') return p
-        if (version < 3) {
-          if (p.theme !== 'dark' && p.theme !== 'light') p.theme = 'dark'
-        }
         if (version < 4) {
           // 旧版本把上游代理凭据内嵌在地址里，这份副本一直留在 localStorage：不剥离的话
           // 界面会持续显示明文密码，还会把它推回后端。
           if (typeof p.upstreamAddr === 'string') p.upstreamAddr = stripUpstreamUserinfo(p.upstreamAddr)
         }
         if (version < 5) migrateAccentToPalette(p)
+        // 早期版本存下的固定主题多半只是当时的默认值，统一迁为跟随系统。
+        if (version < 6) p.theme = 'system'
         return p
       },
     },
@@ -372,10 +374,33 @@ function applyTheme(theme: ThemeMode) {
   document.documentElement.setAttribute('data-theme', theme)
 }
 
-/** 实际生效的主题：URL ?theme= 覆盖（便于截图/分享）只作用于 DOM，不写回持久化偏好。 */
-export function effectiveTheme(theme: ThemeMode): ThemeMode {
+const DARK_QUERY = '(prefers-color-scheme: dark)'
+
+function systemTheme(): ThemeMode {
+  return window.matchMedia?.(DARK_QUERY).matches ? 'dark' : 'light'
+}
+
+function subscribeSystemTheme(onChange: () => void) {
+  const query = window.matchMedia?.(DARK_QUERY)
+  query?.addEventListener('change', onChange)
+  return () => query?.removeEventListener('change', onChange)
+}
+
+/**
+ * 实际生效的主题。URL ?theme= 覆盖（便于截图/分享）只作用于 DOM，不写回持久化偏好。
+ * index.html 的首帧脚本按同一规则取值，改这里要一并改那里。
+ */
+export function effectiveTheme(theme: ThemePreference, system: ThemeMode = systemTheme()): ThemeMode {
   const url = new URLSearchParams(window.location.search).get('theme')
-  return url === 'light' || url === 'dark' ? url : theme
+  if (url === 'light' || url === 'dark') return url
+  return theme === 'system' ? system : theme
+}
+
+/** 随偏好与系统深浅色变化而更新的实际主题。 */
+export function useEffectiveTheme(): ThemeMode {
+  const theme = usePrefs((s) => s.theme)
+  const system = useSyncExternalStore(subscribeSystemTheme, systemTheme)
+  return effectiveTheme(theme, system)
 }
 
 function applyCorner(corner: Corner) {
@@ -455,7 +480,7 @@ const PREFS_EVENT = 'prefs_changed'
  * 在应用根挂载一次：负责把外观偏好落到 CSS 变量，并与其它窗口双向同步。
  */
 export function usePrefsBridge() {
-  const theme = usePrefs((s) => s.theme)
+  const theme = useEffectiveTheme()
   const palette = usePrefs((s) => s.palette)
   const customPalette = usePrefs((s) => s.customPalette)
   const corner = usePrefs((s) => s.corner)
@@ -463,8 +488,8 @@ export function usePrefsBridge() {
   const compact = usePrefs((s) => s.compact)
   const fontSize = usePrefs((s) => s.fontSize)
 
-  useEffect(() => applyTheme(effectiveTheme(theme)), [theme])
-  useEffect(() => applyPalette(palette, customPalette, effectiveTheme(theme)), [palette, customPalette, theme])
+  useEffect(() => applyTheme(theme), [theme])
+  useEffect(() => applyPalette(palette, customPalette, theme), [palette, customPalette, theme])
   useEffect(() => applyCorner(corner), [corner])
   useEffect(() => applyFontSmoothing(fontSmoothing), [fontSmoothing])
   useEffect(() => applyDensity(compact), [compact])

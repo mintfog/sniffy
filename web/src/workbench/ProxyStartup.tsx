@@ -6,6 +6,7 @@ import { Bridge, type ProxyStatus } from '@/lib/bridge'
 import { hasWailsWebView } from '@/lib/platform'
 import { usePrefs } from './prefs'
 import { TitleBar } from './shell/TitleBar'
+import { useTheme } from './theme/useTheme'
 import { Button, TextInput } from './ui/controls'
 
 const cardClass =
@@ -22,19 +23,10 @@ function CardTitle({ children }: { children: ReactNode }) {
 
 /** 恢复页外壳：工作台未加载时仍保留标题栏的窗口控制与主题切换。 */
 function StartupShell({ children }: { children: ReactNode }) {
-  const theme = usePrefs(s => s.theme)
+  const { isDark, toggle } = useTheme()
   return (
     <div className="wb-root flex h-screen w-screen flex-col bg-base">
-      <TitleBar
-        menus={[]}
-        isDark={theme === 'dark'}
-        onToggleTheme={() =>
-          usePrefs
-            .getState()
-            .set({ theme: theme === 'dark' ? 'light' : 'dark' })
-        }
-        connected={false}
-      />
+      <TitleBar menus={[]} isDark={isDark} onToggleTheme={toggle} connected={false} />
       <main className="flex flex-1 items-center justify-center p-6">
         {children}
       </main>

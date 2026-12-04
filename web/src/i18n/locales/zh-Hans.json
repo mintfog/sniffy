@@ -1271,6 +1271,7 @@
       "theme": "主题",
       "themeDark": "深色",
       "themeLight": "亮色",
+      "themeSystem": "跟随系统",
       "title": "外观与语言"
     },
     "decrypt": {

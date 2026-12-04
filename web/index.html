@@ -6,6 +6,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sniffy</title>
     <meta name="description" content="Sniffy — 可脚本化的抓包代理:实时改请求/响应、mock、断点" />
+    <script>
+      // 模块脚本延后执行，首帧会先按 tokens.css 的默认亮色绘制；这里同步定下深浅色。
+      // 取值规则与 src/workbench/prefs.ts 的 effectiveTheme 一致；version < 6 的旧偏好会被迁移成跟随系统。
+      ;(function () {
+        var theme
+        try {
+          var saved = JSON.parse(localStorage.getItem('sniffy-prefs') || 'null')
+          if (saved && saved.version >= 6 && saved.state) theme = saved.state.theme
+        } catch (e) {}
+        var url = new URLSearchParams(location.search).get('theme')
+        if (url === 'light' || url === 'dark') theme = url
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.setAttribute('data-theme', theme)
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -6,14 +6,14 @@ import { Bridge } from '@/lib/bridge'
 import { LANG_LABELS, SUPPORTED_LANGS, type Lang } from '@/i18n'
 import { changeLang } from '@/i18n/bridge'
 import {
-  effectiveTheme,
   MAX_THROTTLE_KIBPS,
   MIN_THROTTLE_KIBPS,
   normalizeThrottleKiBps,
+  useEffectiveTheme,
   usePrefs,
   type Corner,
   type FontSize,
-  type ThemeMode,
+  type ThemePreference,
 } from '../prefs'
 import { Button, Select, TextInput, Toggle } from '../ui/controls'
 import { useBackendVersion } from '../lib/version'
@@ -43,7 +43,7 @@ function updateProxyAuth(patch: Record<string, unknown>) {
 
 export function SettingsView() {
   const p = usePrefs()
-  const effectiveMode = effectiveTheme(p.theme)
+  const effectiveMode = useEffectiveTheme()
   const set = p.set
   const { t, i18n } = useTranslation()
   const version = useBackendVersion()
@@ -756,8 +756,9 @@ export function SettingsView() {
             <Select
               aria-label={t('settings.appearance.theme')}
               value={p.theme}
-              onChange={e => set({ theme: e.target.value as ThemeMode })}
+              onChange={e => set({ theme: e.target.value as ThemePreference })}
               options={[
+                { value: 'system', label: t('settings.appearance.themeSystem') },
                 { value: 'dark', label: t('settings.appearance.themeDark') },
                 { value: 'light', label: t('settings.appearance.themeLight') },
               ]}

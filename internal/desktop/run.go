@@ -91,9 +91,9 @@ func Run(dist fs.FS) error {
 		Height:           820,
 		MinWidth:         960,
 		MinHeight:        600,
-		BackgroundColour: application.NewRGB(17, 17, 23),
+		BackgroundColour: windowBackground(),
 		Windows: application.WindowsWindow{
-			Theme: application.Dark,
+			Theme: application.SystemDefault,
 		},
 	}
 	ApplyPlatformChrome(&winOpts)

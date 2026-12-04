@@ -90,9 +90,9 @@ func (b *Bridge) OpenWindow(view, query string) {
 		MinWidth:         spec.minWidth,
 		MinHeight:        spec.minHeight,
 		URL:              url,
-		BackgroundColour: application.NewRGB(17, 17, 23),
+		BackgroundColour: windowBackground(),
 		Windows: application.WindowsWindow{
-			Theme: application.Dark,
+			Theme: application.SystemDefault,
 		},
 	}
 	ApplyPlatformChrome(&opts)
