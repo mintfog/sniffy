@@ -459,7 +459,7 @@ func TestModifyToolsFollowAccess(t *testing.T) {
 	}
 	s.SetAccess(Access{Modify: true})
 	names := toolNames(t, cs)
-	for _, want := range []string{"save_rule", "delete_rule", "save_plugin", "delete_plugin"} {
+	for _, want := range []string{"save_rule", "delete_rule", "import_rules", "save_plugin", "delete_plugin"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("开启修改后缺少 %s: %v", want, names)
 		}

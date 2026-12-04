@@ -1056,7 +1056,8 @@
       "delete": "Delete rule",
       "disable": "Disable rule",
       "duplicate": "Duplicate rule",
-      "enable": "Enable rule"
+      "enable": "Enable rule",
+      "export": "Export rule…"
     },
     "param": {
       "contentTypeOptional": "application/json (leave empty to keep original)",
@@ -1103,9 +1104,122 @@
       "user": "Created by me",
       "mcp": "Created via MCP",
       "badge": "MCP",
-      "by": "Created by {{client}} via MCP"
+      "by": "Created by {{client}} via MCP",
+      "import": "Imported",
+      "importBadge": "Imported",
+      "imported": "Imported rule",
+      "importedFrom": "Imported from “{{name}}”"
     },
-    "expires": "Deleted automatically at {{time}}"
+    "expires": "Deleted automatically at {{time}}",
+    "tags": {
+      "label": "Tags",
+      "placeholder": "Type and press Enter; separate several with commas",
+      "remove": "Remove tag {{tag}}",
+      "filter": "Filter by tag",
+      "all": "All tags",
+      "group": "Tag “{{tag}}”",
+      "enableAll": "Enable this group",
+      "disableAll": "Disable this group",
+      "deleteAll": "Delete this group…",
+      "deleteTitle": "Delete the rules tagged “{{tag}}”?",
+      "deleteMessage_one": "{{count}} rule will be deleted. This can't be undone.",
+      "deleteMessage_other": "{{count}} rules will be deleted. This can't be undone.",
+      "deleteConfirm": "Delete"
+    },
+    "share": {
+      "cancel": "Cancel",
+      "close": "Close",
+      "menu": {
+        "label": "Import and export",
+        "import": "Import rules…",
+        "export_one": "Export {{count}} rule in the list…",
+        "export_other": "Export {{count}} rules in the list…"
+      },
+      "level": {
+        "high": "High impact",
+        "medium": "Medium impact",
+        "low": "Low impact"
+      },
+      "impact": {
+        "redirect": "Sends requests to another address, along with their cookies and auth headers",
+        "redirect_target": "Sends requests to {{target}}, along with their cookies and auth headers",
+        "modify_url": "Rewrites the request address; cookies and auth headers go to the new address",
+        "modify_url_target": "Rewrites the request address to {{target}}, along with cookies and auth headers",
+        "auto_respond": "Answers with a made-up response; in a web page this can run any script",
+        "modify_response_body": "Rewrites what comes back; in a web page this can run any script",
+        "modify_response_headers": "Rewrites response headers, which can set cookies or drop security headers such as CSP",
+        "modify_headers": "Rewrites request headers",
+        "modify_body": "Rewrites request bodies",
+        "replace_body": "Replaces request bodies",
+        "modify_method": "Changes the request method",
+        "modify_status": "Changes the response status",
+        "block": "Blocks requests",
+        "delay": "Delays requests"
+      },
+      "import": {
+        "title": "Import rules",
+        "pasteLabel": "Share code or rules file content",
+        "pastePlaceholder": "Paste a share code starting with sniffy-rules:v1:, or the content of a .sniffy-rules.json file",
+        "pickFile": "Choose file…",
+        "fileTitle": "Choose a rules file to import",
+        "preview": "Preview",
+        "back": "Back",
+        "confirm_one": "Import {{count}} rule",
+        "confirm_other": "Import {{count}} rules",
+        "unnamed": "Unnamed rule pack",
+        "count_one": "{{count}} rule",
+        "count_other": "{{count}} rules",
+        "disabledNote": "Imported rules start disabled. Check what each rule does, then enable the ones you want in the rule list.",
+        "duplicate": "Already present",
+        "anyHost": "The conditions don't limit the site, so this may match requests to every site",
+        "invalid": "Can't be imported: {{error}}"
+      },
+      "export": {
+        "title_one": "Export {{count}} rule",
+        "title_other": "Export {{count}} rules",
+        "name": "Name",
+        "nameHint": "After import, the rules' source and tag show this name.",
+        "defaultName": "Sniffy rules",
+        "scanning": "Checking for tokens, passwords and other secrets…",
+        "secretsTitle": "Values that may be secret ({{count}})",
+        "secretsHint": "Checked values are cleared in the export. Uncheck one only if the recipient needs it and it's fine to share.",
+        "noSecrets": "No tokens, passwords or other secrets found.",
+        "clear": "Clear",
+        "keep": "Keep",
+        "breaksImport": "Clearing it leaves the condition without a value, so the recipient's Sniffy will reject this rule",
+        "fields": "fields {{fields}}",
+        "where": {
+          "condition": "Condition {{n}}",
+          "action": "Action {{n}}"
+        },
+        "kind": {
+          "header": "{{name}} header",
+          "url": "URL",
+          "query": "Query",
+          "body": "Body"
+        },
+        "rejectedTitle_one": "{{count}} rule can't be imported by the recipient",
+        "rejectedTitle_other": "{{count}} rules can't be imported by the recipient",
+        "rejectedItem": "{{name}}: {{error}}",
+        "copyCode": "Copy share code",
+        "saveFile": "Save as file…",
+        "copied": "Share code copied",
+        "saved": "Saved",
+        "copyFailed": "Couldn't copy; save as a file instead",
+        "clearedCount_one": "{{count}} value will be cleared",
+        "clearedCount_other": "{{count}} values will be cleared"
+      },
+      "error": {
+        "rule_bundle_invalid": "This isn't a Sniffy share code or rules file.",
+        "rule_bundle_too_new": "These rules come from a newer Sniffy. Update Sniffy, then import them.",
+        "rule_bundle_too_large": "The rule pack is over the import limit (4 MiB, 500 rules).",
+        "rule_share_code_invalid": "The share code is incomplete or damaged. Copy it again in full.",
+        "rule_import_empty": "There are no rules to import.",
+        "rule_import_rejected": "Some selected rules can't be imported. Preview again.",
+        "rule_export_empty": "There are no rules to export.",
+        "unknown": "Something went wrong: {{message}}"
+      }
+    }
   },
   "settings": {
     "about": {
@@ -2130,6 +2244,7 @@
         "test_plugin": "Try a plugin on a captured session without touching live traffic",
         "save_rule": "Create or change a rewrite rule",
         "delete_rule": "Delete a rewrite rule",
+        "import_rules": "Import shared rewrite rules, disabled until you enable them",
         "save_plugin": "Install or change a JS plugin; new plugins start disabled by default",
         "delete_plugin": "Delete a plugin",
         "set_capture_profile": "Switch the capture scope profile",

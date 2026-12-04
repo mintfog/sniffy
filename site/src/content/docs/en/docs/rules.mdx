@@ -24,6 +24,7 @@ Open the **Rewrite Rules** screen (`Alt+K`) and click "New Rule". A rule has thr
 | Rule name | Shown in the list, and written into block and mock messages |
 | Note      | Optional description                                        |
 | Priority  | Lower numbers run first when several rules match            |
+| Tags      | Optional; filter, toggle and export rules as a group        |
 | Enable    | Disabled rules are skipped without affecting the others     |
 
 ### Match Conditions
@@ -234,6 +235,39 @@ The delay runs in the request phase and the status change in the response phase,
   ]
 }
 ```
+
+## Sharing rules
+
+You can pack rules up for someone else and import rules others share with you. Use the **Import and export** menu above the rule list, or choose **Export rule…** from a rule's context menu.
+
+### Export
+
+Export the rules in the current list (filtered by a tag, that's the group), or a single rule. Before exporting, Sniffy checks the rules for tokens, passwords, cookies and other secrets and clears them in the export by default; you can keep any of them one by one. It also warns you ahead of time about rules the recipient's Sniffy would reject, such as a rule with no conditions.
+
+The export comes in two forms with the same content:
+
+- **File**: saved as `.sniffy-rules.json`
+- **Share code**: text starting with `sniffy-rules:v1:` that you can paste straight into a chat message
+
+### Import
+
+Choose a file, or paste a share code or the file's content, then preview before importing. The preview lists what each rule does, highest impact first:
+
+| Impact | Actions | Meaning |
+| --- | --- | --- |
+| High | Redirect, rewrite URL | Requests go to the new address along with their cookies and auth headers; the preview shows the target host |
+| High | Mock response, rewrite response body | In a web page this can run any script |
+| Medium | Rewrite response headers | Can set cookies or drop security headers such as CSP |
+| Medium | Rewrite request headers, body or method | Changes the requests that go out |
+| Low | Change status, block, delay | Doesn't change content |
+
+Rules whose conditions don't limit the site are marked as possibly matching every site; rules you already have are marked **Already present** and left unchecked; rules with mistakes show why and can't be imported.
+
+**Imported rules start disabled.** Check what each one does, then enable the ones you want in the list. Their source shows as imported and they carry a tag with the rule pack's name, so you can filter them by **Imported** or by tag in the sidebar.
+
+### Managing a group of rules with tags
+
+Type a tag under the rule's **Tags** and press Enter; separate several with commas. The sidebar filters by tag, and once a group is filtered the **Import and export** menu can enable, disable or delete the whole group.
 
 ## Evaluation order
 

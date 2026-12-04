@@ -1056,7 +1056,8 @@
       "delete": "删除规则",
       "disable": "停用规则",
       "duplicate": "复制规则",
-      "enable": "启用规则"
+      "enable": "启用规则",
+      "export": "导出规则…"
     },
     "param": {
       "contentTypeOptional": "application/json（留空则不改）",
@@ -1103,9 +1104,115 @@
       "user": "我创建的",
       "mcp": "MCP 创建的",
       "badge": "MCP",
-      "by": "由 {{client}} 经 MCP 创建"
+      "by": "由 {{client}} 经 MCP 创建",
+      "import": "导入的",
+      "importBadge": "导入",
+      "imported": "导入的规则",
+      "importedFrom": "从「{{name}}」导入"
     },
-    "expires": "{{time}} 到期后自动删除"
+    "expires": "{{time}} 到期后自动删除",
+    "tags": {
+      "label": "标签",
+      "placeholder": "输入后回车，多个用逗号分隔",
+      "remove": "去掉标签 {{tag}}",
+      "filter": "按标签筛选",
+      "all": "全部标签",
+      "group": "标签「{{tag}}」",
+      "enableAll": "启用这一组",
+      "disableAll": "停用这一组",
+      "deleteAll": "删除这一组…",
+      "deleteTitle": "删除标签「{{tag}}」下的规则？",
+      "deleteMessage": "将删除 {{count}} 条规则，删除后无法恢复。",
+      "deleteConfirm": "删除"
+    },
+    "share": {
+      "cancel": "取消",
+      "close": "关闭",
+      "menu": {
+        "label": "导入与导出",
+        "import": "导入规则…",
+        "export": "导出列表中的 {{count}} 条规则…"
+      },
+      "level": {
+        "high": "高影响",
+        "medium": "中影响",
+        "low": "低影响"
+      },
+      "impact": {
+        "redirect": "把请求转到别的地址，Cookie 与认证头会一起带过去",
+        "redirect_target": "把请求转到 {{target}}，Cookie 与认证头会一起带过去",
+        "modify_url": "改写请求地址，Cookie 与认证头会跟着发到新地址",
+        "modify_url_target": "把请求地址改到 {{target}}，Cookie 与认证头会一起带过去",
+        "auto_respond": "直接返回伪造的响应，网页里相当于能运行任意脚本",
+        "modify_response_body": "改写返回的内容，网页里相当于能运行任意脚本",
+        "modify_response_headers": "改写响应头，能设置 Cookie、去掉 CSP 等安全头",
+        "modify_headers": "改写发出的请求头",
+        "modify_body": "改写发出的请求正文",
+        "replace_body": "替换发出的请求正文",
+        "modify_method": "改写请求方法",
+        "modify_status": "改写响应状态码",
+        "block": "拦截请求",
+        "delay": "延迟请求"
+      },
+      "import": {
+        "title": "导入规则",
+        "pasteLabel": "分享码或规则文件内容",
+        "pastePlaceholder": "粘贴以 sniffy-rules:v1: 开头的分享码，或 .sniffy-rules.json 文件的内容",
+        "pickFile": "选择文件…",
+        "fileTitle": "选择要导入的规则文件",
+        "preview": "预览",
+        "back": "返回",
+        "confirm": "导入 {{count}} 条",
+        "unnamed": "未命名的规则包",
+        "count": "共 {{count}} 条",
+        "disabledNote": "导入的规则都是停用的。请看清每条规则会做什么，再在规则列表里逐条启用。",
+        "duplicate": "已存在",
+        "anyHost": "条件没有限定网站，可能命中所有网站的请求",
+        "invalid": "无法导入：{{error}}"
+      },
+      "export": {
+        "title": "导出 {{count}} 条规则",
+        "name": "名称",
+        "nameHint": "对方导入后，规则的来源与标签会显示这个名称。",
+        "defaultName": "Sniffy 规则",
+        "scanning": "正在检查令牌、密码等机密…",
+        "secretsTitle": "可能含机密的值（{{count}}）",
+        "secretsHint": "勾选的值会在导出内容里清空。确认对方需要、且可以分享时再取消勾选。",
+        "noSecrets": "没有发现令牌、密码等机密。",
+        "clear": "清空",
+        "keep": "保留",
+        "breaksImport": "清空后条件缺少取值，对方导入时会拒绝这条规则",
+        "fields": "字段 {{fields}}",
+        "where": {
+          "condition": "条件 {{n}}",
+          "action": "动作 {{n}}"
+        },
+        "kind": {
+          "header": "{{name}} 头",
+          "url": "URL",
+          "query": "查询参数",
+          "body": "正文"
+        },
+        "rejectedTitle": "{{count}} 条规则对方无法导入",
+        "rejectedItem": "{{name}}：{{error}}",
+        "copyCode": "复制分享码",
+        "saveFile": "保存为文件…",
+        "copied": "分享码已复制",
+        "saved": "已保存",
+        "copyFailed": "复制失败，请改为保存文件",
+        "clearedCount": "将清空 {{count}} 处"
+      },
+      "error": {
+        "rule_bundle_invalid": "这不是 Sniffy 的分享码或规则文件。",
+        "rule_bundle_too_new": "这些规则来自更新版本的 Sniffy，请先更新再导入。",
+        "rule_bundle_too_large": "规则包太大，超出了导入上限（4 MiB、500 条）。",
+        "rule_share_code_invalid": "分享码不完整或已损坏，请重新完整复制。",
+        "rule_import_empty": "没有可导入的规则。",
+        "rule_import_rejected": "选中的规则里有无法导入的，请重新预览。",
+        "rule_export_empty": "没有可导出的规则。",
+        "unknown": "操作失败：{{message}}"
+      }
+    }
   },
   "settings": {
     "about": {
@@ -2124,6 +2231,7 @@
         "test_plugin": "在抓到的会话上试跑插件，不影响实时流量",
         "save_rule": "创建或修改重写规则",
         "delete_rule": "删除重写规则",
+        "import_rules": "导入别人分享的重写规则，导入后为停用",
         "save_plugin": "安装或修改 JS 插件，新插件默认不启用",
         "delete_plugin": "删除插件",
         "set_capture_profile": "切换抓取范围方案",

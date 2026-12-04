@@ -83,6 +83,10 @@ type sanitizer struct {
 	stats  SanitizeStats
 	// fingerprint 为真时替换值带长度与指纹（面向 Agent 的出口），否则统一写 [REDACTED]。
 	fingerprint bool
+	// clear 为真时替换值是空串（导出规则时清空机密），优先于 fingerprint。
+	clear bool
+	// seen 不为 nil 时收到每个判为敏感的字段名。
+	seen func(name string)
 }
 
 func newSanitizer(opts SanitizeOptions) *sanitizer {
@@ -108,6 +112,14 @@ func (z *sanitizer) sensitive(name string) bool {
 }
 
 func (z *sanitizer) classify(name string) sensitivity {
+	level := z.level(name)
+	if level != notSensitive && z.seen != nil {
+		z.seen(name)
+	}
+	return level
+}
+
+func (z *sanitizer) level(name string) sensitivity {
 	key := normalizeKey(name)
 	if key == "" {
 		return notSensitive
@@ -273,6 +285,9 @@ func (z *sanitizer) setCookieHeader(value string) string {
 
 // mask 返回替换敏感值 v 的占位文本。
 func (z *sanitizer) mask(v string) string {
+	if z.clear {
+		return ""
+	}
 	if z.fingerprint {
 		return fingerprintMask(v)
 	}
@@ -382,6 +397,9 @@ func (z *sanitizer) formPairs(s string) (out string, count int, valid bool) {
 // maskQueryValue 替换查询串或表单里的值。指纹按解码后的值计算，与 JSON 里同一个值的指纹一致；
 // 面向 Agent 的占位文本不转义，便于阅读。
 func (z *sanitizer) maskQueryValue(value string) string {
+	if z.clear {
+		return ""
+	}
 	if !z.fingerprint {
 		return url.QueryEscape(redactedValue)
 	}
@@ -477,6 +495,9 @@ func (z *sanitizer) redactText(kind, text string) (string, bool) {
 
 // maskJSON 返回替换 JSON 值 raw 的占位值。字符串按解码后的内容计算指纹，其余值按原始字节。
 func (z *sanitizer) maskJSON(raw []byte) []byte {
+	if z.clear {
+		return []byte(`""`)
+	}
 	if !z.fingerprint {
 		return redactedJSONValue
 	}

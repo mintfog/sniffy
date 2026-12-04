@@ -12,6 +12,8 @@ import type { TFunction } from 'i18next'
 import {
   Check,
   Copy,
+  FileDown,
+  FileUp,
   Filter,
   ListFilter,
   MoreHorizontal,
@@ -19,6 +21,7 @@ import {
   Power,
   PowerOff,
   Search,
+  Share2,
   Shuffle,
   SlidersHorizontal,
   Trash2,
@@ -32,11 +35,17 @@ import { RegexPreview } from '../ui/RegexPreview'
 import { cx, EmptyState, IconButton, LoadingSpinner } from '../ui/primitives'
 import { SplitView, StatusFooter } from '../ui/native'
 import { ContextMenu, type MenuNode } from '../ui/Menu'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { RuleActions } from './rules/RuleActions'
+import { RuleImportDialog } from './rules/RuleImportDialog'
+import { RuleExportDialog } from './rules/RuleExportDialog'
+import { TagField } from './rules/TagField'
 import { ACTION_ICON } from './rules/actions'
 import './rules/rules.css'
+import type { InterceptRule } from '@/types'
 import {
   agentSource,
+  importSource,
   mergeRules,
   toInterceptRule,
   toLocalRule,
@@ -79,7 +88,7 @@ const CONDITION_TYPE_LABEL: Record<ConditionType, string> = {
   query: 'Query',
 }
 
-type SourceFilter = 'all' | 'user' | 'mcp'
+type SourceFilter = 'all' | 'user' | 'mcp' | 'import'
 
 const sourceFilterOptions = (
   t: TFunction
@@ -87,10 +96,21 @@ const sourceFilterOptions = (
   { value: 'all', label: t('rules.source.all') },
   { value: 'user', label: t('rules.source.user') },
   { value: 'mcp', label: t('rules.source.mcp') },
+  { value: 'import', label: t('rules.source.import') },
 ]
 
+const ruleSource = (rule: Rule): Exclude<SourceFilter, 'all'> =>
+  agentSource(rule) !== null
+    ? 'mcp'
+    : importSource(rule) !== null
+      ? 'import'
+      : 'user'
+
 const matchesSource = (rule: Rule, source: SourceFilter) =>
-  source === 'all' || (agentSource(rule) !== null) === (source === 'mcp')
+  source === 'all' || ruleSource(rule) === source
+
+/** 标签筛选的「全部」，不会与标签重名：标签去掉了首尾空白。 */
+const ALL_TAGS = ' all'
 
 let seq = 100
 const nextId = (p: string) => `${p}${seq++}`
@@ -117,6 +137,19 @@ export function RulesView() {
   const [selectedId, setSelectedId] = useState<string>('')
   const [query, setQuery] = useState('')
   const [source, setSource] = useState<SourceFilter>('all')
+  const [tagFilter, setTagFilter] = useState(ALL_TAGS)
+  const [listMenu, setListMenu] = useState<{
+    x: number
+    y: number
+    trigger: HTMLElement
+  } | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [exportTarget, setExportTarget] = useState<{
+    ids: string[]
+    name: string
+  } | null>(null)
+  const [deleteGroup, setDeleteGroup] = useState<Rule[] | null>(null)
+  const listMenuId = useId()
   const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState(false)
   /** 拉取规则列表期间不提示「规则不存在」，定位目标可能还在路上。 */
@@ -204,6 +237,7 @@ export function RulesView() {
         takeRuleSelection()
         setQuery('')
         setSource('all')
+        setTagFilter(ALL_TAGS)
         setSelectedId(event.data)
         target = event.data
         locates++
@@ -219,11 +253,21 @@ export function RulesView() {
     }
   }, [])
 
+  const allTags = [...new Set(rules.flatMap(r => r.tags ?? []))].sort((a, b) =>
+    a.localeCompare(b)
+  )
+  // 选中的标签被删光后回到全部。
+  const tag = allTags.includes(tagFilter) ? tagFilter : ALL_TAGS
+  const tagOpts = [
+    { value: ALL_TAGS, label: t('rules.tags.all') },
+    ...allTags.map(value => ({ value, label: value })),
+  ]
   const searchQuery = query.toLowerCase()
   const filtered = rules
     .filter(
       r =>
         matchesSource(r, source) &&
+        (tag === ALL_TAGS || (r.tags ?? []).includes(tag)) &&
         (r.name.toLowerCase().includes(searchQuery) ||
           summarize(r, t).toLowerCase().includes(searchQuery))
     )
@@ -324,8 +368,32 @@ export function RulesView() {
     setSelectedId(rule.id)
     setQuery('')
     setSource('all')
+    setTagFilter(ALL_TAGS)
     setFocusNameId(rule.id)
   }
+
+  const onImported = (created: InterceptRule[]) => {
+    setImportOpen(false)
+    if (!created.length) return
+    created.forEach(r => noteWrite(r.id))
+    setRules(cur => {
+      const known = new Set(cur.map(r => r.id))
+      return [...cur, ...created.filter(r => !known.has(r.id)).map(toLocalRule)]
+    })
+    setSelectedId(created[0].id)
+    setQuery('')
+    setSource('import')
+    setTagFilter(ALL_TAGS)
+  }
+
+  const exportRules = (list: Rule[], name: string) => {
+    const ids = list.map(r => r.id).filter(id => !isTempId(id))
+    if (ids.length) setExportTarget({ ids, name })
+  }
+
+  // 标签组操作的对象是整组，不受搜索词与来源筛选影响。
+  const groupRules =
+    tag === ALL_TAGS ? [] : rules.filter(r => (r.tags ?? []).includes(tag))
 
   const addRule = () =>
     createRule({
@@ -392,6 +460,12 @@ export function RulesView() {
           icon: Copy,
           onSelect: () => void duplicateRule(contextRule),
         },
+        {
+          label: t('rules.context.export'),
+          icon: FileDown,
+          disabled: isTempId(contextRule.id),
+          onSelect: () => exportRules([contextRule], contextRule.name),
+        },
         { type: 'separator' },
         {
           label: t('rules.context.delete'),
@@ -401,6 +475,48 @@ export function RulesView() {
         },
       ]
     : []
+
+  const listItems: MenuNode[] = [
+    {
+      label: t('rules.share.menu.import'),
+      icon: FileUp,
+      onSelect: () => setImportOpen(true),
+    },
+    {
+      label: t('rules.share.menu.export', { count: filtered.length }),
+      icon: FileDown,
+      disabled: !filtered.some(r => !isTempId(r.id)),
+      onSelect: () =>
+        exportRules(
+          filtered,
+          tag === ALL_TAGS ? t('rules.share.export.defaultName') : tag
+        ),
+    },
+    ...(groupRules.length
+      ? ([
+          { type: 'separator' },
+          { type: 'label', label: t('rules.tags.group', { tag }) },
+          {
+            label: t('rules.tags.enableAll'),
+            icon: Power,
+            onSelect: () =>
+              groupRules.forEach(r => !r.enabled && toggleRuleEnabled(r, true)),
+          },
+          {
+            label: t('rules.tags.disableAll'),
+            icon: PowerOff,
+            onSelect: () =>
+              groupRules.forEach(r => r.enabled && toggleRuleEnabled(r, false)),
+          },
+          {
+            label: t('rules.tags.deleteAll'),
+            icon: Trash2,
+            danger: true,
+            onSelect: () => setDeleteGroup(groupRules),
+          },
+        ] satisfies MenuNode[])
+      : []),
+  ]
 
   const updateCondition = (
     rule: Rule,
@@ -433,9 +549,32 @@ export function RulesView() {
       sidebar={
         <aside className="flex w-[210px] shrink-0 flex-col border-r border-line bg-inset/40 max-[800px]:w-[190px] min-[1000px]:w-56">
           <div className="px-4 pt-5 pb-4">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center gap-2">
               <h1 className="text-[14px] font-semibold">{t('rules.title')}</h1>
               <span className="text-2xs text-fg-faint">{rules.length}</span>
+              <IconButton
+                id={listMenuId}
+                size="sm"
+                className="ml-auto"
+                title={t('rules.share.menu.label')}
+                aria-label={t('rules.share.menu.label')}
+                aria-haspopup="menu"
+                aria-expanded={!!listMenu}
+                onClick={event => {
+                  if (listMenu) {
+                    setListMenu(null)
+                    return
+                  }
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setListMenu({
+                    x: rect.left,
+                    y: rect.bottom + 4,
+                    trigger: event.currentTarget,
+                  })
+                }}
+              >
+                <Share2 className="h-3.5 w-3.5" />
+              </IconButton>
             </div>
             <Button
               id={newRuleId}
@@ -468,6 +607,17 @@ export function RulesView() {
             />
             <span>{filtered.length}</span>
           </div>
+          {allTags.length > 0 && (
+            <div className="mb-2 px-4 text-[11px] text-fg-faint">
+              <SelectMenu
+                label={t('rules.tags.filter')}
+                value={tag}
+                onChange={setTagFilter}
+                options={tagOpts}
+                className="min-w-0"
+              />
+            </div>
+          )}
           <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2">
             {!filtered.length && (
               <div className="px-3 py-6 text-center text-2xs text-fg-faint">
@@ -480,6 +630,7 @@ export function RulesView() {
                 : Shuffle
               const active = rule.id === selectedId
               const client = agentSource(rule)
+              const imported = ruleSource(rule) === 'import'
               return (
                 <button
                   key={rule.id}
@@ -518,6 +669,11 @@ export function RulesView() {
                           className="shrink-0 rounded bg-elevated px-1 text-[10px] leading-4 text-fg-muted"
                         >
                           {t('rules.source.badge')}
+                        </span>
+                      )}
+                      {imported && (
+                        <span className="shrink-0 rounded bg-elevated px-1 text-[10px] leading-4 text-fg-muted">
+                          {t('rules.source.importBadge')}
                         </span>
                       )}
                       <span
@@ -677,6 +833,15 @@ export function RulesView() {
                   className="rules-input w-full"
                 />
               </label>
+              <div className="mt-2.5 flex items-center gap-2.5">
+                <span className="w-11 shrink-0 text-2xs text-fg-faint">
+                  {t('rules.tags.label')}
+                </span>
+                <TagField
+                  tags={selected.tags ?? []}
+                  onChange={tags => patchRule(selected, { tags })}
+                />
+              </div>
               <section aria-label={t('rules.cond.title')} className="mt-7">
                 <header className="mb-4 flex flex-wrap items-center gap-2">
                   <Filter className="h-3.5 w-3.5 text-fg-muted" />
@@ -866,6 +1031,42 @@ export function RulesView() {
           onClose={() => setCtxMenu(null)}
         />
       )}
+      {listMenu && (
+        <ContextMenu
+          x={listMenu.x}
+          y={listMenu.y}
+          items={listItems}
+          trigger={listMenu.trigger}
+          onClose={() => setListMenu(null)}
+        />
+      )}
+      {importOpen && (
+        <RuleImportDialog
+          summarize={rule => summarize(toLocalRule(rule), t)}
+          onImported={onImported}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
+      {exportTarget && (
+        <RuleExportDialog
+          ids={exportTarget.ids}
+          defaultName={exportTarget.name}
+          onClose={() => setExportTarget(null)}
+        />
+      )}
+      {deleteGroup && (
+        <ConfirmDialog
+          title={t('rules.tags.deleteTitle', { tag })}
+          message={t('rules.tags.deleteMessage', { count: deleteGroup.length })}
+          confirmLabel={t('rules.tags.deleteConfirm')}
+          cancelLabel={t('rules.share.cancel')}
+          onConfirm={() => {
+            deleteGroup.forEach(r => deleteRule(r.id))
+            setDeleteGroup(null)
+          }}
+          onClose={() => setDeleteGroup(null)}
+        />
+      )}
     </SplitView>
   )
 }
@@ -874,9 +1075,14 @@ export function RulesView() {
 function RuleOrigin({ rule }: { rule: Rule }) {
   const { t } = useTranslation()
   const client = agentSource(rule)
+  const bundle = importSource(rule)
   const expires = rule.expiresAt ? new Date(rule.expiresAt) : null
   const parts = [
     client !== null && t('rules.source.by', { client }),
+    bundle !== null &&
+      (bundle
+        ? t('rules.source.importedFrom', { name: bundle })
+        : t('rules.source.imported')),
     expires &&
       !Number.isNaN(expires.getTime()) &&
       t('rules.expires', { time: expires.toLocaleString() }),

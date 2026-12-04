@@ -184,6 +184,7 @@ func (s *Server) routes(mux router) {
 
 	mux.HandleFunc("/api/intercept/rules", s.handleRules)
 	mux.HandleFunc("/api/intercept/rules/", s.handleRule)
+	mux.HandleFunc("/api/intercept/rule-share/", s.handleRuleShare)
 
 	mux.HandleFunc("/api/plugins", s.handlePlugins)
 	mux.HandleFunc("/api/plugins/", s.handlePlugin)

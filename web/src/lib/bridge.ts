@@ -110,6 +110,73 @@ export interface RuleRegexPreviewResult {
   tooLarge?: boolean
 }
 
+/** 规则包里的一条规则（对应 Go 侧 service.SharedRule）。 */
+export interface SharedRule {
+  name: string
+  description?: string
+  priority: number
+  logicOperator?: 'AND' | 'OR'
+  conditions: InterceptRule['conditions']
+  actions: InterceptRule['actions']
+  tags?: string[]
+}
+
+export type RuleImpactLevel = 'high' | 'medium' | 'low'
+
+export interface RuleImpact {
+  action: string
+  level: RuleImpactLevel
+  target?: string
+}
+
+/** 导入预览里的一条规则；error 不为空时不能导入。 */
+export interface RuleImportItem {
+  index: number
+  rule: SharedRule
+  error?: string
+  level?: RuleImpactLevel
+  impacts?: RuleImpact[]
+  anyHost?: boolean
+  duplicate?: boolean
+}
+
+export interface RuleImportPreview {
+  name: string
+  exportedAt?: string
+  rules: RuleImportItem[]
+}
+
+export interface RuleExportCheck {
+  id: string
+  name: string
+  error?: string
+}
+
+/** 要导出的规则里一处含凭据的值（对应 Go 侧 service.RuleSecret），不带原值。 */
+export interface RuleSecret {
+  id: string
+  ruleId: string
+  section: 'conditions' | 'actions'
+  index: number
+  type: string
+  kind: 'header' | 'url' | 'query' | 'body'
+  header?: string
+  fields?: string[]
+  breaksImport?: boolean
+}
+
+export interface RuleExportScan {
+  rules: RuleExportCheck[]
+  secrets: RuleSecret[]
+}
+
+export interface RuleExport {
+  bundle: string
+  code: string
+  rules: number
+  cleared: number
+}
+
 export interface AppConfig {
   port: number
   enableHTTPS: boolean
@@ -570,6 +637,15 @@ export const Bridge = {
   /** 以已捕获会话为蓝本新建规则；失败时的错误文本是稳定代码（见 Go 侧 service.ErrMockBody* 等）。 */
   createRuleFromFlow: (id: string, kind: string, name: string) =>
     call<InterceptRule>('CreateRuleFromFlow', id, kind, name),
+  previewRuleImport: (text: string) => call<RuleImportPreview>('PreviewRuleImport', text),
+  /** 规则以停用状态导入；失败时的错误文本是稳定代码（rule_bundle_invalid 等）。 */
+  importRules: (text: string, indexes: number[]) =>
+    call<{ rules: InterceptRule[] }>('ImportRules', text, indexes),
+  /** 弹出选择文件对话框并返回文件内容，取消时为空串。 */
+  readRuleImportFile: (title: string) => call<string>('ReadRuleImportFile', title),
+  scanRuleExport: (ids: string[]) => call<RuleExportScan>('ScanRuleExport', ids),
+  exportRules: (ids: string[], name: string, keep: string[]) =>
+    call<RuleExport>('ExportRules', { ids, name, keep }),
 
   // 重发 / 构造器 / 证书
   resendFlow: (id: string) => call<boolean>('ResendFlow', id),

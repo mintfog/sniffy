@@ -1056,7 +1056,8 @@
       "delete": "刪除規則",
       "disable": "停用規則",
       "duplicate": "複製規則",
-      "enable": "啟用規則"
+      "enable": "啟用規則",
+      "export": "匯出規則…"
     },
     "param": {
       "contentTypeOptional": "application/json（留空則不改）",
@@ -1103,9 +1104,115 @@
       "user": "我建立的",
       "mcp": "MCP 建立的",
       "badge": "MCP",
-      "by": "由 {{client}} 經 MCP 建立"
+      "by": "由 {{client}} 經 MCP 建立",
+      "import": "匯入的",
+      "importBadge": "匯入",
+      "imported": "匯入的規則",
+      "importedFrom": "從「{{name}}」匯入"
     },
-    "expires": "{{time}} 到期後自動刪除"
+    "expires": "{{time}} 到期後自動刪除",
+    "tags": {
+      "label": "標籤",
+      "placeholder": "輸入後按 Enter，多個以逗號分隔",
+      "remove": "移除標籤 {{tag}}",
+      "filter": "依標籤篩選",
+      "all": "全部標籤",
+      "group": "標籤「{{tag}}」",
+      "enableAll": "啟用這一組",
+      "disableAll": "停用這一組",
+      "deleteAll": "刪除這一組…",
+      "deleteTitle": "刪除標籤「{{tag}}」下的規則？",
+      "deleteMessage": "將刪除 {{count}} 條規則，刪除後無法復原。",
+      "deleteConfirm": "刪除"
+    },
+    "share": {
+      "cancel": "取消",
+      "close": "關閉",
+      "menu": {
+        "label": "匯入與匯出",
+        "import": "匯入規則…",
+        "export": "匯出列表中的 {{count}} 條規則…"
+      },
+      "level": {
+        "high": "高影響",
+        "medium": "中影響",
+        "low": "低影響"
+      },
+      "impact": {
+        "redirect": "把請求轉到別的位址，Cookie 與驗證標頭會一起帶過去",
+        "redirect_target": "把請求轉到 {{target}}，Cookie 與驗證標頭會一起帶過去",
+        "modify_url": "改寫請求位址，Cookie 與驗證標頭會跟著送到新位址",
+        "modify_url_target": "把請求位址改到 {{target}}，Cookie 與驗證標頭會一起帶過去",
+        "auto_respond": "直接回傳偽造的回應，網頁裡相當於能執行任意指令碼",
+        "modify_response_body": "改寫回傳的內容，網頁裡相當於能執行任意指令碼",
+        "modify_response_headers": "改寫回應標頭，能設定 Cookie、移除 CSP 等安全標頭",
+        "modify_headers": "改寫送出的請求標頭",
+        "modify_body": "改寫送出的請求本文",
+        "replace_body": "取代送出的請求本文",
+        "modify_method": "改寫請求方法",
+        "modify_status": "改寫回應狀態碼",
+        "block": "攔截請求",
+        "delay": "延遲請求"
+      },
+      "import": {
+        "title": "匯入規則",
+        "pasteLabel": "分享碼或規則檔內容",
+        "pastePlaceholder": "貼上以 sniffy-rules:v1: 開頭的分享碼，或 .sniffy-rules.json 檔案的內容",
+        "pickFile": "選擇檔案…",
+        "fileTitle": "選擇要匯入的規則檔",
+        "preview": "預覽",
+        "back": "返回",
+        "confirm": "匯入 {{count}} 條",
+        "unnamed": "未命名的規則包",
+        "count": "共 {{count}} 條",
+        "disabledNote": "匯入的規則都是停用的。請看清每條規則會做什麼，再在規則列表裡逐條啟用。",
+        "duplicate": "已存在",
+        "anyHost": "條件沒有限定網站，可能命中所有網站的請求",
+        "invalid": "無法匯入：{{error}}"
+      },
+      "export": {
+        "title": "匯出 {{count}} 條規則",
+        "name": "名稱",
+        "nameHint": "對方匯入後，規則的來源與標籤會顯示這個名稱。",
+        "defaultName": "Sniffy 規則",
+        "scanning": "正在檢查權杖、密碼等機密…",
+        "secretsTitle": "可能含機密的值（{{count}}）",
+        "secretsHint": "勾選的值會在匯出內容裡清空。確認對方需要、且可以分享時再取消勾選。",
+        "noSecrets": "沒有發現權杖、密碼等機密。",
+        "clear": "清空",
+        "keep": "保留",
+        "breaksImport": "清空後條件缺少取值，對方匯入時會拒絕這條規則",
+        "fields": "欄位 {{fields}}",
+        "where": {
+          "condition": "條件 {{n}}",
+          "action": "動作 {{n}}"
+        },
+        "kind": {
+          "header": "{{name}} 標頭",
+          "url": "URL",
+          "query": "查詢參數",
+          "body": "本文"
+        },
+        "rejectedTitle": "{{count}} 條規則對方無法匯入",
+        "rejectedItem": "{{name}}：{{error}}",
+        "copyCode": "複製分享碼",
+        "saveFile": "儲存為檔案…",
+        "copied": "分享碼已複製",
+        "saved": "已儲存",
+        "copyFailed": "複製失敗，請改為儲存檔案",
+        "clearedCount": "將清空 {{count}} 處"
+      },
+      "error": {
+        "rule_bundle_invalid": "這不是 Sniffy 的分享碼或規則檔。",
+        "rule_bundle_too_new": "這些規則來自較新版本的 Sniffy，請先更新再匯入。",
+        "rule_bundle_too_large": "規則包太大，超出匯入上限（4 MiB、500 條）。",
+        "rule_share_code_invalid": "分享碼不完整或已損毀，請重新完整複製。",
+        "rule_import_empty": "沒有可匯入的規則。",
+        "rule_import_rejected": "選取的規則裡有無法匯入的，請重新預覽。",
+        "rule_export_empty": "沒有可匯出的規則。",
+        "unknown": "操作失敗：{{message}}"
+      }
+    }
   },
   "settings": {
     "about": {
@@ -2124,6 +2231,7 @@
         "test_plugin": "在擷取到的工作階段上試跑外掛，不影響即時流量",
         "save_rule": "建立或修改重寫規則",
         "delete_rule": "刪除重寫規則",
+        "import_rules": "匯入別人分享的重寫規則，匯入後為停用",
         "save_plugin": "安裝或修改 JS 外掛，新外掛預設不啟用",
         "delete_plugin": "刪除外掛",
         "set_capture_profile": "切換擷取範圍方案",

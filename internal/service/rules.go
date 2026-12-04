@@ -73,6 +73,7 @@ type InterceptAction struct {
 type ruleStore struct {
 	mu    sync.RWMutex
 	order []string
+	// items 里的规则一经写入不再改动，改动一律换成新副本：list 与 get 交出的指针会在锁外被读。
 	items map[string]*InterceptRule
 	path  string // 持久化文件;为空则仅内存
 
@@ -256,8 +257,34 @@ func (rs *ruleStore) create(r *InterceptRule) *InterceptRule {
 	return rs.createLocked(r)
 }
 
+// appendAll 按顺序新建规则，排在现有规则之后（优先级从当前最大值起每条加 10），只落盘与通知一次。
+func (rs *ruleStore) appendAll(rules []*InterceptRule) []*InterceptRule {
+	defer rs.changed()
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	base := 0
+	for _, existing := range rs.items {
+		base = max(base, existing.Priority)
+	}
+	for i, r := range rules {
+		r.Priority = base + 10*(i+1)
+		rs.insertLocked(r)
+	}
+	rs.save()
+	rs.scheduleExpiryLocked()
+	return rules
+}
+
 // createLocked 生成 id 与时间戳并写入，调用方需持有 rs.mu。
 func (rs *ruleStore) createLocked(r *InterceptRule) *InterceptRule {
+	rs.insertLocked(r)
+	rs.save()
+	rs.scheduleExpiryLocked()
+	return r
+}
+
+// insertLocked 是不落盘的 createLocked。
+func (rs *ruleStore) insertLocked(r *InterceptRule) {
 	now := rs.stampLocked()
 	r.ID = "rule-" + flow.NewID()
 	r.CreatedAt = now
@@ -268,9 +295,6 @@ func (rs *ruleStore) createLocked(r *InterceptRule) *InterceptRule {
 	r.setExpiry()
 	rs.items[r.ID] = r
 	rs.order = append(rs.order, r.ID)
-	rs.save()
-	rs.scheduleExpiryLocked()
-	return r
 }
 
 // update 整条替换规则。来源与到期时刻是规则的属性，不随界面或 REST 的编辑改变。
@@ -315,12 +339,14 @@ func (rs *ruleStore) toggle(id string, enabled bool) (*InterceptRule, bool) {
 		rs.mu.Unlock()
 		return nil, false
 	}
-	r.Enabled = enabled
-	r.UpdatedAt = rs.stampLocked()
+	c := *r
+	c.Enabled = enabled
+	c.UpdatedAt = rs.stampLocked()
+	rs.items[id] = &c
 	rs.save()
 	rs.mu.Unlock()
 	rs.changed()
-	return r, true
+	return &c, true
 }
 
 func (rs *ruleStore) delete(id string) {

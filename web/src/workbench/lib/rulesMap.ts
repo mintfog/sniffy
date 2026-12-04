@@ -68,6 +68,7 @@ export interface Rule {
   extraConditions?: InterceptCondition[]
   /** UI 无法表达、按原样透传保留的动作。 */
   extraActions?: InterceptAction[]
+  tags?: string[]
   /** 以下三项只读：来源与到期时刻由后端维护，保存时不回传；updatedAt 用来判断后端的版本是否更新。 */
   createdBy?: string
   expiresAt?: string
@@ -76,11 +77,20 @@ export interface Rule {
 
 /** MCP 创建的规则的来源前缀，与 internal/service.AgentSourcePrefix 一致。 */
 const AGENT_SOURCE_PREFIX = 'mcp:'
+/** 导入的规则的来源前缀，与 internal/service.RuleImportSourcePrefix 一致。 */
+const IMPORT_SOURCE_PREFIX = 'import:'
 
 /** 规则经 MCP 创建时返回客户端名称，否则返回 null。 */
 export function agentSource(r: Pick<Rule, 'createdBy'>): string | null {
   return r.createdBy?.startsWith(AGENT_SOURCE_PREFIX)
     ? r.createdBy.slice(AGENT_SOURCE_PREFIX.length)
+    : null
+}
+
+/** 规则是导入的时返回包名（可能为空串），否则返回 null。 */
+export function importSource(r: Pick<Rule, 'createdBy'>): string | null {
+  return r.createdBy?.startsWith(IMPORT_SOURCE_PREFIX)
+    ? r.createdBy.slice(IMPORT_SOURCE_PREFIX.length)
     : null
 }
 
@@ -223,6 +233,7 @@ export function toInterceptRule(r: Rule): InterceptRule {
     logicOperator: r.logic === 'or' ? 'OR' : 'AND',
     conditions: [...r.conditions.map(toCanonCondition), ...(r.extraConditions ?? [])],
     actions: [...r.actions.map(toCanonAction), ...(r.extraActions ?? [])],
+    tags: r.tags?.length ? r.tags : undefined,
     createdAt: '',
     updatedAt: '',
   }
@@ -329,6 +340,7 @@ export function toLocalRule(ir: InterceptRule): Rule {
     logic: ir.logicOperator === 'OR' ? 'or' : 'and',
     conditions,
     actions,
+    tags: ir.tags?.length ? ir.tags : undefined,
     createdBy: ir.createdBy || undefined,
     expiresAt: ir.expiresAt || undefined,
     updatedAt: ir.updatedAt || undefined,

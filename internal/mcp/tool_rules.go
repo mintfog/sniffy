@@ -32,7 +32,7 @@ var listRulesTool = &sdk.Tool{
 	Title: "List intercept rules",
 	Description: "List Sniffy's intercept rules in the order they are evaluated: id, name, enabled, conditions (type, operator, value), logic and actions with their parameters. " +
 		"Header values are redacted by header name and URLs by query parameter, with fingerprints; mock and replacement bodies show their first 200 characters and size, JSON fields redacted. Other long values are cut at 2000 characters. " +
-		"createdBy is mcp:<client> for rules created through MCP and empty for rules the user made; expiresAt is when a temporary rule is deleted. " +
+		"createdBy is mcp:<client> for rules created through MCP, import:<bundle name> for rules imported from a shared bundle, and empty for rules the user made; expiresAt is when a temporary rule is deleted. " +
 		"Use it to check whether a rule is changing the traffic you are looking at.",
 	InputSchema: mustSchema[rulesInput](),
 	Annotations: readOnly(),

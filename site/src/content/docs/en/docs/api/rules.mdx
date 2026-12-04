@@ -1,6 +1,6 @@
 ---
 title: Rewrite rules
-description: Create, read, update, and delete rewrite rules, and toggle them individually.
+description: Create, read, update, and delete rewrite rules, toggle them individually, and import and export rule packs.
 ---
 
 import Endpoint from "@/components/docs/Endpoint.astro";
@@ -197,27 +197,48 @@ Returns 200 with `data` omitted. Deleting an unknown id also returns 200 — ide
 
 ---
 
-## Importing a set of rules
+## Importing and exporting rule packs
 
-There's no bulk endpoint; loop over creates:
+A rule pack is the file and share code used for [sharing rules](/en/docs/rules/#sharing-rules). All four endpoints accept only `POST` with a JSON body.
+
+<Endpoint method="POST" path="/api/intercept/rule-share/scan" />
+
+Checks the rules to export: whether the recipient's Sniffy would reject each one, and which places may hold tokens, passwords or other secrets (original values are not returned).
 
 ```bash
-jq -c '.[]' rules.json | while read -r rule; do
-  curl -s -X POST $SNIFFY_API/api/intercept/rules \
+curl -s -X POST "$SNIFFY_API/api/intercept/rule-share/scan" \
+  -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"ids": ["rule-…", "rule-…"]}'
+```
+
+<Endpoint method="POST" path="/api/intercept/rule-share/export" />
+
+Packs the rules. `keep` lists the `id`s of scanned places to keep as they are; every other secret found is cleared. Returns `bundle` (the `.sniffy-rules.json` content) and `code` (the share code).
+
+```bash
+curl -s -X POST "$SNIFFY_API/api/intercept/rule-share/export" \
+  -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"ids": ["rule-…"], "name": "API mocks", "keep": []}' | jq -r '.data.bundle' > mocks.sniffy-rules.json
+```
+
+<Endpoint method="POST" path="/api/intercept/rule-share/preview" />
+
+Previews rules to import without writing them. `text` can be a share code, the content of a `.sniffy-rules.json` file, or a rules array as in `rules.json`. Each rule comes with its position `index` in the pack, impact `level` (`high` / `medium` / `low`), the impact of each action, whether it may match every site (`anyHost`), whether it's already present (`duplicate`), and an `error` when it fails validation.
+
+<Endpoint method="POST" path="/api/intercept/rule-share/import" />
+
+Imports the rules at `indexes` (the `index` from the preview); without it, every rule that passes validation and isn't already present. They are written disabled, after the existing rules.
+
+```bash
+jq -n --rawfile text mocks.sniffy-rules.json '{text: $text, indexes: [0, 1]}' |
+  curl -s -X POST "$SNIFFY_API/api/intercept/rule-share/import" \
     -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d "$rule" | jq -r '.data.id'
-done
+    -H "Content-Type: application/json" -d @-
 ```
 
-And to export everything currently configured:
-
-```bash
-curl -s "$SNIFFY_API/api/intercept/rules?pageSize=1000" \
-  -H "Authorization: Bearer $SNIFFY_API_TOKEN" | jq '.data' > rules.json
-```
-
-The exported structure can be used as input to the import loop above. New IDs are generated during import.
+On failure `message` is a stable code: `rule_bundle_invalid` (not a rule pack), `rule_bundle_too_new` (from a newer version), `rule_bundle_too_large` (over 4 MiB or 500 rules, status 413), `rule_share_code_invalid` (damaged share code), `rule_import_empty` (no rule selected), `rule_import_rejected` (a selected rule can't be imported), `rule_export_empty` (no rules to export).
 
 ---
 

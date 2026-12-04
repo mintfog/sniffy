@@ -365,6 +365,7 @@ var routePaths = []string{
 	"/api/intercept/rules",
 	"/api/intercept/rules/abc",
 	"/api/intercept/rules/abc/toggle",
+	"/api/intercept/rule-share/preview",
 	"/api/plugins",
 	"/api/plugins/demo",
 	"/api/plugins/demo/enable",
@@ -496,6 +497,7 @@ func TestPathVariantsRejected(t *testing.T) {
 		{http.MethodDelete, "/api/plugins/demo/junk", http.StatusNotFound},
 		{http.MethodDelete, "/api/intercept/rules/abc/junk", http.StatusNotFound},
 		{http.MethodPost, "/api/intercept/rules/abc/toggle/junk", http.StatusNotFound},
+		{http.MethodPost, "/api/intercept/rule-share/import/junk", http.StatusNotFound},
 		// 断点 ID 解析错误返回 400，未知动作返回 404。
 		{http.MethodPost, "/api/breakpoints/abc/resume/junk", http.StatusBadRequest},
 		{http.MethodPost, "/api/breakpoints/rules/abc/toggle/junk", http.StatusBadRequest},

@@ -1,6 +1,6 @@
 ---
 title: 重写规则
-description: 增删改查重写规则，以及单条启停。
+description: 增删改查重写规则、单条启停，以及规则包的导入与导出。
 ---
 
 import Endpoint from "@/components/docs/Endpoint.astro";
@@ -197,27 +197,48 @@ curl -X DELETE "$SNIFFY_API/api/intercept/rules/$ID" \
 
 ---
 
-## 批量导入一组规则
+## 导入与导出规则包
 
-接口没有批量端点，循环创建即可：
+规则包是[分享规则](/docs/rules/#分享规则)用的文件与分享码。四个端点都只接受 `POST`，请求体是 JSON。
+
+<Endpoint method="POST" path="/api/intercept/rule-share/scan" />
+
+检查要导出的规则：每条规则对方导入时会不会被拒绝，哪些位置可能含令牌、密码等机密（不返回原值）。
 
 ```bash
-jq -c '.[]' rules.json | while read -r rule; do
-  curl -s -X POST $SNIFFY_API/api/intercept/rules \
+curl -s -X POST "$SNIFFY_API/api/intercept/rule-share/scan" \
+  -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"ids": ["rule-…", "rule-…"]}'
+```
+
+<Endpoint method="POST" path="/api/intercept/rule-share/export" />
+
+打包规则。`keep` 里列出扫描结果中要原样保留的位置 `id`，其余扫到的机密一律清空。返回 `bundle`（`.sniffy-rules.json` 文件内容）与 `code`（分享码）。
+
+```bash
+curl -s -X POST "$SNIFFY_API/api/intercept/rule-share/export" \
+  -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"ids": ["rule-…"], "name": "联调 Mock", "keep": []}' | jq -r '.data.bundle' > mock.sniffy-rules.json
+```
+
+<Endpoint method="POST" path="/api/intercept/rule-share/preview" />
+
+预览要导入的规则，不写入。`text` 可以是分享码、`.sniffy-rules.json` 的内容，或 `rules.json` 式的规则数组。每条规则返回包内序号 `index`、影响等级 `level`（`high` / `medium` / `low`）、各动作的影响、是否可能命中所有网站 `anyHost`、是否已存在 `duplicate`，校验不通过时给出 `error`。
+
+<Endpoint method="POST" path="/api/intercept/rule-share/import" />
+
+按 `indexes`（预览里的 `index`）导入规则，不给时导入所有通过校验且不重复的规则。规则以停用状态写入，排在现有规则之后。
+
+```bash
+jq -n --rawfile text mock.sniffy-rules.json '{text: $text, indexes: [0, 1]}' |
+  curl -s -X POST "$SNIFFY_API/api/intercept/rule-share/import" \
     -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d "$rule" | jq -r '.data.id'
-done
+    -H "Content-Type: application/json" -d @-
 ```
 
-反过来导出当前全部规则：
-
-```bash
-curl -s "$SNIFFY_API/api/intercept/rules?pageSize=1000" \
-  -H "Authorization: Bearer $SNIFFY_API_TOKEN" | jq '.data' > rules.json
-```
-
-导出的结构可作为上述导入循环的输入，导入时会生成新的 `id`。
+出错时 `message` 是稳定代码：`rule_bundle_invalid`（不是规则包）、`rule_bundle_too_new`（来自更新的版本）、`rule_bundle_too_large`（超过 4 MiB 或 500 条，状态码 413）、`rule_share_code_invalid`（分享码损坏）、`rule_import_empty`（没有选中规则）、`rule_import_rejected`（选中了无法导入的规则）、`rule_export_empty`（没有可导出的规则）。
 
 ---
 

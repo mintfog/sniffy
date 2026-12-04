@@ -30,7 +30,7 @@ Typical flow: get_status shows the proxy address and how to route a command thro
 
 To see what a command or app sent, run it, then call search_sessions with since set to when it started, such as 2m. summarize_traffic maps endpoints and finds slow or failing ones; compare_sessions shows why one request works and another fails; get_messages reads WebSocket and stream messages and rebuilds LLM responses from SSE; list_rules and get_plugins show what is rewriting traffic; test_plugin tries plugin code on a captured session without touching live traffic.
 
-When the user has allowed changes, save_rule creates an intercept rule, or changes the rule whose id it is given, and delete_rule deletes one; rules take effect on live traffic at once. Try a new rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. save_plugin and delete_plugin manage JS plugins the same way; try the source with test_plugin first. New plugins start disabled unless enabled is true; turning a plugin on and changing a plugin the user installed ask the user first.
+When the user has allowed changes, save_rule creates an intercept rule, or changes the rule whose id it is given, and delete_rule deletes one; rules take effect on live traffic at once. Try a new rule with dryRun first, give temporary rules a ttlMinutes, and remove rules you no longer need. import_rules imports rules someone shared, always disabled. save_plugin and delete_plugin manage JS plugins the same way; try the source with test_plugin first. New plugins start disabled unless enabled is true; turning a plugin on and changing a plugin the user installed ask the user first.
 
 When the user has allowed sending requests, send_request sends one and waits for the response; fromSession resends a captured session with its credentials taken from Sniffy, so they never pass through you.`
 
@@ -259,6 +259,7 @@ func (s *Server) modifyTools() []toolDef {
 	return []toolDef{
 		defineAudited(s, tierModify, saveRuleTool, s.saveRule),
 		defineAudited(s, tierModify, deleteRuleTool, s.deleteRule),
+		defineAudited(s, tierModify, importRulesTool, s.importRules),
 		defineAudited(s, tierModify, savePluginTool, s.savePlugin),
 		defineAudited(s, tierModify, deletePluginTool, s.deletePlugin),
 		defineAudited(s, tierModify, setCaptureProfileTool, s.setCaptureProfile),

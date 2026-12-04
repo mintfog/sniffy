@@ -8,6 +8,8 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -28,13 +30,25 @@ func (s *Service) AgentRules(fields []string, reveal bool) []InterceptRule {
 // Rule 返回脱敏后的规则副本，脱敏方式同 AgentRules。
 func (r *AgentRedactor) Rule(rule *InterceptRule) InterceptRule {
 	c := copyRule(rule)
-	for i := range c.Conditions {
-		redactCondition(&c.Conditions[i], r)
-	}
-	for i := range c.Actions {
-		redactAction(&c.Actions[i], r)
-	}
+	eachRuleValue(&c, func(v ruleValue) {
+		v.set(mapStrings(v.get(), r.valueFunc(v)))
+	})
 	return c
+}
+
+// valueFunc 返回脱敏规则里一处值的函数，正文只给摘要。
+func (r *AgentRedactor) valueFunc(v ruleValue) func(string) string {
+	switch v.kind {
+	case ruleHeaderValue:
+		return func(s string) string { return r.Header(v.header, s) }
+	case ruleURLPart:
+		return func(s string) string { return redactURLValue(s, r) }
+	case ruleQuery:
+		return func(s string) string { return redactQuery(s, r) }
+	case ruleURL:
+		return r.URL
+	}
+	return func(s string) string { return ruleBodySummary(s, r) }
 }
 
 // copyRule 经 JSON 深拷贝规则，与规则落盘的形态一致，脱敏时不会改到存储里的规则。
@@ -45,22 +59,114 @@ func copyRule(rule *InterceptRule) InterceptRule {
 	return c
 }
 
-func redactCondition(c *InterceptCondition, r *AgentRedactor) {
-	var redact func(string) string
-	switch c.Type {
-	case "request_header", "response_header":
-		if c.HeaderName == "" {
-			return
+// ruleValueKind 决定规则里一处值按什么脱敏。
+type ruleValueKind int
+
+const (
+	// ruleHeaderValue 是头值，按 ruleValue.header 判定。
+	ruleHeaderValue ruleValueKind = iota
+	// ruleURLPart 是 url 条件的值，常是 URL 的一段，见 redactURLValue。
+	ruleURLPart
+	// ruleQuery 是 url_query 条件的值。
+	ruleQuery
+	// ruleURL 是完整的 URL：redirect 的目标、modify_url 的替换值。
+	ruleURL
+	// ruleBody 是用户写的正文：mock 响应体与各类正文替换值。
+	ruleBody
+)
+
+// ruleValue 是规则里一处可能含凭据的值。值可能是字符串，也可能是字符串列表（in_list 的值）。
+type ruleValue struct {
+	// section 是 conditions 或 actions，index 是在其中的序号。
+	section string
+	index   int
+	// path 在一条规则内唯一，形如 actions[1].headers.add.Authorization。
+	path   string
+	kind   ruleValueKind
+	header string
+	get    func() any
+	set    func(any)
+}
+
+// eachRuleValue 按固定顺序访问规则里可能含凭据的值，头名按字典序；visit 可以经 set 改写。
+func eachRuleValue(rule *InterceptRule, visit func(ruleValue)) {
+	for i := range rule.Conditions {
+		c := &rule.Conditions[i]
+		var kind ruleValueKind
+		switch c.Type {
+		case "request_header", "response_header":
+			if c.HeaderName == "" {
+				continue
+			}
+			kind = ruleHeaderValue
+		case "url":
+			kind = ruleURLPart
+		case "url_query":
+			kind = ruleQuery
+		default:
+			continue
 		}
-		redact = func(v string) string { return r.Header(c.HeaderName, v) }
-	case "url":
-		redact = func(v string) string { return redactURLValue(v, r) }
-	case "url_query":
-		redact = func(v string) string { return redactQuery(v, r) }
-	default:
+		base := fmt.Sprintf("conditions[%d]", i)
+		visit(ruleValue{section: "conditions", index: i, path: base + ".value", kind: kind, header: c.HeaderName,
+			get: func() any { return c.Value }, set: func(v any) { c.Value = v }})
+		if c.Value2 != nil {
+			visit(ruleValue{section: "conditions", index: i, path: base + ".value2", kind: kind, header: c.HeaderName,
+				get: func() any { return c.Value2 }, set: func(v any) { c.Value2 = v }})
+		}
+	}
+	for i := range rule.Actions {
+		eachActionValue(i, &rule.Actions[i], visit)
+	}
+}
+
+func eachActionValue(i int, a *InterceptAction, visit func(ruleValue)) {
+	p := a.Parameters
+	if p == nil {
 		return
 	}
-	c.Value, c.Value2 = mapStrings(c.Value, redact), mapStrings(c.Value2, redact)
+	base := fmt.Sprintf("actions[%d]", i)
+	param := func(m map[string]any, key, path string, kind ruleValueKind, header string) {
+		if _, ok := m[key]; ok {
+			visit(ruleValue{section: "actions", index: i, path: base + path, kind: kind, header: header,
+				get: func() any { return m[key] }, set: func(v any) { m[key] = v }})
+		}
+	}
+	headerMap := func(v any, path string) {
+		m, _ := v.(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			param(m, name, path+"."+name, ruleHeaderValue, name)
+		}
+	}
+	switch a.Type {
+	case "modify_headers", "modify_response_headers":
+		if name, _ := p["name"].(string); name != "" {
+			param(p, "value", ".value", ruleHeaderValue, name)
+		}
+		key := "headers"
+		if a.Type == "modify_response_headers" {
+			key = "responseHeaders"
+		}
+		if ops, ok := p[key].(map[string]any); ok {
+			for _, op := range []string{"add", "modify"} {
+				headerMap(ops[op], "."+key+"."+op)
+			}
+		}
+	case "auto_respond":
+		if resp, ok := p["response"].(map[string]any); ok {
+			headerMap(resp["headers"], ".response.headers")
+			param(resp, "body", ".response.body", ruleBody, "")
+		}
+	case "redirect":
+		param(p, "url", ".url", ruleURL, "")
+	case "modify_url":
+		param(p, "replacement", ".replacement", ruleURL, "")
+	case "replace_body":
+		param(p, "body", ".body", ruleBody, "")
+	case "modify_body":
+		param(p, "bodyReplacement", ".bodyReplacement", ruleBody, "")
+	case "modify_response_body":
+		param(p, "responseBodyReplacement", ".responseBodyReplacement", ruleBody, "")
+	}
 }
 
 // redactURLValue 脱敏 url 条件的值。值常是 URL 的一段，例如 access_token=abc 或 /cb/token=abc：
@@ -99,62 +205,6 @@ func redactQuery(q string, r *AgentRedactor) string {
 		return prefix + tail
 	}
 	return prefix + rest
-}
-
-func redactAction(a *InterceptAction, r *AgentRedactor) {
-	p := a.Parameters
-	if p == nil {
-		return
-	}
-	body := func(v string) string { return ruleBodySummary(v, r) }
-	switch a.Type {
-	case "modify_headers", "modify_response_headers":
-		if name, _ := p["name"].(string); name != "" {
-			mapParam(p, "value", func(v string) string { return r.Header(name, v) })
-		}
-		key := "headers"
-		if a.Type == "modify_response_headers" {
-			key = "responseHeaders"
-		}
-		if ops, ok := p[key].(map[string]any); ok {
-			for _, op := range []string{"add", "modify"} {
-				redactHeaderMap(ops[op], r)
-			}
-		}
-	case "auto_respond":
-		if resp, ok := p["response"].(map[string]any); ok {
-			redactHeaderMap(resp["headers"], r)
-			mapParam(resp, "body", body)
-		}
-	case "redirect":
-		mapParam(p, "url", r.URL)
-	case "modify_url":
-		mapParam(p, "replacement", r.URL)
-	case "replace_body":
-		mapParam(p, "body", body)
-	case "modify_body":
-		mapParam(p, "bodyReplacement", body)
-	case "modify_response_body":
-		mapParam(p, "responseBodyReplacement", body)
-	}
-}
-
-// mapParam 对 m[key] 套用 mapStrings，没有这个键时不添加。
-func mapParam(m map[string]any, key string, f func(string) string) {
-	if v, ok := m[key]; ok {
-		m[key] = mapStrings(v, f)
-	}
-}
-
-// redactHeaderMap 按头名脱敏「头名 → 值或值列表」的参数。
-func redactHeaderMap(v any, r *AgentRedactor) {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return
-	}
-	for name, val := range m {
-		m[name] = mapStrings(val, func(s string) string { return r.Header(name, s) })
-	}
 }
 
 // mapStrings 对字符串或字符串列表逐个套用 f，其余类型原样返回；nil 仍是 nil。
@@ -212,6 +262,7 @@ func guessBodyKind(text string) string {
 }
 
 // namesSensitiveField 报告文本里是否有「敏感字段名=值」或「敏感字段名: 值」的片段，片段按空白与 & 切分。
+// 字段名去掉首尾的引号括号等符号：解析失败的 JSON 会切出 {"token" 这样的片段，它也会作为字段名报给 z.seen。
 func namesSensitiveField(text string, z *sanitizer) bool {
 	pieces := strings.FieldsFunc(text, func(c rune) bool { return c == '&' || unicode.IsSpace(c) })
 	for _, piece := range pieces {
@@ -219,6 +270,7 @@ func namesSensitiveField(text string, z *sanitizer) bool {
 		if !found {
 			name, _, found = strings.Cut(piece, ":")
 		}
+		name = strings.TrimFunc(name, func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
 		if found && z.sensitive(name) {
 			return true
 		}

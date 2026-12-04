@@ -153,6 +153,28 @@ func TestRuleStoreToggle(t *testing.T) {
 	}
 }
 
+// TestRuleStoreToggleCopies 要在 -race 下才有意义：toggle 原地改存储里的规则时，锁外读 list 交出的指针会竞争。
+func TestRuleStoreToggleCopies(t *testing.T) {
+	t.Parallel()
+	rs := newRuleStore("")
+	created := rs.create(newRule("规则", true))
+	before := rs.list()[0]
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 100 {
+			rs.toggle(created.ID, i%2 == 0)
+		}
+	})
+	for range 100 {
+		copyRule(rs.list()[0])
+	}
+	wg.Wait()
+	if !before.Enabled {
+		t.Error("toggle 改动了已交出的规则")
+	}
+}
+
 func TestRuleStoreDeleteKeepsOrder(t *testing.T) {
 	t.Parallel()
 	rs := newRuleStore("")
