@@ -155,6 +155,33 @@ const driverSrc = `
 })();
 `
 
+// 钩子位掩码中的位，取值须与 hookProbe 一致。
+const (
+	hookRequest uint32 = 1 << iota
+	hookResponse
+	hookWS
+	hookStream
+)
+
+// hookProbe 求值为脚本当前定义为函数的钩子位掩码。与 driverSrc 一样用 typeof 判断：let/const 声明的钩子不是全局对象的属性。
+var hookProbe = goja.MustCompile("hook-probe", `
+(typeof onRequest === 'function' ? 1 : 0) |
+(typeof onResponse === 'function' ? 2 : 0) |
+(typeof onWebSocketMessage === 'function' ? 4 : 0) |
+(typeof onStreamMessage === 'function' ? 8 : 0)
+`, false)
+
+func probeHooks(vm *goja.Runtime) (uint32, error) {
+	v, err := vm.RunProgram(hookProbe)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(v.ToInteger()), nil
+}
+
+// defines 供钩子入口在序列化与投递邮箱之前放行未定义的钩子。
+func (p *Plugin) defines(hook uint32) bool { return p.hooks.Load()&hook != 0 }
+
 // initTimeout 返回顶层求值的中断上限，独立于单次钩子预算。
 func (p *Plugin) initTimeout() time.Duration {
 	if d := p.timeout * 10; d > time.Second {
@@ -223,7 +250,12 @@ func (p *Plugin) initVM() error {
 		return err
 	}
 	// 运行用户脚本，定义各阶段钩子。
-	if _, err := vm.RunString(p.cfg.Source); err != nil {
+	_, err := vm.RunString(p.cfg.Source)
+	var hooks uint32
+	if err == nil {
+		hooks, err = probeHooks(vm)
+	}
+	if err != nil {
 		if _, interrupted := errors.AsType[*goja.InterruptedError](err); interrupted {
 			return fmt.Errorf("%w（上限 %v）", ErrInitTimeout, timeout)
 		}
@@ -240,6 +272,7 @@ func (p *Plugin) initVM() error {
 	}
 	p.vm = vm
 	p.driver = driver
+	p.hooks.Store(hooks)
 	return nil
 }
 
@@ -526,6 +559,10 @@ func (p *Plugin) run(phase string, in []byte) (result hookResult) {
 		return result
 	}
 	out, err := p.vm.RunProgram(p.driver)
+	// 脚本只在钩子运行期间执行，钩子的增删只会发生在这里。被中断的运行探测不到结果，沿用旧值。
+	if hooks, probeErr := probeHooks(p.vm); probeErr == nil {
+		p.hooks.Store(hooks)
+	}
 	if err != nil {
 		p.appendLog("error", "runtime error: "+err.Error())
 		return result

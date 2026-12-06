@@ -70,7 +70,8 @@ type Plugin struct {
 
 	vm      *goja.Runtime
 	driver  *goja.Program
-	invoked bool // 调用标记保存在 Go 侧，脚本无法改写
+	invoked bool          // 调用标记保存在 Go 侧，脚本无法改写
+	hooks   atomic.Uint32 // 已定义钩子的位掩码，邮箱 goroutine 写、钩子入口读
 	mailbox chan *job
 	quit    chan struct{}
 	once    sync.Once
@@ -156,11 +157,17 @@ func (p *Plugin) Match(url string) bool {
 
 // OnRequest 执行请求钩子。
 func (p *Plugin) OnRequest(ctx context.Context, f *flow.Flow) flow.Decision {
+	if !p.defines(hookRequest) {
+		return flow.ContinueDecision()
+	}
 	return p.runHTTP("request", f, flow.PhaseRequest)
 }
 
 // OnResponse 执行响应钩子。
 func (p *Plugin) OnResponse(ctx context.Context, f *flow.Flow) flow.Decision {
+	if !p.defines(hookResponse) {
+		return flow.ContinueDecision()
+	}
 	return p.runHTTP("response", f, flow.PhaseResponse)
 }
 
@@ -181,6 +188,9 @@ func (p *Plugin) runHTTP(phase string, f *flow.Flow, ph flow.Phase) flow.Decisio
 
 // OnWebSocketMessage 执行 WS 钩子。
 func (p *Plugin) OnWebSocketMessage(ctx context.Context, m *flow.WSMessage) flow.Decision {
+	if !p.defines(hookWS) {
+		return flow.ContinueDecision()
+	}
 	text, b64 := payloadToJS(m.Data)
 	in, _ := json.Marshal(jsFlow{
 		Direction: m.Direction,
@@ -203,6 +213,9 @@ func (p *Plugin) OnWebSocketMessage(ctx context.Context, m *flow.WSMessage) flow
 
 // OnStreamMessage 执行流消息钩子(SSE / gRPC / 分块)。插件可就地改写 flow.data。
 func (p *Plugin) OnStreamMessage(ctx context.Context, m *flow.StreamMessage) flow.Decision {
+	if !p.defines(hookStream) {
+		return flow.ContinueDecision()
+	}
 	text, b64 := payloadToJS(m.Data)
 	in, _ := json.Marshal(jsFlow{
 		Direction: m.Direction,

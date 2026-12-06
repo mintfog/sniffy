@@ -297,8 +297,8 @@ func TestHookMessageHookFailsOpenOnScriptError(t *testing.T) {
 	}
 }
 
-// 验证未定义消息钩子经过 JSON 往返后保持文本和二进制载荷字节一致。
-func TestHookUndefinedMessageHookKeepsPayloadIntact(t *testing.T) {
+// 验证空消息钩子经过 JSON 往返后保持文本和二进制载荷字节一致。
+func TestHookNoopMessageHookKeepsPayloadIntact(t *testing.T) {
 	cases := []struct {
 		name    string
 		wsType  string
@@ -310,7 +310,7 @@ func TestHookUndefinedMessageHookKeepsPayloadIntact(t *testing.T) {
 		{"grpc 帧", flow.WSBinary, flow.StreamGRPC, []byte{0x08, 0x96, 0x01, 0xff}},
 		{"0x00-0xff 全字节", flow.WSBinary, flow.StreamGRPC, convAllBytes()},
 	}
-	p := mustPlugin(t, Config{ID: "http-only", Source: "function onRequest(f){}"})
+	p := mustPlugin(t, Config{ID: "noop-msg", Source: "function onWebSocketMessage(f){} function onStreamMessage(f){}"})
 	for _, c := range cases {
 		t.Run("ws/"+c.name, func(t *testing.T) {
 			m := hookWSBytesMsg(c.wsType, append([]byte(nil), c.payload...))
@@ -331,6 +331,80 @@ func TestHookUndefinedMessageHookKeepsPayloadIntact(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hookAssertSkipped 断言 call 在入口直接放行：零分配即未序列化、未投递邮箱。
+func hookAssertSkipped(t *testing.T, call func()) {
+	t.Helper()
+	if n := testing.AllocsPerRun(20, call); n != 0 {
+		t.Fatalf("未定义的钩子仍有 %v 次分配，期望直接放行", n)
+	}
+}
+
+// 验证未定义的钩子不进入 VM，消息与 Flow 保持原样。
+func TestHookUndefinedHookSkipsDispatch(t *testing.T) {
+	ctx := context.Background()
+	f := newReqFlow()
+	ws := hookWSMsg("ws-payload")
+	st := hookStreamMsg("stream-payload")
+	cases := []struct {
+		name string
+		src  string
+		call func(p *Plugin) flow.Decision
+	}{
+		{"onRequest", "function onResponse(f){} function onWebSocketMessage(f){} function onStreamMessage(f){}",
+			func(p *Plugin) flow.Decision { return p.OnRequest(ctx, f) }},
+		{"onResponse", "function onRequest(f){} function onWebSocketMessage(f){} function onStreamMessage(f){}",
+			func(p *Plugin) flow.Decision { return p.OnResponse(ctx, f) }},
+		{"onWebSocketMessage", "function onRequest(f){} function onResponse(f){} function onStreamMessage(f){}",
+			func(p *Plugin) flow.Decision { return p.OnWebSocketMessage(ctx, ws) }},
+		{"onStreamMessage", "function onRequest(f){} function onResponse(f){} function onWebSocketMessage(f){}",
+			func(p *Plugin) flow.Decision { return p.OnStreamMessage(ctx, st) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustPlugin(t, Config{ID: "skip-" + c.name, Source: c.src})
+			if d := c.call(p); d.Kind != flow.Continue {
+				t.Fatalf("处置 = %v, 期望 Continue", d.Kind)
+			}
+			hookAssertSkipped(t, func() { c.call(p) })
+		})
+	}
+	if f.Modified || len(f.Executions) != 0 || string(ws.Data) != "ws-payload" || string(st.Data) != "stream-payload" {
+		t.Fatalf("未定义的钩子改动了输入: modified=%v executions=%v ws=%q stream=%q",
+			f.Modified, f.Executions, ws.Data, st.Data)
+	}
+}
+
+// 验证 let/const 声明的箭头函数同样被识别为已定义的钩子。
+func TestHookLexicalDeclarationIsDefined(t *testing.T) {
+	p := mustPlugin(t, Config{ID: "lexical", Source: "const onRequest = (f) => { f.headers['X-Const'] = '1'; };"})
+	f := newReqFlow()
+	p.OnRequest(context.Background(), f)
+	if got := f.Request.Header["X-Const"]; len(got) != 1 || got[0] != "1" {
+		t.Fatalf("X-Const = %v, 期望 [1]", got)
+	}
+}
+
+// 验证钩子在其他钩子运行时被定义或删除后，后续调用按最新定义处理。
+func TestHookDefinedOrRemovedAtRuntime(t *testing.T) {
+	ctx := context.Background()
+	p := mustPlugin(t, Config{ID: "runtime-def", Source: `
+function onWebSocketMessage(m){
+  if (m.data === 'define') { onRequest = function(f){ f.headers['X-Late'] = '1'; }; }
+  if (m.data === 'remove') { onRequest = undefined; }
+}`})
+	f := newReqFlow()
+	hookAssertSkipped(t, func() { p.OnRequest(ctx, f) })
+
+	p.OnWebSocketMessage(ctx, hookWSMsg("define"))
+	p.OnRequest(ctx, f)
+	if got := f.Request.Header["X-Late"]; len(got) != 1 || got[0] != "1" {
+		t.Fatalf("运行时定义的 onRequest 未生效: X-Late = %v", got)
+	}
+
+	p.OnWebSocketMessage(ctx, hookWSMsg("remove"))
+	hookAssertSkipped(t, func() { p.OnRequest(ctx, f) })
 }
 
 // 验证并发消息钩子通过邮箱串行访问 VM，连接之间保持数据隔离。
