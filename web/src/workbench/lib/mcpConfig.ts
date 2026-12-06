@@ -2,10 +2,7 @@ import type { MCPClientConfig } from '@/lib/bridge'
 
 export type McpClientId = MCPClientConfig['id']
 
-/** 接入客户端的页签顺序；other 是 WSL 与 HTTP 这两种不经本机中继的接法。 */
-export const MCP_CLIENT_TABS = ['claudeCode', 'cursor', 'claudeDesktop', 'vscode', 'codex', 'other'] as const
-
-export type McpClientTab = (typeof MCP_CLIENT_TABS)[number]
+export const MCP_CLIENTS: readonly McpClientId[] = ['claudeCode', 'cursor', 'claudeDesktop', 'vscode', 'codex']
 
 /** 手动配置：command 在终端里运行，json 粘贴进配置文件。 */
 export interface McpManualConfig {
@@ -24,8 +21,8 @@ const claudeRemove = 'claude mcp remove -s user sniffy'
 const json = (value: unknown) => JSON.stringify(value, null, 2)
 
 /**
- * 与一键写入写进去的内容一致，用户手动配置时照抄。replace 表示配置里已有指向别处的 sniffy，
- * Claude Code 这时要先删再加，一键写入也不提供。
+ * 与「接入」写进去的内容一致，用户手动配置时照抄。replace 表示配置里已有指向别处的 sniffy，
+ * Claude Code 这时要先删再加，也不提供「接入」。
  */
 export function manualConfig(id: McpClientId, relay: string, replace = false): McpManualConfig {
   switch (id) {

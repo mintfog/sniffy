@@ -1,17 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
-import { Plug, Stethoscope } from 'lucide-react'
+import { Plug } from 'lucide-react'
 import type { MCPStatus } from '@/lib/bridge'
-import { toolAvailable, updateMcpConfig, useMcp, useMcpSync } from '../lib/mcp'
+import { useMcp, useMcpSync } from '../lib/mcp'
 import type { Tone } from '../lib/types'
-import { Button, Toggle } from '../ui/controls'
 import { cx, StatusDot } from '../ui/primitives'
 import { ActivityTab, type ActivityNav } from './mcp/ActivityTab'
 import { Overview } from './mcp/Overview'
-import { SelfCheckDialog } from './mcp/SelfCheckDialog'
-import { ToolsTab } from './mcp/ToolsTab'
 
-type McpTab = 'overview' | 'activity' | 'tools'
+type McpTab = 'overview' | 'activity'
 
 function mcpRunState(status: MCPStatus): { tone: Tone; key: string } {
   if (!status.enabled) return { tone: 'neutral', key: 'off' }
@@ -20,20 +17,15 @@ function mcpRunState(status: MCPStatus): { tone: Tone; key: string } {
   return { tone: 'ok', key: 'running' }
 }
 
-/** MCP 页：接入与权限、AI 的修改记录、工具与 AI 创建的对象。 */
+/** MCP 页：接入客户端与权限、AI 的操作记录。 */
 export function McpView({ nav }: { nav: ActivityNav }) {
   const { t } = useTranslation()
   useMcpSync()
   const status = useMcp((s) => s.status)
-  const config = useMcp((s) => s.config)
   const activity = useMcp((s) => s.activity)
-  const catalog = useMcp((s) => s.catalog)
   const [tab, setTab] = useState<McpTab>('overview')
-  const [checking, setChecking] = useState(false)
 
   const failed = activity.filter((e) => e.result === 'error').length
-  const tools = catalog?.tools ?? []
-  const available = tools.filter((tool) => toolAvailable(tool, config)).length
   const counts: Record<McpTab, ReactNode> = {
     overview: null,
     activity:
@@ -46,10 +38,8 @@ export function McpView({ nav }: { nav: ActivityNav }) {
       ) : (
         t('mcp.tabCount.activity', { count: activity.length })
       ),
-    tools: tools.length ? t('mcp.tabCount.tools', { available, total: tools.length }) : null,
   }
   const run = status && mcpRunState(status)
-  const enabled = config?.mcpEnabled ?? false
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-base">
@@ -66,7 +56,7 @@ export function McpView({ nav }: { nav: ActivityNav }) {
           )}
         </div>
         <div role="tablist" aria-label={t('mcp.title')} className="flex min-w-0 items-stretch gap-1 overflow-x-auto">
-          {(['overview', 'activity', 'tools'] as const).map((key) => (
+          {(['overview', 'activity'] as const).map((key) => (
             <button
               key={key}
               type="button"
@@ -87,27 +77,11 @@ export function McpView({ nav }: { nav: ActivityNav }) {
             </button>
           ))}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-3">
-          <Button size="sm" icon={<Stethoscope className="h-3.5 w-3.5" />} disabled={!status} onClick={() => setChecking(true)}>
-            {t('mcp.selfCheck')}
-          </Button>
-          <span className="flex items-center gap-2 text-[13px] text-fg">
-            <Toggle
-              aria-label={t('mcp.enable')}
-              checked={enabled}
-              disabled={!config}
-              onChange={(v) => void updateMcpConfig({ mcpEnabled: v }).catch(() => {})}
-            />
-            {t('mcp.enable')}
-          </span>
-        </div>
       </header>
 
       <div role="tabpanel" aria-label={t(`mcp.tabs.${tab}`)} className={cx('min-h-0 flex-1', tab === 'activity' ? 'flex flex-col' : 'overflow-auto')}>
-        {tab === 'overview' ? <Overview /> : tab === 'activity' ? <ActivityTab nav={nav} /> : <ToolsTab />}
+        {tab === 'overview' ? <Overview /> : <ActivityTab nav={nav} />}
       </div>
-
-      {checking && <SelfCheckDialog onClose={() => setChecking(false)} />}
     </div>
   )
 }

@@ -20,7 +20,7 @@ import (
 	"github.com/mintfog/sniffy/internal/version"
 )
 
-// clientCLITimeout 是一键写入时等客户端命令行的上限；npm 装的命令行冷启动要好几秒。
+// clientCLITimeout 是自动写入配置时等客户端命令行的上限；npm 装的命令行冷启动要好几秒。
 const clientCLITimeout = 30 * time.Second
 
 // ---- MCP（状态变化另经 mcp_state 事件推送；开关与端口走 UpdateConfig） ----

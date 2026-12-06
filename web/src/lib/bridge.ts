@@ -397,7 +397,7 @@ export interface MCPClient {
   lastActive: string
 }
 
-/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），MCP 页的活动记录列出最近 500 条。 */
+/** 一次 MCP 修改档的调用（对应 Go 侧 mcp.AuditEntry），MCP 页的操作记录列出最近 500 条。 */
 export interface MCPActivityEntry {
   /** RFC 3339。 */
   time: string

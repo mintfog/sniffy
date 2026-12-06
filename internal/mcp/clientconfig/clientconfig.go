@@ -45,7 +45,7 @@ const (
 	StateUnreadable = "unreadable"
 )
 
-// 一键写入的方式。
+// 自动写入的方式。
 const (
 	// MethodFile 直接合并写入配置文件，保留其中的其他内容。
 	MethodFile = "file"
@@ -65,7 +65,7 @@ type Status struct {
 	Method string `json:"method"`
 	// CLI 是找到的客户端命令行，只在 cli 方式下有。
 	CLI string `json:"cli,omitempty"`
-	// Writable 报告现在能否一键写入：找到了客户端、配置能解析；cli 方式还要找到命令行，且命令行能覆盖已有的 sniffy
+	// Writable 报告现在能否自动写入：找到了客户端、配置能解析；cli 方式还要找到命令行，且命令行能覆盖已有的 sniffy
 	// 或配置里还没有 sniffy。
 	Writable bool   `json:"writable"`
 	Error    string `json:"error,omitempty"`

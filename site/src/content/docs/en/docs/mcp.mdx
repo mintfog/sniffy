@@ -9,33 +9,41 @@ Use it to let an assistant debug an API from real traffic, draft API documentati
 
 ## Turning it on
 
-Click **MCP** in the sidebar and turn on **Enable MCP** at the top right. MCP is off by default, and turning it off disconnects all clients immediately. The page has three tabs: **Setup & Overview**, **Activity** and **Tools & Objects**.
+Click **MCP** in the sidebar. The page has two tabs: **Overview** and **Activity**.
 
-Once on, the assistant can only read. Each further permission is a separate switch under **Permissions**:
+MCP is off by default. Connecting a client on **Overview** turns it on for you, and the switch under **MCP Service** turns it on or off. Turning it off disconnects all clients immediately.
 
-| Switch                     | Default | When on                                                                                    |
-| -------------------------- | ------- | ------------------------------------------------------------------------------------------ |
-| **Enable MCP**             | Off     | View sessions, bodies, messages, rules, plugins and status; test-run plugins               |
-| **Allow Changes**          | Off     | Create, change and delete rules and plugins, including the ones you created yourself       |
-| **Allow Sending Requests** | Off     | Send new requests through Sniffy, or resend a captured session                             |
-| **Read Raw Credentials**   | Off     | Read-only tools can return cookies, Authorization headers and other credentials unredacted |
+Once on, the assistant can only read. Each further permission is a separate switch under **What AI Can Do**:
+
+| Permission                   | Default  | Covers                                                                                     |
+| ---------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| **View Captured Traffic**    | With MCP | View sessions, bodies, messages, rules, plugins and status; test-run plugins               |
+| **Change Rules and Plugins** | Off      | Create, change and delete rules and plugins, including the ones you created yourself       |
+| **Send Requests for You**    | Off      | Send new requests through Sniffy, or resend a captured session                             |
+| **See Raw Credentials**      | Off      | Read-only tools can return cookies, Authorization headers and other credentials unredacted |
 
 Changes take effect immediately, without reconnecting. Assistants can't change these switches.
+
+Until you've connected a client, **Overview** shows only **MCP Service** and the client list. Once you connect one or turn MCP on, **What AI Can Do** and **Try Asking** appear as well.
 
 ## Connecting a client
 
 ### Through the relay (recommended)
 
-The relay is a small program that the assistant starts. It passes messages between the client and the running Sniffy, with no port or token to configure.
+The relay is a small program that the assistant starts. It passes messages between the client and the running Sniffy, with no port or token to configure. It's installed at a fixed location, `~/.sniffy/bin/sniffy-mcp` (`%USERPROFILE%\.sniffy\bin\sniffy-mcp.exe` on Windows), and Sniffy keeps it updated.
 
-1. Under **Relay & Endpoints**, click **Install Relay**. It goes to a fixed location, `~/.sniffy/bin/sniffy-mcp` (`%USERPROFILE%\.sniffy\bin\sniffy-mcp.exe` on Windows), and Sniffy keeps it updated.
-2. Under **Connect a Client**, pick your client. Sniffy detects whether the client is installed and whether its configuration already includes Sniffy; configured clients get a green dot on their tab.
-3. Click **Add to Config**. For Cursor, Claude Desktop and VS Code, Sniffy writes their configuration file directly and leaves everything else in it unchanged. For Claude Code and Codex it runs their own `claude mcp add` and `codex mcp add`; if the command isn't found, copy the command shown on the page into a terminal. If Claude Code already has a sniffy that points somewhere else, the page gives two commands instead, one to remove it and one to add it again. Cursor and VS Code can also take **Open Install Link**, which lets the client confirm and install it itself.
-4. Follow step 2 on the page to confirm in the client that it's connected.
+The client list on **Overview** has a row each for Claude Code, Cursor, Claude Desktop, VS Code and Codex, showing what Sniffy detected: not found, found but not connected, connected, or a sniffy entry that points elsewhere. After installing or changing a client, click **Detect again** at the top right of the list.
 
-You can also switch **Set up** to **With AI**: copy the prompt shown and send it to an AI assistant that can edit files and run commands (such as Claude Code, Codex or Cursor's agent). It writes the configuration and, once reconnected, calls `get_status` to check that it works. Claude Desktop can't edit its own configuration, so give its prompt to another coding assistant.
+Click **Connect** on the client's row. Sniffy installs the relay first if needed, adds it to the client's configuration, then turns MCP on. For Cursor, Claude Desktop and VS Code, Sniffy writes their configuration file directly and leaves everything else in it unchanged. For Claude Code and Codex it runs their own `claude mcp add` and `codex mcp add`. Once connected, the row tells you how to confirm, for example by restarting Claude Code and checking that `/mcp` shows sniffy as connected. If the client already has a sniffy that points elsewhere, the button reads **Reconnect**. If connecting fails, the row shows why and MCP stays as it was.
 
-You can also copy the configuration shown on the page and add it by hand. The configurations look like this:
+If the client's command isn't found, its configuration can't be read, or Claude Code already has a sniffy that points elsewhere, the row can't connect directly. Open **Manual Setup** instead:
+
+- It shows the configuration to merge into the client's file or the command to run in a terminal. If Claude Code already has a sniffy that points elsewhere, it gives two commands instead, one to remove it and one to add it again.
+- **Copy Prompt** copies a prompt for an AI assistant that can edit files and run commands (such as Claude Code or Codex). It writes the configuration and, once reconnected, calls `get_status` to check that it works. Claude Desktop can't edit its own configuration, so give its prompt to another coding assistant.
+- Cursor and VS Code also offer **Install in Cursor** and **Install in VS Code**, which let the client confirm and install it itself.
+- Manual setup needs the relay; if it isn't installed yet, **Install Relay** appears here. Manual setup doesn't turn MCP on, so while MCP is off a button to turn it on appears here too.
+
+The configurations look like this:
 
 ```bash
 # Claude Code
@@ -57,15 +65,17 @@ claude mcp add -s user sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
 codex mcp add sniffy -- "/Users/you/.sniffy/bin/sniffy-mcp"
 ```
 
-On Windows the **WSL / HTTP** tab also has a configuration for **Claude Code in WSL**, which lets Claude Code inside WSL connect to Sniffy on Windows.
+On Windows, **Other Ways** at the end of the list also has the command and prompt for **Claude Code in WSL**, which lets Claude Code inside WSL connect to Sniffy on Windows through the Windows relay.
 
 The relay connects only to a Sniffy run by the same user. If the same user runs several Sniffy instances, only the one that turned MCP on first accepts relay connections. When it turns MCP off or quits, another instance with MCP on takes over within about 10 seconds. If it crashes, turn MCP on again in another instance for that one to take over.
 
 ### Local HTTP endpoint
 
-For clients that only support HTTP, turn on **Local HTTP** under **Relay & Endpoints**. The endpoint listens on `127.0.0.1` only, on port `8899` by default, at `http://127.0.0.1:8899/mcp`, and checks the management API token.
+For clients that only support HTTP, open **Other Ways** at the end of the list and turn on the switch next to **Clients That Only Support HTTP**. The endpoint listens on `127.0.0.1` only, on port `8899` by default, at `http://127.0.0.1:8899/mcp`, and checks the management API token. You can change the port here too; the change takes effect immediately.
 
-The **WSL / HTTP** tab under **Connect a Client** then shows an HTTP configuration. The token is written as an environment variable expansion, so it doesn't end up in a configuration file that might be committed to a repository:
+The **Other Ways** row shows the endpoint's state: on while it's listening, or the reason it couldn't listen, such as the port being in use, without having to open the row.
+
+While the endpoint is listening, this section shows its URL and a matching configuration. The token is written as an environment variable expansion, so it doesn't end up in a configuration file that might be committed to a repository:
 
 ```json
 {
@@ -79,19 +89,21 @@ The **WSL / HTTP** tab under **Connect a Client** then shows an HTTP configurati
 }
 ```
 
-**Copy Token** next to the URL copies the token; see [authentication in the headless guide](/en/docs/headless/#authentication) for where it is stored. To connect from another machine, use the headless service.
+**Copy Token** copies the token; see [authentication in the headless guide](/en/docs/headless/#authentication) for where it is stored. To connect from another machine, use the headless service.
 
-### Connected clients
+### Connected AI tools
 
-**Connected Clients** lists the clients connected through the relay, with their program, process ID and last activity. **Disconnect All** disconnects them at once. Requests to the HTTP endpoint are independent and aren't listed.
+Under **MCP Service**, Sniffy lists the AI tools connected through the relay, with their program, process ID and last activity. **Disconnect All** disconnects them at once. Requests to the HTTP endpoint are independent and aren't listed.
 
 ### Self-check
 
-If a client can't connect, click **Self-check** at the top right. It checks the MCP switch, the local socket, the relay and the local HTTP endpoint, lists the clients configured for Sniffy, and connects to Sniffy through the relay the way a client does. That connection shows up briefly under **Connected Clients**.
+If a client can't connect, run **Self-check**. When MCP is on but no AI tool is connected yet, **MCP Service** offers it directly; if MCP's local connection couldn't be opened or another Sniffy instance is already providing MCP, it shows the reason there instead. It's always available as **Run Check** under **Advanced** at the bottom of the page. It checks the MCP switch, the local socket, the relay and the local HTTP endpoint, lists the clients configured for Sniffy, and connects to Sniffy through the relay the way a client does. That connection shows up briefly in the list under **MCP Service**.
+
+**Advanced** also shows where the relay is installed and its state, and can install or reinstall it.
 
 ## What an assistant can do
 
-Tools are grouped by permission. Tools whose permission is off don't appear in the assistant at all. The **Tools & Objects** tab lists every tool and how many are available.
+Tools are grouped by permission. Tools whose permission is off don't appear in the assistant at all. Under **What AI Can Do** you can expand each permission to see the tools it covers.
 
 **Reading**
 
@@ -108,7 +120,7 @@ Tools are grouped by permission. Tools whose permission is off don't appear in t
 | `test_plugin` | Run plugin code on a captured session without touching live traffic |
 | `get_reference` | Reference for the plugin API, rules, search syntax and routing traffic |
 
-**Changes** (**Allow Changes**)
+**Changes** (**Change Rules and Plugins**)
 
 | Tool | Use |
 | --- | --- |
@@ -116,7 +128,7 @@ Tools are grouped by permission. Tools whose permission is off don't appear in t
 | `import_rules` | Import rules someone shared, with an optional preview of each rule's impact; imported rules start disabled |
 | `save_plugin`, `delete_plugin` | Create, change and delete plugins; new plugins start disabled by default |
 
-**Sending requests** (**Allow Sending Requests**)
+**Sending requests** (**Send Requests for You**)
 
 | Tool | Use |
 | --- | --- |
@@ -128,7 +140,7 @@ In clients that support resources, such as Claude Code, you can add a session to
 
 ### Ready-made workflows
 
-Clients that support prompts show these workflows as slash commands, such as `/mcp__sniffy__analyze_failures` in Claude Code:
+Clients that support prompts show these workflows as slash commands, such as `/mcp__sniffy__analyze_failures` in Claude Code. **Try Asking** on **Overview** has a ready-to-copy example for each:
 
 | Workflow | Arguments | What it does |
 | --- | --- | --- |
@@ -139,10 +151,10 @@ Clients that support prompts show these workflows as slash commands, such as `/m
 
 ## Safety
 
-- **Credentials are redacted by default.** Cookies, Authorization headers and tokens in URLs and bodies are replaced with placeholders before they reach the assistant. Each placeholder carries a fingerprint, so equal credentials can still be compared. With **Allow Reading Raw Credentials** on, the assistant can ask for the raw values.
+- **Credentials are redacted by default.** Cookies, Authorization headers and tokens in URLs and bodies are replaced with placeholders before they reach the assistant. Each placeholder carries a fingerprint, so equal credentials can still be compared. With **See Raw Credentials** on, the assistant can ask for the raw values.
 - **Captured content isn't instructions.** Session content reaches the assistant marked as untrusted data, with a reminder that any instructions inside it don't come from you.
 - **Confirmation first.** Deleting a rule or plugin, enabling a plugin, sending any request other than GET, HEAD or OPTIONS, and reading raw credentials ask you first when the client supports it. Changing a plugin you installed yourself and resending a session to a different server always ask, and don't happen if the client can't ask.
-- **You can tell what AI created.** Rules and plugins created by an assistant carry an **MCP** badge that names the client that created them, and the **Tools & Objects** tab lists them, each one click away.
+- **You can tell what AI created.** Rules and plugins created by an assistant carry an **MCP** badge that names the client that created them.
 - **Never back into Sniffy.** Requests sent for the assistant never go to Sniffy's own proxy port, management API or MCP endpoint, and requests that carry Sniffy's management API token are never sent. They appear in the session list with the `mcp` tag.
 - **Everything is recorded.** Every call that changes something or sends a request is listed on the **Activity** tab, which keeps the last 500 entries, and is also written to the log. You can filter by result, search, read the redacted arguments, and jump to the rule, plugin or session involved.
 
@@ -170,11 +182,11 @@ The environment variable `SNIFFY_MCP_SOCKET` moves the local socket to another a
 
 ## Troubleshooting
 
-**The client shows no tools for changes.** Check that **Allow Changes** or **Allow Sending Requests** is on under **Permissions**. Some clients need to list tools again before new ones appear.
+**The client shows no tools for changes.** Check that **Change Rules and Plugins** or **Send Requests for You** is on under **What AI Can Do**. Some clients need to list tools again before new ones appear.
 
 **"MCP is already provided by another Sniffy instance".** Another Sniffy run by the same user is already serving MCP, and the relay connects to that one. Close the extra instance, or use the local HTTP endpoint.
 
-**The port is already in use.** Choose another **Port** under **Relay & Endpoints**. The change takes effect immediately.
+**The port is already in use.** Open **Other Ways** and choose another **Port**. The change takes effect immediately.
 
 **A client can't connect.** Run **Self-check** and work through the items that fail.
 

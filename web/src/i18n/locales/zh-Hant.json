@@ -1499,7 +1499,7 @@
     "mcp": {
       "title": "MCP",
       "open": "MCP 頁",
-      "openHint": "MCP 的接入、權限、活動紀錄與工具都在主視窗左側欄的「MCP」頁",
+      "openHint": "MCP 的接入、權限與操作紀錄都在主視窗左側欄的「MCP」頁",
       "openButton": "開啟 MCP 頁"
     }
   },
@@ -2009,75 +2009,74 @@
       "failed": "socket 未開啟"
     },
     "tabs": {
-      "overview": "設定與總覽",
-      "activity": "活動紀錄",
-      "tools": "工具與物件"
+      "overview": "概覽",
+      "activity": "操作紀錄"
     },
     "tabCount": {
       "activity": "（{{count}}）",
-      "activityFailed": "（{{count}} · <bad>{{failed}} 失敗</bad>）",
-      "tools": "（{{available}}/{{total}}）"
+      "activityFailed": "（{{count}} · <bad>{{failed}} 失敗</bad>）"
     },
     "notice": {
-      "off": "MCP 未開啟。開啟後，設定好的用戶端即可經中繼連線 Sniffy。",
       "in_use": "MCP 已由另一個 Sniffy 執行個體提供，本執行個體不接受中繼的連線；它關閉 MCP 或結束後由本執行個體接手，異常結束時要在這裡重新開啟 MCP。",
-      "failed": "本機 socket 未能開啟，中繼暫時連不上；本機 HTTP 端點不受影響。"
+      "failed": "MCP 的本機連線未能開啟，AI 工具暫時連不上；以 HTTP 方式接入的不受影響。"
     },
     "clients": {
       "claudeCode": "Claude Code",
       "cursor": "Cursor",
       "claudeDesktop": "Claude Desktop",
       "vscode": "VS Code",
-      "codex": "Codex",
-      "other": "WSL / HTTP"
+      "codex": "Codex"
+    },
+    "service": {
+      "title": "MCP 服務",
+      "on": "已開啟",
+      "off": "未開啟",
+      "offFirst": "AI 工具連不上 Sniffy。點下方的「接入」會自動開啟；手動設定的話，設定好後打開左側開關。",
+      "offSetUp": "已接入的 AI 工具暫時連不上 Sniffy，打開左側開關即可恢復。",
+      "waiting": "還沒有 AI 工具連上。接入的工具重新啟動後會出現在這裡。",
+      "online": "{{count}} 個 AI 工具在線",
+      "enableHint": "MCP 還沒開啟，設定好後要開啟才能連上："
     },
     "online": {
-      "title": "線上用戶端（{{count}}）",
-      "list": "線上用戶端",
+      "list": "線上的 AI 工具",
       "disconnectAll": "全部中斷",
-      "none": "沒有線上的用戶端",
-      "hint": "經中繼連線的用戶端列在這裡；HTTP 端點的請求各自獨立，不在這裡列出",
       "unnamed": "未回報名稱的用戶端",
       "unknownProgram": "未知程式",
       "line": "PID {{pid}} · {{active}}"
     },
     "setup": {
-      "title": "接入用戶端",
-      "detect": "自動偵測本機設定",
+      "titleFirst": "把 Sniffy 接入你的 AI 工具",
+      "title": "AI 工具",
+      "intro": "接入後，AI 助手可以檢視你擷取到的流量，幫你排查介面、整理文件、產生 Mock。預設只能檢視，修改規則、傳送請求等權限接入後再依需要開放。",
       "redetect": "重新偵測",
-      "configured": "已寫入",
-      "detecting": "正在偵測本機設定…",
-      "detectFailed": "無法偵測本機設定。",
+      "detecting": "正在偵測…",
+      "detectFailed": "無法偵測本機設定，請手動設定",
       "state": {
-        "absent": "未偵測到 {{client}}（{{path}}）",
-        "missing": "偵測到本機設定 {{path}}（未寫入）",
-        "current": "已寫入 {{path}}",
-        "differs": "{{path}} 裡的 sniffy 不是目前的中繼",
-        "unreadable": "讀不了 {{path}}，請手動新增"
+        "absent": "未偵測到",
+        "missing": "已偵測到，尚未接入",
+        "current": "已接入",
+        "differs": "已有 sniffy 設定，但指向別的位置",
+        "unreadable": "讀不了設定檔，請手動設定",
+        "noCli": "找不到 {{cli}} 命令列，請手動設定"
       },
-      "write": "一鍵寫入設定",
-      "rewrite": "改為目前中繼",
-      "writing": "正在寫入…",
-      "openLink": "協定連結開啟",
-      "relayReady": "中繼已就緒",
-      "cliFound": "將執行 {{cli}}",
-      "cliMissing": "找不到 {{cli}} 命令列，請在終端機執行下方指令。",
-      "copyConfig": "複製 {{client}} 的設定",
-      "needRelay": "安裝中繼後這裡會提供設定。",
+      "connect": "接入",
+      "connectFor": "接入 {{client}}",
+      "reconnect": "重新接入",
+      "reconnectFor": "重新接入 {{client}}",
+      "connecting": "正在接入…",
+      "manual": "手動設定",
+      "manualFor": "手動設定 {{client}}",
+      "needRelay": "手動設定要用到 Sniffy 的中繼程式，請先安裝：",
       "step": {
-        "json": "點選上方「一鍵寫入設定」，或手動將下方設定貼到 {{path}}：",
-        "jsonManual": "將下方設定合併進 {{path}}：",
-        "command": "點選上方「一鍵寫入設定」，或在終端機執行下方指令：",
-        "commandManual": "在終端機執行下方指令：",
-        "replaceManual": "在終端機依序執行下方指令，先刪掉原本的 sniffy 再新增："
+        "json": "把下方設定合併進 {{path}}：",
+        "command": "在終端機執行下方指令：",
+        "replace": "在終端機依序執行下方指令，先刪掉原本的 sniffy 再新增："
       },
-      "modeLabel": "設定方式",
-      "mode": {
-        "manual": "手動設定",
-        "agent": "讓 AI 設定"
-      },
-      "agentHint": "複製下面這段話，傳給能修改檔案、能執行指令的 AI 助手（例如 Claude Code、Codex 或 Cursor 的 Agent），由它完成設定：",
+      "copyConfig": "複製 {{client}} 的設定",
       "copyPrompt": "複製給 AI 的 {{client}} 設定提示詞",
+      "copyPromptShort": "複製提示詞",
+      "agentHint": "交給能修改檔案、能執行指令的 AI 助手（如 Claude Code、Codex），由它代為設定",
+      "openIn": "在 {{client}} 裡安裝",
       "prompt": {
         "intro": "請幫我把 Sniffy 的 MCP 服務設定到 {{client}}。Sniffy 是我本機執行的擷取除錯代理，{{client}} 以 stdio 方式啟動它的中繼程式來連線；中繼的絕對路徑是 {{relay}}，不帶參數，服務名稱用 sniffy。",
         "command": "請在終端機執行下面的指令新增；如果已經有名為 sniffy 的服務，先執行 {{remove}} 刪除再新增：\n{{command}}",
@@ -2096,16 +2095,18 @@
         "vscode": "在 VS Code 的 MCP 伺服器清單裡啟動 sniffy，顯示執行中即完成。",
         "codex": "重開 Codex，執行 /mcp 看到 sniffy 即完成。"
       },
+      "other": "其他方式",
+      "otherHint": "只支援 HTTP 的用戶端",
+      "otherHintWsl": "WSL 裡的 Claude Code、只支援 HTTP 的用戶端",
+      "httpOn": "本機 HTTP 端點已開啟",
       "wsl": "WSL 裡的 Claude Code",
       "wslHint": "WSL2 連不到 Windows 上的 socket，WSL 裡的用戶端經 interop 執行 Windows 端的中繼。",
-      "wslOnlyWindows": "只在 Windows 上需要。",
-      "http": "HTTP（.mcp.json）",
-      "httpHint": "供只支援 HTTP 的用戶端；token 從環境變數 SNIFFY_API_TOKEN 讀取，用「複製 Token」取得。",
-      "httpOff": "開啟下方「中繼與端點」裡的本機 HTTP 後提供設定。"
+      "http": "只支援 HTTP 的用戶端",
+      "httpName": "HTTP",
+      "httpHint": "token 從環境變數 SNIFFY_API_TOKEN 讀取，用「複製 Token」取得，不要寫進設定檔。"
     },
     "relay": {
-      "title": "中繼與端點",
-      "path": "中繼路徑",
+      "title": "中繼程式",
       "states": {
         "missing": "尚未安裝。安裝後用戶端設定裡寫這個固定路徑，Sniffy 升級時自動更新",
         "current": "已安裝，與目前版本一致",
@@ -2117,10 +2118,8 @@
       "reinstall": "重裝"
     },
     "http": {
-      "title": "本機 HTTP",
       "toggle": "開啟本機 HTTP 端點",
-      "hint": "只監聽 127.0.0.1，以管理 API 的 token 驗證；需要從其他電腦連線時請用 headless 版",
-      "needsMcp": "開啟 MCP 後才會監聽。",
+      "hint": "開啟後在 127.0.0.1 上提供 HTTP 端點，以管理 API 的 token 驗證；需要從其他電腦連線時請用 headless 版",
       "port": "連接埠",
       "portHint": "修改後立即換到新連接埠",
       "portInvalid": "請輸入 1–65535 的整數",
@@ -2133,18 +2132,21 @@
       }
     },
     "access": {
-      "title": "權限檔位",
-      "readAlways": "唯讀權限始終開啟",
-      "toolCount": "（{{count}} 項工具）",
-      "modify": "允許修改",
-      "modifyHint": "建改刪規則與外掛，包括你自己建的",
-      "network": "允許傳送請求",
-      "networkHint": "經 Sniffy 建構或重送工作階段",
-      "reveal": "讀取憑證原文",
-      "revealHint": "預設對 Cookie、Authorization 等憑證自動遮罩並附指紋"
+      "title": "AI 可以做什麼",
+      "read": "檢視擷取內容",
+      "readHint": "搜尋、閱讀工作階段與內文，檢視規則和外掛，試跑外掛",
+      "always": "始終允許",
+      "tools": "{{count}} 項工具",
+      "toolList": "「{{name}}」包含的工具",
+      "modify": "修改規則和外掛",
+      "modifyHint": "建立、修改、刪除規則與外掛，包括你自己建的",
+      "network": "替你傳送請求",
+      "networkHint": "經 Sniffy 傳送新請求，或以擷取到的工作階段為藍本重送",
+      "reveal": "看到憑證原文",
+      "revealHint": "關閉時，Cookie、Authorization 等憑證交給 AI 前會先遮罩"
     },
     "quick": {
-      "title": "上手範例與速查",
+      "title": "試試這樣問",
       "docs": "完整文件",
       "copyExample": "複製 {{name}} 的範例",
       "prompts": {
@@ -2164,11 +2166,19 @@
           "title": "撰寫試跑外掛",
           "example": "寫個外掛給 /api/* 的請求加除錯標頭，先在最近的工作階段上試跑確認"
         }
-      },
-      "promptHint": "直接用自然語言描述即可；左側是對應的提示詞，用戶端裡通常以斜線指令出現，如 Claude Code 的 /mcp__sniffy__analyze_failures。",
-      "resources": "資源引用：",
+      }
+    },
+    "advanced": {
+      "title": "進階",
+      "hint": "環境自檢、中繼程式與速查",
+      "checkHint": "逐項檢查 AI 工具連到 Sniffy 的每一環，並實際連線一次",
+      "runCheck": "執行自檢",
+      "prompts": "預設流程",
+      "promptsHint": "analyze_failures 等預設流程在用戶端裡通常以斜線指令出現，如 Claude Code 的 /mcp__sniffy__analyze_failures",
+      "resources": "資源引用",
       "resourcesHint": "Claude Code 裡寫作 @sniffy:sniffy://sessions/{id}",
-      "proxy": "指令走代理：直接讓 AI 呼叫 get_status 取得代理位址與 CA 環境變數。"
+      "proxy": "指令走代理",
+      "proxyHint": "讓 AI 呼叫 get_status，取得代理位址與 CA 環境變數"
     },
     "activity": {
       "filter": "依結果篩選",
@@ -2194,7 +2204,7 @@
         "declined": "已拒絕"
       },
       "declinedSummary": "使用者在用戶端取消了確認",
-      "empty": "還沒有修改紀錄",
+      "empty": "還沒有操作紀錄",
       "emptyHint": "AI 助手的修改與傳送請求記在這裡，保留最近 500 筆，同樣寫入記錄",
       "noMatch": "沒有符合條件的紀錄",
       "detail": "紀錄詳情",
@@ -2208,16 +2218,6 @@
       "sessionGone": "這筆工作階段已不在清單中（可能已被刪除或清空）。"
     },
     "tools": {
-      "title": "工具（{{available}}/{{total}}）",
-      "tiers": {
-        "read": "讀取",
-        "modify": "修改",
-        "network": "傳送請求"
-      },
-      "always": "始終開啟",
-      "on": "已開啟",
-      "off": "未開啟，在「權限檔位」裡開啟",
-      "mcpOff": "MCP 未開啟",
       "names": {
         "get_status": "檢視狀態、代理位址與讓指令走代理的方法",
         "search_sessions": "依條件搜尋擷取到的工作階段",
@@ -2238,18 +2238,6 @@
         "set_capture_profile": "切換擷取範圍方案",
         "send_request": "傳送請求，或以工作階段為藍本重送"
       }
-    },
-    "objects": {
-      "title": "AI 建立的物件（{{count}}）",
-      "hint": "點擊開啟",
-      "none": "AI 助手還沒有建立規則或外掛。",
-      "kinds": {
-        "rule": "規則",
-        "plugin": "外掛"
-      },
-      "by": "來自 {{client}}",
-      "disabled": "未啟用",
-      "expires": "{{time}} 到期"
     },
     "check": {
       "title": "環境自檢",

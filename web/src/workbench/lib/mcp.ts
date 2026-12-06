@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { Events } from '@wailsio/runtime'
 import {
@@ -8,7 +8,6 @@ import {
   type MCPCatalog,
   type MCPClientConfig,
   type MCPStatus,
-  type MCPTool,
 } from '@/lib/bridge'
 import { pollSnapshot } from './snapshotSync'
 
@@ -46,16 +45,9 @@ export const useMcp = create<McpState>(() => ({
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** 工具在当前设置下是否注册给客户端：MCP 关闭时都不注册，开启时读取档总在，另两档看各自的开关。 */
-export function toolAvailable(tool: MCPTool, config: McpConfig | null): boolean {
-  if (!config?.mcpEnabled) return false
-  if (tool.tier === 'read') return true
-  if (tool.tier === 'modify') return config?.mcpAllowModify ?? false
-  return config?.mcpAllowNetwork ?? false
-}
-
-export function countTier(catalog: MCPCatalog | null, tier: MCPTool['tier']): number | undefined {
-  return catalog?.tools.filter((t) => t.tier === tier).length
+/** MCP 是否开着：按本地设置显示（开关的结果是确定的），设置还没读到时看服务端状态。 */
+export function selectMcpOn(s: McpState): boolean {
+  return s.config?.mcpEnabled ?? s.status?.enabled ?? false
 }
 
 /** 查询结果、调用返回值与 mcp_state 通知先后不定，不采纳修订号更旧的快照；同一修订号的更新最近活动。 */
@@ -90,6 +82,27 @@ export function writeClientConfig(id: MCPClientConfig['id']): Promise<void> {
       throw e
     },
   )
+}
+
+/** 写入要求中继已在固定位置，所以先装中继；开启 MCP 放在最后，写入失败时 MCP 保持原样。 */
+export async function connectClient(id: MCPClientConfig['id']): Promise<void> {
+  if (useMcp.getState().status?.relay.state === 'missing') acceptMcpStatus(await Bridge.installMCPRelay())
+  await writeClientConfig(id)
+  if (!useMcp.getState().config?.mcpEnabled) await updateMcpConfig({ mcpEnabled: true })
+}
+
+export function useRelayInstall() {
+  const [installing, setInstalling] = useState(false)
+  const [error, setError] = useState('')
+  const install = () => {
+    setInstalling(true)
+    setError('')
+    Bridge.installMCPRelay()
+      .then(acceptMcpStatus)
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setInstalling(false))
+  }
+  return { installing, error, install }
 }
 
 /** 引用计数的订阅：同时挂着的只启动一份，全部卸载后停止。 */

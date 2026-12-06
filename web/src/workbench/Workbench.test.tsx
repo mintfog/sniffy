@@ -747,14 +747,14 @@ test('MCP 页的记录定位会话：被筛选挡住时清掉筛选再选中，�
   await waitFor(() => expect(screen.queryAllByText('/a.png')).toHaveLength(0))
 
   await openMcp()
-  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByRole('tab', { name: /^操作记录/ }))
   await user.click(await screen.findByText('{"url":"/a.png"}'))
   await user.click(screen.getByRole('button', { name: '定位会话 a.png' }))
   await waitFor(() => expect(document.querySelector('.wb-traffic-row-focused')).toHaveTextContent('/a.png'))
   expect(screen.getByRole('textbox', { name: '搜索流量' })).toHaveValue('')
 
   await openMcp()
-  await user.click(await screen.findByRole('tab', { name: /^活动记录/ }))
+  await user.click(await screen.findByRole('tab', { name: /^操作记录/ }))
   await user.click(await screen.findByText('{"url":"/gone"}'))
   await user.click(screen.getByRole('button', { name: '定位会话 gone' }))
   expect(await screen.findByText('这条会话已不在列表里（可能已被删除或清空）。')).toBeVisible()

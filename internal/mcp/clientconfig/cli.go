@@ -25,7 +25,7 @@ const maxCLIOutput = 600
 type cliFormat struct {
 	name string
 	add  func(relay string) []string
-	// overwrites 报告 add 能否原地覆盖同名的服务。不能时（claude），配置里已有指向别处的 sniffy 就不一键写入，
+	// overwrites 报告 add 能否原地覆盖同名的服务。不能时（claude），配置里已有指向别处的 sniffy 就不自动写入，
 	// 由用户在终端里先删再加。
 	overwrites bool
 }
