@@ -9,6 +9,7 @@
         "Accept": "application/json",
         "Authorization": "Bearer abc"
       },
+      "size": 0,
       "timestamp": "2026-01-02T03:04:05Z",
       "clientIP": "127.0.0.1",
       "host": "api.example.com",
@@ -25,9 +26,9 @@
       "headers": {
         "Content-Type": "application/json"
       },
-      "body": "{\"code\":0,\"data\":[{\"name\":\"Alice\"}]}",
       "timestamp": "",
       "size": 36,
+      "textBody": true,
       "responseTime": 0
     },
     "status": "completed",
@@ -46,7 +47,8 @@
       "headers": {
         "Content-Type": "application/json"
       },
-      "body": "{\"qty\":3,\"note\":\"加急\"}",
+      "size": 25,
+      "textBody": true,
       "timestamp": "2026-01-02T03:04:06Z",
       "clientIP": "192.168.1.20",
       "host": "api.example.com",
@@ -63,9 +65,9 @@
       "headers": {
         "Content-Type": "application/json; charset=utf-8"
       },
-      "body": "{\"code\":5001,\"message\":\"库存不足\"}",
       "timestamp": "",
       "size": 38,
+      "textBody": true,
       "responseTime": 0
     },
     "status": "completed",
@@ -92,6 +94,7 @@
       "method": "GET",
       "url": "http://static.example.com/app.js",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:07Z",
       "clientIP": "",
       "host": "static.example.com",
@@ -108,9 +111,9 @@
       "headers": {
         "Content-Type": "application/javascript"
       },
-      "body": "console.log('hi 😀!')",
       "timestamp": "",
       "size": 23,
+      "textBody": true,
       "responseTime": 0
     },
     "status": "completed",
@@ -123,6 +126,7 @@
       "method": "GET",
       "url": "https://img.example.com/logo.png",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:08Z",
       "clientIP": "",
       "host": "img.example.com",
@@ -160,6 +164,7 @@
       "method": "GET",
       "url": "https://ads.example.net/track?u=1",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:09Z",
       "clientIP": "",
       "host": "ads.example.net",
@@ -178,6 +183,7 @@
       "method": "GET",
       "url": "https://broken.example.org/",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:10Z",
       "clientIP": "",
       "host": "broken.example.org",
@@ -195,6 +201,7 @@
       "method": "GET",
       "url": "https://api.example.com/v1/stream",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:11Z",
       "clientIP": "",
       "host": "api.example.com",
@@ -212,6 +219,7 @@
       "method": "GET",
       "url": "https://api.example.com/feed.xml",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:12Z",
       "clientIP": "",
       "host": "api.example.com",
@@ -228,9 +236,9 @@
       "headers": {
         "Content-Type": "text/plain"
       },
-      "body": "\u003crss/\u003e",
       "timestamp": "",
       "size": 6,
+      "textBody": true,
       "responseTime": 0
     },
     "status": "completed"
@@ -242,6 +250,7 @@
       "method": "GET",
       "url": "https://api.example.com/v2/data",
       "headers": {},
+      "size": 0,
       "timestamp": "2026-01-02T03:04:13Z",
       "clientIP": "",
       "host": "api.example.com",
@@ -258,10 +267,11 @@
       "headers": {
         "Content-Type": "text/html"
       },
-      "body": "{\"error\":\"not found\"}",
       "timestamp": "",
       "size": 21,
-      "responseTime": 0
+      "textBody": true,
+      "responseTime": 0,
+      "jsonBody": true
     },
     "status": "completed"
   }

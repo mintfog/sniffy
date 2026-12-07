@@ -159,46 +159,49 @@ func (s *Service) StopRecording() { s.recording.Store(false) }
 // ---- Flow 记录(由内置 CaptureInterceptor 调用) ----
 
 // RecordFlowStarted 在读到请求时记录一个 pending 会话并广播。
+//
+// 开始、响应头与完成三处由转发 goroutine 调用，此时 f 只归它写，DTO 在 flowUpdateMu 之外构造；
+// 锁内补上异步写进 Flow 的进程信息，再与存储、广播一起完成。
 func (s *Service) RecordFlowStarted(f *flow.Flow) {
 	if !s.recording.Load() {
 		return
 	}
+	p := publish(f)
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
-	dto := SessionDTO(f)
-	s.sessions.putWithPending(f, &dto)
-	s.emit(core.EventFlowStarted, dto)
+	p.snapshot.setProcess(f.Process())
+	s.sessions.putWithPending(f, &p)
+	s.emit(core.EventFlowStarted, p.snapshot)
 }
 
 // RecordFlowCompleted 在拿到响应/完成时更新会话、累加统计并广播。
 func (s *Service) RecordFlowCompleted(f *flow.Flow) {
-	// 扫描响应体不占全局的 flowUpdateMu;此刻 f 仍只归转发 goroutine 写。
-	f.Biz = s.biz.Load().extract(f)
-	s.flowUpdateMu.Lock()
-	defer s.flowUpdateMu.Unlock()
-	if _, ok := s.sessions.get(f.ID); !ok {
-		// 未在录制开始时记录过则忽略(保持一致)。
-		if !s.recording.Load() {
+	// 停录期间新出现的会话直接丢弃，赶在构造摘要之前：摘要要扫一遍响应正文，而这里每个请求都会走。
+	// 开始时已入库的在途会话仍照常完成。
+	if !s.recording.Load() {
+		if _, ok := s.sessions.get(f.ID); !ok {
 			return
 		}
 	}
+	f.Biz = s.biz.Load().extract(f)
+	dto := SessionDTO(f)
+	s.flowUpdateMu.Lock()
+	defer s.flowUpdateMu.Unlock()
 	s.sessions.put(f)
 	s.stats.record(f)
-	dto := SessionDTO(f)
-	if dto.Response != nil {
-		s.emit(core.EventFlowCompleted, dto.Response)
-	}
-	s.emit(core.EventFlowUpdated, dto)
+	dto.setProcess(f.Process())
+	s.emit(core.EventFlowCompleted, dto)
 }
 
 // RecordFlowResponseHeaders 发布流式响应头快照，供持续接收期间展示。
 // 须由转发 goroutine 调用；异步进程补全只读取已发布的快照。
 func (s *Service) RecordFlowResponseHeaders(f *flow.Flow) {
+	p := publish(f)
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
-	dto := SessionDTO(f)
-	if s.sessions.updatePendingSnapshot(dto) {
-		s.emit(core.EventFlowUpdated, dto)
+	p.snapshot.setProcess(f.Process())
+	if s.sessions.updatePending(p) {
+		s.emit(core.EventFlowUpdated, p.snapshot)
 	}
 }
 
@@ -206,49 +209,52 @@ func (s *Service) RecordFlowResponseHeaders(f *flow.Flow) {
 func (s *Service) RecordFlowUpdated(f *flow.Flow) {
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
-	dto, pending, exists := s.sessions.pendingSnapshot(f.ID)
+	_, p, pending, exists := s.sessions.stableView(f.ID)
 	if !exists {
 		return
 	}
+	s.emit(core.EventFlowUpdated, summaryOf(f, p.snapshot, pending))
+}
+
+// summaryOf 是会话的摘要。进行中的会话仍由转发 goroutine 改写，只能取它发布的快照，
+// 进程信息另经 Flow 的并发安全访问器补上。
+func summaryOf(f *flow.Flow, snapshot HTTPSessionDTO, pending bool) HTTPSessionDTO {
 	if !pending {
-		dto = SessionDTO(f)
-	} else if p := f.Process(); p != nil {
-		dto.ProcessName, dto.ProcessID = p.Name, p.PID
-		dto.ProcessPath, dto.ProcessUser = p.Path, p.User
-		dto.IconData, dto.IconType = p.IconData, p.IconType
-		dto.HasIcon, dto.IconCategory = p.HasIcon, p.IconCategory
+		return SessionDTO(f)
 	}
-	s.emit(core.EventFlowUpdated, dto)
+	snapshot.setProcess(f.Process())
+	return snapshot
 }
 
 // ---- 会话查询 ----
 
-// Sessions 返回最新优先的分页会话与总数。
+// Sessions 返回最新优先的分页会话摘要与总数。
 func (s *Service) Sessions(page, pageSize int) ([]HTTPSessionDTO, int) {
-	flows, total := s.sessions.list(page, pageSize)
-	out := make([]HTTPSessionDTO, 0, len(flows))
-	for _, f := range flows {
-		out = append(out, SessionDTO(f))
+	views, total := s.sessions.listStable(page, pageSize)
+	out := make([]HTTPSessionDTO, 0, len(views))
+	for _, v := range views {
+		out = append(out, summaryOf(v.f, v.snapshot, v.pending))
 	}
 	return out, total
 }
 
-// Session 返回单个会话。
+// Session 返回单个会话，带请求与响应的正文预览。
 func (s *Service) Session(id string) (HTTPSessionDTO, bool) {
-	f, ok := s.sessions.get(id)
-	if !ok {
-		return HTTPSessionDTO{}, false
-	}
-	return SessionDTO(f), true
+	return s.SessionWithBodyPreviews(id, true, true)
 }
 
-// SessionMetadata 返回不构造 Body 预览的轻量会话索引。
+// SessionMetadata 返回不构造 Body 预览的轻量会话索引。进行中的会话取发布的快照，
+// 并与 HAR 导出一样按尚无响应处理，状态码筛选不匹配它们。
 func (s *Service) SessionMetadata(id string) (HTTPSessionMetadata, bool) {
-	f, ok := s.sessions.get(id)
+	f, p, pending, ok := s.sessions.stableView(id)
 	if !ok {
 		return HTTPSessionMetadata{}, false
 	}
 	meta := HTTPSessionMetadata{ID: f.ID, RequestAt: f.Timing.RequestAt}
+	if pending {
+		meta.Method, meta.Host = p.snapshot.Request.Method, p.snapshot.Request.Host
+		return meta, true
+	}
 	if f.Request != nil {
 		meta.Method = f.Request.Method
 		meta.Host = f.Request.Host
@@ -261,12 +267,21 @@ func (s *Service) SessionMetadata(id string) (HTTPSessionMetadata, bool) {
 }
 
 // SessionWithBodyPreviews 返回会话 DTO，并按调用方需要决定是否构造请求/响应 Body 预览。
+// 进行中的会话返回发布的快照，请求正文取自发布的请求副本，没有响应正文。
 func (s *Service) SessionWithBodyPreviews(id string, includeRequestBody, includeResponseBody bool) (HTTPSessionDTO, bool) {
-	f, ok := s.sessions.get(id)
+	f, p, pending, ok := s.sessions.stableView(id)
 	if !ok {
 		return HTTPSessionDTO{}, false
 	}
-	return sessionDTO(f, includeRequestBody, includeResponseBody), true
+	if !pending {
+		return sessionDTO(f, includeRequestBody, includeResponseBody), true
+	}
+	dto := p.snapshot
+	if includeRequestBody && p.request != nil {
+		dto.Request.Body = flow.BodyPreview(p.request.Body, bodyPreviewLimit)
+	}
+	dto.setProcess(f.Process())
+	return dto, true
 }
 
 // SessionIDs 返回调用时刻的会话 ID 快照，顺序与 Sessions 一致（最新优先）。
@@ -294,33 +309,57 @@ func (s *Service) SessionCounts() SessionCounts {
 	}
 }
 
-// RawFlow 返回底层 Flow(供断点编辑等)。
+// RawFlow 返回底层 Flow。进行中的抓包会话仍由转发 goroutine 改写，读它的请求要用 SessionRequest；
+// 构造器与重发发出的会话存的是副本，可直接读。
 func (s *Service) RawFlow(id string) (*flow.Flow, bool) {
 	return s.sessions.get(id)
+}
+
+// SessionRequest 返回会话可读的请求，供重发、以会话为蓝本构造请求等只读场景使用。进行中的会话
+// 仍由转发 goroutine 改写：请求取它发布的副本，与详情页展示的一致；f 只可读 ID、Protocol、ConnID
+// 这类创建后不再改写的字段。返回值与存储共享，调用方不得修改。
+func (s *Service) SessionRequest(id string) (*flow.Flow, *flow.Request, bool) {
+	f, p, pending, ok := s.sessions.stableView(id)
+	if !ok {
+		return nil, nil, false
+	}
+	r := readableRequest(f, p, pending)
+	if r == nil {
+		return nil, nil, false
+	}
+	return f, r, true
+}
+
+// messageOf 取会话 source 一侧的消息，source 缺省按 response。请求侧对进行中的会话取发布的副本；
+// 响应侧只在会话结束后可读，此前响应仍由转发 goroutine 改写。
+func (s *Service) messageOf(id, source string) (*flow.Request, *flow.Response, bool) {
+	if source == "request" {
+		_, r, ok := s.SessionRequest(id)
+		return r, nil, ok
+	}
+	f, _, pending, ok := s.sessions.stableView(id)
+	if !ok || pending || f.Response == nil {
+		return nil, nil, false
+	}
+	return nil, f.Response, true
 }
 
 // MessageBody 按需返回会话请求或响应体的原始字节(base64)与 MIME,供 UI 预览图片等
 // 二进制内容——这些内容在 SessionDTO 里被 BodyPreview 丢成空串。source 取 "request"
 // 或 "response"(缺省按 response)。会话/对应消息不存在时 ok=false。
 func (s *Service) MessageBody(id, source string) (*BodyDTO, bool) {
-	f, ok := s.sessions.get(id)
-	if !ok {
+	req, res, ok := s.messageOf(id, source)
+	switch {
+	case !ok:
 		return nil, false
-	}
-	if source == "request" {
-		if f.Request == nil {
-			return nil, false
-		}
-		return bodyDTO(f.Request.Body, f.Request.Header), true
-	}
-	if f.Response == nil {
-		return nil, false
+	case req != nil:
+		return bodyDTO(req.Body, req.Header), true
 	}
 	// 走过透传旁路的响应体不在内存里,按需读盘(见 internal/bodycache)。
-	if path, size := f.Response.BodyFile(); path != "" {
-		return bodyDTOFromFile(path, size, f.Response.Header), true
+	if path, size := res.BodyFile(); path != "" {
+		return bodyDTOFromFile(path, size, res.Header), true
 	}
-	return bodyDTO(f.Response.Body, f.Response.Header), true
+	return bodyDTO(res.Body, res.Header), true
 }
 
 // MessageRawBody 返回会话请求或响应体的原始字节与 MIME,供另存为本地文件等场景。
@@ -329,27 +368,21 @@ func (s *Service) MessageBody(id, source string) (*BodyDTO, bool) {
 // 注意:走过透传旁路的响应体可能很大(整部视频),用这个方法会把它整块读进内存。
 // 另存为一类只需要落盘的场景请改用 MessageBodySource,直接拿文件路径做流式拷贝。
 func (s *Service) MessageRawBody(id, source string) ([]byte, string, bool) {
-	f, ok := s.sessions.get(id)
-	if !ok {
+	req, res, ok := s.messageOf(id, source)
+	switch {
+	case !ok:
 		return nil, "", false
+	case req != nil:
+		return req.Body, detectMIME(req.Header, req.Body), true
 	}
-	if source == "request" {
-		if f.Request == nil {
-			return nil, "", false
-		}
-		return f.Request.Body, detectMIME(f.Request.Header, f.Request.Body), true
-	}
-	if f.Response == nil {
-		return nil, "", false
-	}
-	if path, _ := f.Response.BodyFile(); path != "" {
+	if path, _ := res.BodyFile(); path != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, "", false
 		}
-		return data, detectMIME(f.Response.Header, data), true
+		return data, detectMIME(res.Header, data), true
 	}
-	return f.Response.Body, detectMIME(f.Response.Header, f.Response.Body), true
+	return res.Body, detectMIME(res.Header, res.Body), true
 }
 
 // BodySource 描述一份可另存的消息体:要么已在内存(Data),要么是一份落盘副本(Path)。
@@ -364,38 +397,27 @@ type BodySource struct {
 // MessageBodySource 返回会话请求/响应体的来源(内存字节或落盘副本路径)与 MIME,
 // 供「另存为」按最省内存的方式落盘。会话/消息不存在或体为空时 ok=false。
 func (s *Service) MessageBodySource(id, source string) (BodySource, bool) {
-	f, ok := s.sessions.get(id)
-	if !ok {
+	req, res, ok := s.messageOf(id, source)
+	switch {
+	case !ok:
 		return BodySource{}, false
-	}
-	if source == "request" {
-		if f.Request == nil || len(f.Request.Body) == 0 {
+	case req != nil:
+		if len(req.Body) == 0 {
 			return BodySource{}, false
 		}
-		return BodySource{
-			Data: f.Request.Body,
-			Mime: detectMIME(f.Request.Header, f.Request.Body),
-			Size: int64(len(f.Request.Body)),
-		}, true
+		return BodySource{Data: req.Body, Mime: detectMIME(req.Header, req.Body), Size: int64(len(req.Body))}, true
 	}
-	if f.Response == nil {
-		return BodySource{}, false
-	}
-	if path, size := f.Response.BodyFile(); path != "" {
+	if path, size := res.BodyFile(); path != "" {
 		if _, err := os.Stat(path); err != nil {
 			return BodySource{}, false // 副本已被淘汰
 		}
 		// 落盘副本没有内容可嗅探,MIME 只能取自响应头(媒体响应一定带 Content-Type)。
-		return BodySource{Path: path, Mime: detectMIME(f.Response.Header, nil), Size: size}, true
+		return BodySource{Path: path, Mime: detectMIME(res.Header, nil), Size: size}, true
 	}
-	if len(f.Response.Body) == 0 {
+	if len(res.Body) == 0 {
 		return BodySource{}, false
 	}
-	return BodySource{
-		Data: f.Response.Body,
-		Mime: detectMIME(f.Response.Header, f.Response.Body),
-		Size: int64(len(f.Response.Body)),
-	}, true
+	return BodySource{Data: res.Body, Mime: detectMIME(res.Header, res.Body), Size: int64(len(res.Body))}, true
 }
 
 // BodyInfoDTO 是消息体的元信息(不含字节)。
@@ -734,7 +756,7 @@ func (s *Service) ImportFlowCompleted(f *flow.Flow) {
 	f.Biz = s.biz.Load().extract(f)
 	s.sessions.put(f)
 	s.stats.record(f)
-	s.emit(core.EventFlowUpdated, SessionDTO(f))
+	s.emit(core.EventFlowCompleted, SessionDTO(f))
 }
 
 // ImportFlowUpdated 更新并广播一条仍在进行中的外部 flow(如构造器已收到 SSE 响应头、

@@ -11,7 +11,7 @@ An HTTP session is one captured request/response round trip. Sessions live in me
 
 <Endpoint method="GET / HEAD" path="/api/sessions" />
 
-Paginated, newest first.
+Paginated session summaries, newest first. A summary has no bodies: `body` is omitted on both sides, and every other field matches [a single session](#read-one-session).
 
 **Query parameters**
 
@@ -56,6 +56,8 @@ The pagination structure has no `success` envelope, see [Conventions and errors]
     "protocol": "https",
     "headers": { "Content-Type": "application/json", "Accept": "*/*" },
     "body": "{\"name\":\"sniffy\"}",
+    "size": 17,
+    "textBody": true,
     "timestamp": "2026-09-17T10:00:00+08:00",
     "clientIP": "127.0.0.1",
     "userAgent": "curl/8.5.0"
@@ -69,6 +71,7 @@ The pagination structure has no `success` envelope, see [Conventions and errors]
     "body": "{\"id\":42}",
     "timestamp": "2026-09-17T10:00:00+08:00",
     "size": 9,
+    "textBody": true,
     "responseTime": 186
   },
   "duration": 186,
@@ -115,31 +118,35 @@ Process information is filled in **asynchronously**: it may be absent when the s
 
 ### Request fields
 
-| Field         | Type   | Meaning                                    |
-| ------------- | ------ | ------------------------------------------ |
-| `method`      | string | Request method                             |
-| `url`         | string | Full URL                                   |
-| `host`        | string | Host, including port                       |
-| `path`        | string | Path, without the query string             |
-| `protocol`    | string | `http` / `https` / `ws` / `wss`            |
-| `headers`     | object | Flat object of name to **first value**     |
-| `headersB64`  | object | Byte side channel for non-UTF-8 values     |
-| `body`        | string | Body text preview                          |
-| `clientIP`    | string | Client IP                                  |
-| `userAgent`   | string | The `User-Agent` header, for convenience   |
-| `timestamp`   | string | RFC3339                                    |
+| Field        | Type    | Meaning                                                                                        |
+| ------------ | ------- | ---------------------------------------------------------------------------------------------- |
+| `method`     | string  | Request method                                                                                 |
+| `url`        | string  | Full URL                                                                                       |
+| `host`       | string  | Host, including port                                                                           |
+| `path`       | string  | Path, without the query string                                                                 |
+| `protocol`   | string  | `http` / `https` / `ws` / `wss`                                                                |
+| `headers`    | object  | Flat object of name to **first value**                                                         |
+| `headersB64` | object  | Byte side channel for non-UTF-8 values                                                         |
+| `body`       | string  | Body text preview, only in a single session                                                    |
+| `size`       | number  | Body byte count                                                                                |
+| `textBody`   | boolean | The body can be shown as text, i.e. `body` has content in a single session; omitted when false |
+| `clientIP`   | string  | Client IP                                                                                      |
+| `userAgent`  | string  | The `User-Agent` header, for convenience                                                       |
+| `timestamp`  | string  | RFC3339                                                                                        |
 
 ### Response fields
 
-| Field          | Type   | Meaning                     |
-| -------------- | ------ | --------------------------- |
-| `status`       | number | Status code                 |
-| `statusText`   | string | Status text                 |
-| `headers`      | object | As for the request          |
-| `headersB64`   | object | As for the request          |
-| `body`         | string | Body text preview           |
-| `size`         | number | Real body byte count        |
-| `responseTime` | number | Response duration, ms       |
+| Field          | Type    | Meaning                                                                                           |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `status`       | number  | Status code                                                                                       |
+| `statusText`   | string  | Status text                                                                                       |
+| `headers`      | object  | As for the request                                                                                |
+| `headersB64`   | object  | As for the request                                                                                |
+| `body`         | string  | Body text preview, only in a single session                                                       |
+| `size`         | number  | Real body byte count                                                                              |
+| `textBody`     | boolean | Same as the request                                                                               |
+| `responseTime` | number  | Response duration, ms                                                                             |
+| `jsonBody`     | boolean | `Content-Type` doesn't declare JSON, yet the body is a complete JSON document; omitted when false |
 
 :::caution
 `body` is a **text preview** capped at 1 MiB, and it only has content when the body is valid UTF-8. Binary bodies, oversized bodies, and bodies that took the pass-through must be fetched separately from `/body` or `/body/raw`. `size` is always the real byte count, so you can use it to tell whether the preview is complete.
@@ -162,7 +169,7 @@ curl -s "$SNIFFY_API/api/sessions/9f1c4a7b2e5d08361a4f7c2b9e0d5a83" \
   -H "Authorization: Bearer $SNIFFY_API_TOKEN" | jq .data
 ```
 
-Returns one session object in the standard envelope. An unknown id returns `404 session not found`.
+Returns one session object, with body previews on both sides, in the standard envelope. An unknown id returns `404 session not found`.
 
 ---
 
@@ -253,7 +260,7 @@ curl -s "$SNIFFY_API/api/sessions/9f1c4a7b2e5d08361a4f7c2b9e0d5a83/body/raw" \
 Query parameters are the same as `/body`.
 
 :::note
-If the cached file is cleared or the session is evicted, its body may be unavailable and the endpoint returns 404.
+Until a session ends, neither `/body` nor `/body/raw` can read its response body. A body may also be unavailable after its cached file is cleared or the session is evicted. In all these cases the endpoint returns 404.
 :::
 
 ---

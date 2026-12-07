@@ -1,0 +1,43 @@
+[
+  {
+    "side": "request",
+    "op": "contains",
+    "value": "加急",
+    "ids": [
+      "s2"
+    ]
+  },
+  {
+    "side": "response",
+    "op": "contains",
+    "value": "alice",
+    "ids": [
+      "s1"
+    ]
+  },
+  {
+    "side": "response",
+    "op": "regex",
+    "value": "\"code\":\\s*5\\d{3}",
+    "ids": [
+      "s2"
+    ]
+  },
+  {
+    "side": "response",
+    "op": "contains",
+    "value": "code",
+    "ids": [
+      "s1",
+      "s2"
+    ]
+  },
+  {
+    "side": "response",
+    "op": "wildcard",
+    "value": "*hi ?!*",
+    "ids": [
+      "s3"
+    ]
+  }
+]

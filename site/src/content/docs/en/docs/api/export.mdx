@@ -85,7 +85,7 @@ Different filters combine as **AND**; multiple values within one filter combine 
 :::caution
 For JSON export, `body` is the session structure's **text preview**, capped at 1 MiB.
 
-Binary bodies, oversized bodies, and bodies that took the pass-through won't be complete here — fetch those from [`/api/sessions/{id}/body/raw`](/en/docs/api/sessions/#as-a-raw-byte-stream). The `size` field is always the real byte count, so you can tell whether a preview is complete.
+Binary bodies, oversized bodies, and bodies that took the pass-through won't be complete here — fetch those from [`/api/sessions/{id}/body/raw`](/en/docs/api/sessions/#as-a-raw-byte-stream). The `size` field is always the real byte count, so you can tell whether a preview is complete. Sessions still in progress have no response `body`.
 :::
 
 If you need only metadata such as time, status, duration, and URL, disable both `include*Body` options to reduce export size:
@@ -176,6 +176,8 @@ curl -s -X POST $SNIFFY_API/api/export \
 ```
 
 HAR export reads full retained bodies, including disk-cached responses. Repeated headers remain separate array entries. Request and response MIME types are recorded independently. Binary response bodies use `content.encoding: "base64"`; binary request bodies use the `_encoding: "base64"` extension in `postData`. Headers containing non-UTF-8 bytes additionally carry `_valueBase64`.
+
+Sessions that are still in progress export only the request, with an empty response and status 0. Importing restores them as errored sessions without a response.
 
 Bodies omitted by the source remain unavailable. A missing disk cache interrupts the download; clients must reject incomplete JSON. Export encodes one session at a time, so memory usage grows with the largest individual body.
 

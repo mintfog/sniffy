@@ -1,7 +1,7 @@
 /**
  * 验证展示层的 headerEntries、headerEntriesWithBytes 与 getHeader 字节旁路。
  * 原始报文、复制、JSON 导出和 Cookie 解析共用这些函数。
- * 测试加载 format.ts 时为 `@/i18n` 与无后缀相对 import 提供解析钩子。
+ * 测试加载 format.ts 时为 `@/i18n` 与无后缀相对 import 提供解析钩子，并以空模块代替桌面运行时。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -24,6 +24,9 @@ registerHooks({
   resolve(spec, ctx, next) {
     if (spec === '@/i18n') {
       return { url: 'data:text/javascript,export default { t: (k) => k }', shortCircuit: true }
+    }
+    if (spec === '@wailsio/runtime') {
+      return { url: 'data:text/javascript,export const Clipboard = {}', shortCircuit: true }
     }
     if (spec.startsWith('@/')) return next(new URL(`${spec.slice(2)}.ts`, SRC).href, ctx)
     return next(spec.startsWith('.') && !spec.endsWith('.ts') ? `${spec}.ts` : spec, ctx)
@@ -49,6 +52,7 @@ test('Raw 视图分别使用客户端请求版本和上游响应版本', () => {
       method: 'GET',
       url: 'https://example.test/',
       headers: {},
+      size: 0,
       timestamp: '',
       clientIP: '',
       host: 'example.test',

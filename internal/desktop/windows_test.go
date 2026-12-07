@@ -27,6 +27,9 @@ func TestBodyFilename(t *testing.T) {
 		{"路径穿越末段回退默认名", "https://a.com/%2e%2e", "image/png", "body.png"},
 		{"点点末段回退默认名", "https://a.com/foo/..", "image/jpeg", "body.jpg"},
 		{"非图片 MIME 固定映射", "https://a.com/stream", "video/mp4", "stream.mp4"},
+		{"文本 MIME 固定映射", "https://a.com/page", "text/html", "page.html"},
+		{"嗅探的 MIME 带参数", "https://a.com/api", "text/plain; charset=utf-8", "api.txt"},
+		{"结构化语法后缀", "https://a.com/err", "application/problem+json", "err.json"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

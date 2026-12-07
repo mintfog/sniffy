@@ -13,7 +13,7 @@ type EventType string
 const (
 	EventFlowStarted        EventType = "flow_started"        // 读到请求,出现 pending flow
 	EventFlowUpdated        EventType = "flow_updated"        // flow 被更新(如异步补进程信息)
-	EventFlowCompleted      EventType = "flow_completed"      // flow 完成(含响应)
+	EventFlowCompleted      EventType = "flow_completed"      // flow 结束(完成、阻断、Mock 或出错,不一定有响应)
 	EventBreakpointHit      EventType = "breakpoint_hit"      // 命中断点,等待 UI 放行
 	EventBreakpointResolved EventType = "breakpoint_resolved" // 断点已放行/超时
 	EventWSMessage          EventType = "ws_message"          // WebSocket 消息

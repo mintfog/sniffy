@@ -40,11 +40,13 @@ export function formatRelative(epochMs?: number, now = Date.now()): string {
 
 /* ───────────────────────── 内容类型 ───────────────────────── */
 
-export function detectContentKind(contentType: string, path = '', body?: string): ContentKind {
+/**
+ * bodyIsJson 表示正文是完整的 JSON 文档。头部声明 text/html、text/plain 等而正文其实是 JSON 的接口
+ * 统一按 JSON 处理，使表格图标、JSON 筛选与详情 Tree 视图保持一致。
+ */
+export function detectContentKind(contentType: string, path = '', bodyIsJson = false): ContentKind {
   const kind = classifyContentType(contentType, path)
-  // 响应头声明 text/html、text/plain 等，但响应体其实是纯 JSON 的接口：
-  // 统一按 JSON 处理，使表格图标、JSON 筛选与详情 Tree 视图保持一致。
-  if (body && (kind === 'html' || kind === 'text') && looksLikeJson(body)) return 'json'
+  if (bodyIsJson && (kind === 'html' || kind === 'text')) return 'json'
   return kind
 }
 
@@ -68,13 +70,13 @@ function classifyContentType(contentType: string, path: string): ContentKind {
   return 'other'
 }
 
-  // detectContentKind 在流量表重映射时逐行调用；body 长度达到上限时沿用 content-type 判定。
+// 与 Go 侧 jsonSniffMax 一致：更长的正文不嗅探，沿用 content-type 判定。
 const JSON_SNIFF_MAX = 256 * 1024
 
 /**
  * 嗅探 body 是否为纯 JSON：先检查首尾括号，再使用 JSON.parse 确认。
  */
-function looksLikeJson(body: string): boolean {
+export function looksLikeJson(body: string): boolean {
   if (body.length > JSON_SNIFF_MAX) return false
   let i = 0
   let j = body.length - 1
@@ -218,7 +220,7 @@ export function toRowFromHttp(s: HttpSession, seq: number): TrafficRow {
     biz: s.biz,
     error: s.error,
     contentType,
-    contentKind: detectContentKind(contentType, s.request.path || url, s.response?.body),
+    contentKind: detectContentKind(contentType, s.request.path || url, s.response?.jsonBody),
     durationMs: s.duration ?? s.response?.responseTime,
     sizeBytes: s.response?.size,
     clientIP: s.request.clientIP,
@@ -231,8 +233,8 @@ export function toRowFromHttp(s: HttpSession, seq: number): TrafficRow {
     resHeaders: s.response?.headers,
     reqHeadersB64: s.request.headersB64,
     resHeadersB64: s.response?.headersB64,
-    reqBody: s.request.body,
-    resBody: s.response?.body,
+    reqText: s.request.textBody,
+    resText: s.response?.textBody,
   }
 }
 
@@ -382,20 +384,20 @@ function decodeSafe(s: string): string {
 }
 
 // Raw 视图按文本重建起始行、头部和正文；HTTP/2 的线上格式为二进制帧。
-export function buildRawRequest(row: TrafficRow): string {
+export function buildRawRequest(row: TrafficRow, body?: string): string {
   let raw = `${row.method} ${row.path || '/'} ${row.reqHttpVersion || 'HTTP/?'}\r\n`
   for (const [k, v] of headerEntries(row.reqHeaders, row.reqHeadersB64)) raw += `${k}: ${v}\r\n`
   raw += '\r\n'
-  if (row.reqBody) raw += row.reqBody
+  if (body) raw += body
   return raw
 }
 
-export function buildRawResponse(row: TrafficRow): string {
-  if (!row.status && !row.resHeaders && !row.resBody) return ''
+export function buildRawResponse(row: TrafficRow, body?: string): string {
+  if (!row.status && !row.resHeaders && !body) return ''
   let raw = `${row.resHttpVersion || 'HTTP/?'} ${row.status ?? ''} ${row.statusText ?? ''}\r\n`
   for (const [k, v] of headerEntries(row.resHeaders, row.resHeadersB64)) raw += `${k}: ${v}\r\n`
   raw += '\r\n'
-  if (row.resBody) raw += row.resBody
+  if (body) raw += body
   // 二进制响应的 BodyPreview 为空，透传响应正文保存在磁盘；BodyLen 仍用于展示正文存在性。
   else if ((row.sizeBytes ?? 0) > 0 && binaryContentKinds.includes(row.contentKind)) {
     raw += i18n.t('body.rawBinary')

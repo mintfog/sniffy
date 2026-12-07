@@ -57,6 +57,7 @@ function httpSession(
       method: 'GET',
       url: `https://example.com/${id}`,
       headers: {},
+      size: 0,
       timestamp: '2026-10-08T10:00:00Z',
       clientIP: '',
       host: 'example.com',
@@ -227,7 +228,7 @@ test('回填不覆盖已经通过事件到达的会话', async () => {
   await waitFor(() =>
     expect(wails.call).toHaveBeenCalledWith(bridgeName('GetSession'), 'a')
   )
-  emitTraffic('flow_updated', httpSession('a', 'completed'))
+  emitTraffic('flow_completed', httpSession('a', 'completed'))
   await act(async () => {
     pending.resolve(httpSession('a'))
   })
@@ -759,4 +760,76 @@ test('MCP 页的记录定位会话：被筛选挡住时清掉筛选再选中，�
   await user.click(screen.getByRole('button', { name: '定位会话 gone' }))
   expect(await screen.findByText('这条会话已不在列表里（可能已被删除或清空）。')).toBeVisible()
   usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
+})
+
+function bodySession(id: string, req: string, res: string): HttpSession {
+  const s = imageSession(id, 'text/plain')
+  return {
+    ...s,
+    request: { ...s.request, method: 'POST', body: req, size: req.length, textBody: req !== '' },
+    response: { ...s.response!, body: res, size: res.length, textBody: res !== '' },
+  }
+}
+
+test('按响应体搜索交给后端判定，只列出命中的会话', async () => {
+  usePrefs.getState().set({
+    searchVisible: false,
+    savedFilters: [
+      { id: 'f1', name: '含 token', chips: {}, conditions: [{ field: 'resBody', op: 'contains', value: 'token' }], logic: 'and' },
+    ],
+  })
+  wails.handlers.set('GetSessions', () => ({
+    data: [bodySession('a', '', '{"token":1}'), bodySession('b', '', 'plain')],
+    total: 2,
+  }))
+  wails.handlers.set('SearchSessionBodies', q => (q as { ids: string[] }).ids.filter(id => id === 'a'))
+  const user = userEvent.setup()
+  render(<Workbench />)
+  await waitFor(() => expect(screen.getAllByText('/b').length).toBeGreaterThan(0))
+
+  await user.click(screen.getByRole('button', { name: '已保存的筛选' }))
+  await user.click(screen.getByRole('menuitem', { name: '含 token' }))
+
+  // 后端答复之前两条都不列出，答复后只留命中的。
+  await waitFor(() => expect(screen.getAllByText('/a').length).toBeGreaterThan(0))
+  expect(screen.queryAllByText('/b')).toHaveLength(0)
+  expect(
+    wails.call.mock.calls.filter(([name]) => name === bridgeName('SearchSessionBodies')).map(([, q]) => q)
+  ).toEqual([{ side: 'response', op: 'contains', value: 'token', ids: expect.arrayContaining(['a', 'b']) }])
+  usePrefs.getState().set({ searchVisible: false, savedFilters: [] })
+})
+
+test('右键复制请求体与响应体时按需取正文', async () => {
+  const session = bodySession('a', 'q=1', 'pong')
+  wails.handlers.set('GetSessions', () => ({ data: [session], total: 1 }))
+  wails.handlers.set('GetSession', () => session)
+  const user = userEvent.setup()
+  render(<Workbench />)
+  const path = (await screen.findAllByText('/a'))[0]
+
+  for (const [label, text] of [['响应体', 'pong'], ['请求体', 'q=1']]) {
+    await user.pointer({ keys: '[MouseRight]', target: path })
+    const menu = within(screen.getByRole('button', { name: '选择' }).parentElement!)
+    await user.hover(menu.getByRole('button', { name: '复制' }))
+    const submenu = within((await screen.findByRole('button', { name: /^以 cURL \(bash\)/ })).parentElement!)
+    await user.click(submenu.getByRole('button', { name: label }))
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(text))
+  }
+  expect(wails.call.mock.calls.filter(([name]) => name === bridgeName('GetSession'))).toHaveLength(1)
+})
+
+test('正文没有文本可复制时，右键复制请求体与响应体不可点', async () => {
+  const s = imageSession('a.png', 'image/png')
+  const session = { ...s, request: { ...s.request, method: 'POST', size: 32 } }
+  wails.handlers.set('GetSessions', () => ({ data: [session], total: 1 }))
+  const user = userEvent.setup()
+  render(<Workbench />)
+  const path = (await screen.findAllByText('/a.png'))[0]
+
+  await user.pointer({ keys: '[MouseRight]', target: path })
+  const menu = within(screen.getByRole('button', { name: '选择' }).parentElement!)
+  await user.hover(menu.getByRole('button', { name: '复制' }))
+  const submenu = within((await screen.findByRole('button', { name: /^以 cURL \(bash\)/ })).parentElement!)
+  expect(submenu.getByRole('button', { name: '请求体' })).toBeDisabled()
+  expect(submenu.getByRole('button', { name: '响应体' })).toBeDisabled()
 })

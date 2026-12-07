@@ -9,7 +9,12 @@ export interface HttpRequest {
    * 全部头值为合法 UTF-8 时省略该字段。
    */
   headersB64?: Record<string, string>
+  /** 正文文本预览，只在读取单条会话时带上；列表与推送里缺省。 */
   body?: string
+  /** 正文字节数。 */
+  size: number
+  /** 正文能按文本展示（单条会话里 body 有内容）；列表与推送不带 body，靠它判断有没有正文可复制。 */
+  textBody?: boolean
   timestamp: string
   clientIP: string
   host: string
@@ -33,10 +38,15 @@ export interface HttpResponse {
    * 全部头值为合法 UTF-8 时省略该字段。
    */
   headersB64?: Record<string, string>
+  /** 同 HttpRequest.body。 */
   body?: string
   timestamp: string
   size: number
+  /** 同 HttpRequest.textBody。 */
+  textBody?: boolean
   responseTime: number
+  /** Content-Type 没有声明 JSON、正文却是完整的 JSON 文档。 */
+  jsonBody?: boolean
 }
 
 export interface FlowExecution {

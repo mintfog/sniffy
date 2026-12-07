@@ -93,7 +93,7 @@ func waitStreamSession(t *testing.T, app *App, ch <-chan core.Event, id string, 
 	}
 }
 
-// waitFlowSettled 等待请求进入终态；SSE 收到响应头时也会发布更新，须跳过 pending 状态。
+// waitFlowSettled 等待请求进入终态。
 func waitFlowSettled(t *testing.T, ch <-chan core.Event, id string) service.HTTPSessionDTO {
 	t.Helper()
 	// 为 -race 下扫描大体积 SSE 缓冲预留时间。
@@ -101,11 +101,11 @@ func waitFlowSettled(t *testing.T, ch <-chan core.Event, id string) service.HTTP
 	for {
 		select {
 		case ev := <-ch:
-			if ev.Type != core.EventFlowUpdated {
+			if ev.Type != core.EventFlowCompleted {
 				continue
 			}
 			dto, ok := ev.Payload.(service.HTTPSessionDTO)
-			if !ok || dto.ID != id || dto.Status == "pending" {
+			if !ok || dto.ID != id {
 				continue
 			}
 			return dto

@@ -104,8 +104,8 @@ func multiHeaders(h map[string]string) map[string][]string {
 // storeFlow 按会话状态入库：进行中的会话只留发布时的快照。
 func storeFlow(s *Service, f *flow.Flow) {
 	if f.State == flow.StatePending || f.State == flow.StateAwaitingResponse || f.State == flow.StatePausedAtBreakpoint {
-		dto := SessionDTO(f)
-		s.sessions.putWithPending(f, &dto)
+		p := publish(f)
+		s.sessions.putWithPending(f, &p)
 		return
 	}
 	s.sessions.put(f)
@@ -141,23 +141,61 @@ func matchingValue(op, s string) string {
 	return "^" + regexp.QuoteMeta(strings.ToUpper(s[:2]))
 }
 
-func checkVectorDTOs(t *testing.T, dtos []HTTPSessionDTO) {
+// checkVectorFile 核对给前端用的向量文件与 v 的 JSON 是否一致，-update-vectors 时改为写入。
+func checkVectorFile(t *testing.T, path string, v any) {
 	t.Helper()
-	want, err := json.MarshalIndent(dtos, "", "  ")
+	want, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = append(want, '\n')
 	if *updateVectors {
-		if err := os.WriteFile(vectorDTOFile, want, 0o644); err != nil {
+		if err := os.WriteFile(path, want, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	got, err := os.ReadFile(vectorDTOFile)
+	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("%s 与向量不一致，运行 go test ./internal/service -run SharedVectors -update-vectors 重新生成", vectorDTOFile)
+		t.Fatalf("%s 与向量不一致，运行 go test ./internal/service -run SharedVectors -update-vectors 重新生成", path)
 	}
+}
+
+// vectorBodyHits 是向量里一个正文条件经 SearchSessionBodies 命中的会话，前端向量测试拿它当后端的答复。
+type vectorBodyHits struct {
+	Side  string   `json:"side"`
+	Op    string   `json:"op"`
+	Value string   `json:"value"`
+	IDs   []string `json:"ids"`
+}
+
+// bodyHitsForVectors 与界面一样：取反的条件按正向方式查询，取值去掉首尾空白，对所有会话问一次。
+func bodyHitsForVectors(t *testing.T, s *Service, cases []vectorCase, ids []string) []vectorBodyHits {
+	t.Helper()
+	sides := map[string]string{"reqBody": BodySideRequest, "resBody": BodySideResponse}
+	out := []vectorBodyHits{}
+	seen := map[[3]string]bool{}
+	for _, c := range cases {
+		for _, cond := range c.Conditions {
+			side, ok := sides[cond.Field]
+			if !ok {
+				continue
+			}
+			q := vectorBodyHits{Side: side, Op: positiveOp(cond.Op), Value: strings.TrimSpace(cond.Value)}
+			key := [3]string{q.Side, q.Op, q.Value}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			hits, err := s.SearchSessionBodies(BodySearch{Side: q.Side, Op: q.Op, Value: q.Value, IDs: ids})
+			if err != nil {
+				t.Fatalf("SearchSessionBodies(%+v): %v", q, err)
+			}
+			q.IDs = hits
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 func queryIDs(t *testing.T, s *Service, q SessionQuery) []string {
@@ -173,23 +211,29 @@ func queryIDs(t *testing.T, s *Service, q SessionQuery) []string {
 	return ids
 }
 
-var updateVectors = flag.Bool("update-vectors", false, "重新生成 testdata/search_vectors_dto.json")
+var updateVectors = flag.Bool("update-vectors", false, "重新生成 testdata 下给前端用的向量文件")
 
-const vectorDTOFile = "testdata/search_vectors_dto.json"
+const (
+	vectorDTOFile      = "testdata/search_vectors_dto.json"
+	vectorBodyHitsFile = "testdata/search_vectors_bodies.json"
+)
 
 // TestQuerySessionsSharedVectors 与前端 searchVectors.test.ts 跑同一份向量。
-// 前端用的会话 DTO 由这里经 SessionDTO 生成，两侧看到的是同一份会话。
+// 前端用的会话摘要由这里经 SessionDTO 生成，正文条件的命中由这里经 SearchSessionBodies 生成。
 func TestQuerySessionsSharedVectors(t *testing.T) {
 	v := loadVectors(t)
 	s := newTestService(t)
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	dtos := make([]HTTPSessionDTO, 0, len(v.Sessions))
+	ids := make([]string, 0, len(v.Sessions))
 	for i, vs := range v.Sessions {
 		f := vs.flow(base.Add(time.Duration(i) * time.Second))
 		dtos = append(dtos, SessionDTO(f))
+		ids = append(ids, f.ID)
 		storeFlow(s, f)
 	}
-	checkVectorDTOs(t, dtos)
+	checkVectorFile(t, vectorDTOFile, dtos)
+	checkVectorFile(t, vectorBodyHitsFile, bodyHitsForVectors(t, s, v.Cases, ids))
 	covered := map[string]bool{}
 	for _, c := range v.Cases {
 		for _, cond := range c.Conditions {

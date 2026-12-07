@@ -35,11 +35,10 @@ const MaxComposeSeedBytes = flow.MaxComposeBodyBytes
 
 // ComposeSeed 返回一条已捕获请求的保真快照。会话不存在或没有请求时 ok=false。
 func (s *Service) ComposeSeed(id string) (*ComposeSeedDTO, bool) {
-	f, ok := s.sessions.get(id)
-	if !ok || f.Request == nil {
+	f, r, ok := s.SessionRequest(id)
+	if !ok {
 		return nil, false
 	}
-	r := f.Request
 	seed := &ComposeSeedDTO{
 		FlowID:   f.ID,
 		Method:   r.Method,
@@ -64,9 +63,9 @@ func (s *Service) ComposeSeed(id string) (*ComposeSeedDTO, bool) {
 // ComposeHeaderBasis 返回 ComposeSeed 对应的有序头部，供发送侧恢复 JSON 往返中的原始字节。
 // 与 ComposeSeed 同源，因此界面提交的行与字节旁路可按下标对应。
 func (s *Service) ComposeHeaderBasis(id string) ([][2]string, bool) {
-	f, ok := s.sessions.get(id)
-	if !ok || f.Request == nil {
+	_, r, ok := s.SessionRequest(id)
+	if !ok {
 		return nil, false
 	}
-	return flow.OrderedRequestHeaders(f.Request), true
+	return flow.OrderedRequestHeaders(r), true
 }

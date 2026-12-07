@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import type { StreamMessage, StreamSession } from '@/types'
-import { detectContentKind, formatClock, formatDuration, formatSize } from '../../lib/format'
+import { detectContentKind, formatClock, formatDuration, formatSize, looksLikeJson } from '../../lib/format'
 import { cx } from '../../ui/primitives'
 import { KVTable } from '../../ui/controls'
 import { ResizeHandle } from '../../ui/ResizeHandle'
@@ -47,7 +47,7 @@ function MessageBody({ msg }: { msg: StreamMessage }) {
   if (!msg.data) return <div className="px-3 py-6 text-center text-2xs text-fg-faint">{t('body.empty')}</div>
   if (isBinary(msg)) return <RawCode text={hexDumpFromBase64(msg.data)} wrap={false} />
   if (msg.sseType) return <RawCode text={msg.data} />
-  return <BodyViewer body={msg.data} kind={detectContentKind('text/plain', '', msg.data)} />
+  return <BodyViewer body={msg.data} kind={detectContentKind('text/plain', '', looksLikeJson(msg.data))} />
 }
 
 function MessageRow({ msg, selected, onClick }: { msg: StreamMessage; selected: boolean; onClick: () => void }) {

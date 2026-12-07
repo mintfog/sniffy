@@ -207,6 +207,11 @@ func (b *Bridge) GetSessionBodyInfo(id, source string) *service.BodyInfoDTO {
 	return &info
 }
 
+// SearchSessionBodies 返回 q.IDs 中正文命中条件的 HTTP 会话，供流量表按请求体 / 响应体筛选。
+func (b *Bridge) SearchSessionBodies(q service.BodySearch) ([]string, error) {
+	return b.app.Service.SearchSessionBodies(q)
+}
+
 func (b *Bridge) DeleteSession(id string) { b.app.Service.DeleteSession(id) }
 func (b *Bridge) ClearSessions()          { b.app.Service.ClearSessions() }
 

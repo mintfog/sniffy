@@ -1,7 +1,7 @@
 /**
  * 「复制为 cURL」的导出侧：bash 与 cmd 两种形态都要经构造器的 cURL 导入还原成原请求，
  * 且值里的 shell 元字符、环境变量与控制字符不会被 shell 解释。
- * 测试加载 clipboard.ts 时为 `@/` 与无后缀相对 import 提供解析钩子。
+ * 测试加载 clipboard.ts 时为 `@/` 与无后缀相对 import 提供解析钩子，并以空模块代替桌面运行时。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,6 +33,12 @@ registerHooks({
         shortCircuit: true,
       }
     }
+    if (spec === '@wailsio/runtime') {
+      return {
+        url: 'data:text/javascript,export const Clipboard = {}',
+        shortCircuit: true,
+      }
+    }
     if (spec.startsWith('@/'))
       return next(new URL(`${spec.slice(2)}.ts`, SRC).href, ctx)
     return next(
@@ -46,19 +52,24 @@ const { buildCurl } = await import('./clipboard.ts')
 const { parseCurl } = await import('../views/compose/curl.ts')
 type CurlShell = Parameters<typeof buildCurl>[1]
 
+interface Req {
+  row: TrafficRow
+  body?: string
+}
+
 function row(
   method: string,
   url: string,
   hs: [string, string][],
   body: string
-): TrafficRow {
+): Req {
   return {
-    method,
-    url,
-    reqHeaders: Object.fromEntries(hs),
-    reqBody: body || undefined,
-  } as TrafficRow
+    row: { method, url, reqHeaders: Object.fromEntries(hs) } as TrafficRow,
+    body: body || undefined,
+  }
 }
+
+const curlOf = (r: Req, shell?: CurlShell) => buildCurl(r.row, shell, r.body)
 
 function imported(curl: string) {
   const r = parseCurl(curl)
@@ -77,7 +88,7 @@ function roundTrip(
   hs: [string, string][],
   body: string
 ) {
-  assert.deepEqual(imported(buildCurl(row(method, url, hs, body), shell)), {
+  assert.deepEqual(imported(curlOf(row(method, url, hs, body), shell)), {
     method,
     url,
     headers: hs,
@@ -128,14 +139,14 @@ for (const shell of SHELLS) {
 
 test("bash：控制字符写成 $'…' 转义序列，输出里没有裸控制字符", () => {
   const body = "a\x1b[31mred\x07\tb\r\nc\x7f\x85\\'d"
-  const curl = buildCurl(row('POST', 'https://x.test/', [], body), 'bash')
+  const curl = curlOf(row('POST', 'https://x.test/', [], body), 'bash')
   // 只允许续行用的换行出现在输出里。
   assert.doesNotMatch(curl.replace(/ \\\n {2}/g, ' '), /[\x00-\x1f\x7f-\x9f]/) // eslint-disable-line no-control-regex
   assert.equal(imported(curl).body, body)
 })
 
 test('cmd：除 ^ 转义外不留 cmd 元字符，变量名开头的 % 后都跟 ^', () => {
-  const curl = buildCurl(
+  const curl = curlOf(
     row(
       'POST',
       'https://x.test/?a=1&b=%TEMP%',
@@ -153,12 +164,12 @@ test('cmd：除 ^ 转义外不留 cmd 元字符，变量名开头的 % 后都跟
 })
 
 test('cmd：CR 写不进命令行，CRLF 只留下 LF', () => {
-  const curl = buildCurl(row('POST', 'https://x.test/', [], 'a\r\nb'), 'cmd')
+  const curl = curlOf(row('POST', 'https://x.test/', [], 'a\r\nb'), 'cmd')
   assert.equal(imported(curl).body, 'a\nb')
 })
 
 test('cmd：非可打印 ASCII 字符换成空格', () => {
-  const curl = buildCurl(
+  const curl = curlOf(
     row('POST', 'https://x.test/', [TEXT], '中文\t＂x'),
     'cmd'
   )
@@ -174,14 +185,14 @@ test('不导出伪头、Host、Content-Length 与 Accept-Encoding', () => {
     ['Accept', '*/*'],
     TEXT,
   ]
-  const curl = buildCurl(row('POST', 'https://x.test/', hs, 'abc'), 'bash')
+  const curl = curlOf(row('POST', 'https://x.test/', hs, 'abc'), 'bash')
   assert.deepEqual(imported(curl).headers, [['Accept', '*/*'], TEXT])
   assert.doesNotMatch(curl, /authority|Host:|Content-Length|compressed/i)
 })
 
 for (const shell of SHELLS) {
   test(`${shell}：URL 里的 [] {} 转义成字面量，不触发 curl 通配，导入后还原`, () => {
-    const curl = buildCurl(
+    const curl = curlOf(
       row('GET', 'https://x.test/?a[]=1&b={x}', [], ''),
       shell
     )
@@ -193,22 +204,22 @@ for (const shell of SHELLS) {
 
   test(`${shell}：GET 带体时保留 -X GET，POST 带体时省略 -X`, () => {
     assert.match(
-      buildCurl(row('GET', 'https://x.test/', [TEXT], 'a'), shell),
+      curlOf(row('GET', 'https://x.test/', [TEXT], 'a'), shell),
       /-X /
     )
     assert.doesNotMatch(
-      buildCurl(row('POST', 'https://x.test/', [TEXT], 'a'), shell),
+      curlOf(row('POST', 'https://x.test/', [TEXT], 'a'), shell),
       /-X /
     )
     assert.equal(
-      imported(buildCurl(row('GET', 'https://x.test/', [TEXT], 'a'), shell))
+      imported(curlOf(row('GET', 'https://x.test/', [TEXT], 'a'), shell))
         .method,
       'GET'
     )
   })
 
   test(`${shell}：空值头以分号结尾，含 = 的 Cookie 走 -b`, () => {
-    const curl = buildCurl(
+    const curl = curlOf(
       row(
         'GET',
         'https://x.test/',

@@ -6,7 +6,10 @@
 package service
 
 import (
+	"encoding/json"
+	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -208,6 +211,41 @@ func BenchmarkRecordFlowLifecycle(b *testing.B) {
 	}
 }
 
+// BenchmarkRecordFlowBodyLifecycle 带着正文走一遍开始与完成，并像 transport 那样序列化发布的事件。
+// 事件只带摘要，耗时不应随正文大小增长；文本类型的 JSON 要在完成时嗅探一次。
+func BenchmarkRecordFlowBodyLifecycle(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		mime string
+		size int
+	}{
+		{"JSON 2KiB", "application/json", 2 << 10},
+		{"JSON 1MiB", "application/json", 1 << 20},
+		{"文本类型的 JSON 128KiB", "text/plain", 128 << 10},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			svc := New(nil, core.NewEventBus(), "", "")
+			events, unsubscribe := svc.Bus().Subscribe()
+			defer unsubscribe()
+			body := []byte("[" + strings.Repeat(`{"k":"v"},`, tc.size/10) + `{"k":"v"}]`)
+			f := newFlow("正文生命周期基准", withRequestBody([]byte(`{"q":1}`)), withResponse(http.StatusOK, tc.mime, body))
+			response := f.Response
+			b.ReportAllocs()
+			for b.Loop() {
+				f.Response, f.State = nil, flow.StatePending
+				svc.RecordFlowStarted(f)
+				f.Response, f.State = response, flow.StateCompleted
+				svc.RecordFlowCompleted(f)
+				for len(events) > 0 {
+					if _, err := json.Marshal(<-events); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkRecordFlowLifecycleParallel(b *testing.B) {
 	svc := New(nil, core.NewEventBus(), "", "")
 	b.ReportAllocs()
@@ -236,7 +274,7 @@ func TestPendingSnapshotRemoval(t *testing.T) {
 			svc.RecordFlowStarted(f)
 			survivor := newFlow("保留会话")
 			svc.RecordFlowStarted(survivor)
-			if _, pending, exists := svc.sessions.pendingSnapshot(f.ID); !pending || !exists {
+			if _, _, pending, exists := svc.sessions.stableView(f.ID); !pending || !exists {
 				t.Fatal("缺少处理中的快照")
 			}
 			events, unsubscribe := svc.Bus().Subscribe()
@@ -253,11 +291,11 @@ func TestPendingSnapshotRemoval(t *testing.T) {
 			case "完成":
 				svc.RecordFlowCompleted(f)
 			}
-			if _, pending, _ := svc.sessions.pendingSnapshot(f.ID); pending {
+			if _, _, pending, _ := svc.sessions.stableView(f.ID); pending {
 				t.Fatal("会话快照未释放")
 			}
 			if action != "清空" {
-				if _, pending, exists := svc.sessions.pendingSnapshot(survivor.ID); !pending || !exists {
+				if _, _, pending, exists := svc.sessions.stableView(survivor.ID); !pending || !exists {
 					t.Fatal("保留会话的快照被误删")
 				}
 			}

@@ -2,9 +2,9 @@
  * 认领本窗口发出的会话。
  *
  * 构造器不是流量列表：全量订阅会把整条代理热路径搬进这个窗口，所以 flow_started /
- * flow_updated / ws_message / stream_message 四个事件共用一张 id 白名单，只留下自己发出去的。
+ * flow_updated / flow_completed / ws_message / stream_message 五个事件共用一张 id 白名单，只留下自己发出去的。
  *
- * HTTP 事件的 payload 是整个会话 DTO，存最后一份即可。长连接（ws_message /
+ * HTTP 事件的 payload 是会话摘要，存最后一份即可。长连接（ws_message /
  * stream_message）是增量推送，必须自己累加——合并规则与流量列表共用 data/delta，
  * 两个界面才不会把同一条流显示成两样。累加起来的时间线攒在这里，关掉页签不回收
  * 就是实打实的泄漏。
@@ -32,7 +32,7 @@ import type { Draft, DraftKind, WebSocketPart } from './model'
 /**
  * 尚未确认终态的出站会话多久对账一次。
  *
- * flow_started / flow_updated 各只发一次，而事件总线对慢订阅者是直接丢弃的
+ * flow_started / flow_completed 各只发一次，而事件总线对慢订阅者是直接丢弃的
  * （core.EventBus 把「订阅者自行重新拉取对账」写成了契约）。终态那条一旦被丢，
  * 页签就永远停在「发送中」：主按钮与 Ctrl+Enter 一起锁死，只能关掉重开。
  * 长连接靠 messageCount 跳号发现消息缺口；关闭通知没有后续消息可对账，须结合 HTTP 终态补取快照。
@@ -219,6 +219,7 @@ export function useOutboundSessions(): OutboundSessions {
     try {
       on<HttpSession>('flow_started', keepHttp)
       on<HttpSession>('flow_updated', keepHttp)
+      on<HttpSession>('flow_completed', keepHttp)
       on<WsDelta>('ws_message', applyWsDelta)
       on<StreamDelta>('stream_message', applyStreamDelta)
     } catch {

@@ -75,6 +75,7 @@ export interface TrafficRow {
    */
   reqHeadersB64?: Record<string, string>
   resHeadersB64?: Record<string, string>
-  reqBody?: string
-  resBody?: string
+  /** 两侧正文能否按文本展示。正文本身不在行里，详情与复制时按需取（见 data/sessionBodies）。 */
+  reqText?: boolean
+  resText?: boolean
 }

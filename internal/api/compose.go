@@ -30,7 +30,7 @@ type RequestSender interface {
 func (s *Server) SetRequestSender(rs RequestSender) { s.sender = rs }
 
 // handleCompose 按请求体发起一次请求,立即返回新 flow 的 ID —— 往返是异步的,
-// 响应经 /api/ws 的 flow_updated 推送,或稍后 GET /api/sessions/{id} 取。
+// 完成后经 /api/ws 推送 http_response,正文再经 GET /api/sessions/{id} 取。
 // POST /api/compose
 func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 	if !allowMethods(w, r, http.MethodPost) {

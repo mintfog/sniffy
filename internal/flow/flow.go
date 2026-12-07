@@ -95,6 +95,8 @@ func (f *Flow) SetProcess(p *ProcessInfo) { f.process.Store(p) }
 
 // Request 表示一次出站请求。Body 永远是 identity 解码后的原始字节,
 // 原始传输编码记录在 Flow.Metadata 中,出站时由 codec 决定如何重建。
+//
+// Body 与 RawHeaders 只能整体替换，不能原地改写：进行中的会话发布给其他 goroutine 的请求副本与原件共享它们。
 type Request struct {
 	Method   string              `json:"method"`
 	URL      string              `json:"url"` // 完整 URL(scheme+host+path+query)

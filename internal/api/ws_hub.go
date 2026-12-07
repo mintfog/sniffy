@@ -99,6 +99,9 @@ func (h *Hub) run() {
 		case c := <-h.unregister:
 			h.drop(c)
 		case e := <-events:
+			if len(h.clients) == 0 {
+				continue
+			}
 			data, err := json.Marshal(translate(e))
 			if err != nil {
 				continue

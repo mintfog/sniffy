@@ -142,32 +142,38 @@ func TestRecordFlowCompletedUpdatesInFlight(t *testing.T) {
 	}
 }
 
-// TestFlowLifecycleEmitsEvents 守住三个事件的广播契约:UI 靠它们做增量刷新。
+// TestFlowLifecycleEmitsEvents 守住三个事件的广播契约:UI 靠它们做增量刷新,载荷只带会话摘要。
 func TestFlowLifecycleEmitsEvents(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
 	rec := newEventRecorder(t, svc.Bus())
 
-	f := newFlow("flow-evt")
+	f := newFlow("flow-evt", withRequestBody([]byte("req")))
 	svc.RecordFlowStarted(f)
-	if got := rec.types(); !slices.Equal(got, []core.EventType{core.EventFlowStarted}) {
-		t.Fatalf("开始事件 = %v", got)
+	events := rec.drain()
+	if len(events) != 1 || events[0].Type != core.EventFlowStarted {
+		t.Fatalf("开始事件 = %+v", events)
+	}
+	if started := events[0].Payload.(HTTPSessionDTO); started.Request.Body != "" || started.Request.Size != 3 {
+		t.Fatalf("flow_started 应只带正文大小: %+v", started.Request)
+	}
+	if detail, _ := svc.Session("flow-evt"); detail.Request.Body != "req" {
+		t.Fatalf("进行中的会话详情应带请求正文: %+v", detail.Request)
 	}
 
 	withResponse(http.StatusOK, "text/plain", []byte("hi"))(f)
 	withDuration(12)(f)
 	svc.RecordFlowCompleted(f)
-	events := rec.drain()
-	if len(events) != 2 || events[0].Type != core.EventFlowCompleted || events[1].Type != core.EventFlowUpdated {
-		t.Fatalf("完成应先广播响应再广播整会话,实际 %+v", events)
+	events = rec.drain()
+	if len(events) != 1 || events[0].Type != core.EventFlowCompleted {
+		t.Fatalf("完成应只广播一次 flow_completed,实际 %+v", events)
 	}
-	resp, ok := events[0].Payload.(*HTTPResponseDTO)
-	if !ok || resp.RequestID != "flow-evt" || resp.ResponseTime != 12 {
-		t.Fatalf("flow_completed 载荷应为响应 DTO: %#v", events[0].Payload)
+	session, ok := events[0].Payload.(HTTPSessionDTO)
+	if !ok || session.ID != "flow-evt" || session.Response == nil || session.Response.ResponseTime != 12 {
+		t.Fatalf("flow_completed 载荷应为会话摘要: %#v", events[0].Payload)
 	}
-	session, ok := events[1].Payload.(HTTPSessionDTO)
-	if !ok || session.ID != "flow-evt" {
-		t.Fatalf("flow_updated 载荷应为会话 DTO: %#v", events[1].Payload)
+	if session.Request.Body != "" || session.Response.Body != "" || session.Response.Size != 2 {
+		t.Fatalf("flow_completed 不应带正文: %+v / %+v", session.Request, session.Response)
 	}
 
 	svc.RecordFlowUpdated(f)
@@ -176,9 +182,9 @@ func TestFlowLifecycleEmitsEvents(t *testing.T) {
 	}
 }
 
-// TestRecordFlowCompletedWithoutResponseSkipsResponseEvent 会话无响应时不广播 flow_completed,
+// TestRecordFlowCompletedWithoutResponse 会话无响应时 flow_completed 的载荷不带 response,
 // 避免前端渲染出状态码为 0 的假响应。
-func TestRecordFlowCompletedWithoutResponseSkipsResponseEvent(t *testing.T) {
+func TestRecordFlowCompletedWithoutResponse(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
 	rec := newEventRecorder(t, svc.Bus())
@@ -188,8 +194,12 @@ func TestRecordFlowCompletedWithoutResponseSkipsResponseEvent(t *testing.T) {
 	rec.drain()
 	svc.RecordFlowCompleted(f)
 
-	if got := rec.types(); !slices.Equal(got, []core.EventType{core.EventFlowUpdated}) {
-		t.Fatalf("无响应时应只广播 flow_updated,实际 %v", got)
+	events := rec.drain()
+	if len(events) != 1 || events[0].Type != core.EventFlowCompleted {
+		t.Fatalf("无响应时应只广播一次 flow_completed,实际 %+v", events)
+	}
+	if session := events[0].Payload.(HTTPSessionDTO); session.Response != nil || session.Status != "error" {
+		t.Fatalf("无响应的会话摘要 = %+v", session)
 	}
 }
 
@@ -205,7 +215,7 @@ func TestImportFlowBypassesRecordingSwitch(t *testing.T) {
 	withResponse(http.StatusCreated, "application/json", []byte(`{}`))(f)
 	svc.ImportFlowCompleted(f)
 
-	if got := rec.types(); !slices.Equal(got, []core.EventType{core.EventFlowStarted, core.EventFlowUpdated}) {
+	if got := rec.types(); !slices.Equal(got, []core.EventType{core.EventFlowStarted, core.EventFlowCompleted}) {
 		t.Fatalf("重发事件 = %v", got)
 	}
 	if dto, ok := svc.Session("replay"); !ok || dto.Response == nil || dto.Response.Status != http.StatusCreated {

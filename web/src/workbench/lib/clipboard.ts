@@ -1,10 +1,20 @@
+import { Clipboard } from '@wailsio/runtime'
 import { headerEntries } from './format'
 import type { TrafficRow } from './types'
 
-/** 写剪贴板；Clipboard API 不可用（非安全上下文等）时回退 execCommand */
+/**
+ * 写剪贴板。Clipboard API 要求仍在用户手势之内，先按需取正文再复制时可能已经失效，
+ * 依次退回桌面端的原生剪贴板与 execCommand。
+ */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    /* 退回原生剪贴板 */
+  }
+  try {
+    await Clipboard.SetText(text)
     return true
   } catch {
     try {
@@ -125,7 +135,7 @@ function escapeStringPosix(str: string): string {
 }
 
 /** 由行模型构造 cURL 命令（headers/body 缺省时只含 URL） */
-export function buildCurl(row: TrafficRow, shell: CurlShell = 'bash'): string {
+export function buildCurl(row: TrafficRow, shell: CurlShell = 'bash', body?: string): string {
   let command: string[] = []
   // Most of these headers are derived from the URL and are automatically added by cURL.
   // The |Accept-Encoding| header is ignored to prevent decompression errors. crbug.com/1015321
@@ -139,10 +149,10 @@ export function buildCurl(row: TrafficRow, shell: CurlShell = 'bash'): string {
 
   let inferredMethod = 'GET'
   const data: string[] = []
-  if (row.reqBody) {
+  if (body) {
     // Note that formData is not necessarily urlencoded because it might for example
     // come from a fetch request made with an explicitly unencoded body.
-    data.push('--data-raw ' + escapeString(row.reqBody))
+    data.push('--data-raw ' + escapeString(body))
     ignoredHeaders.add('content-length')
     inferredMethod = 'POST'
   }

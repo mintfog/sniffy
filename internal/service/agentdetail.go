@@ -113,14 +113,14 @@ type AgentBody struct {
 
 // AgentSession 返回面向 Agent 的会话详情。
 func (s *Service) AgentSession(id string, opts AgentDetailOptions) (*AgentSession, error) {
-	f, snap, pending, ok := s.sessions.stableView(id)
+	f, p, pending, ok := s.sessions.stableView(id)
 	if !ok {
 		return nil, s.missingSession(id)
 	}
 	r := NewAgentRedactor(opts.Fields, opts.Reveal)
 	var out *AgentSession
 	if pending {
-		out = agentSessionFromSnapshot(f, snap, r)
+		out = agentSessionFromSnapshot(f, p.snapshot, r)
 	} else {
 		out = s.agentSessionFromFlow(f, r, clampBodyBytes(opts.BodyMaxBytes))
 	}

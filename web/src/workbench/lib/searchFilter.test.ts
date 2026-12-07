@@ -7,6 +7,7 @@ import {
   newCondition,
   valueOptions,
   withField,
+  type BodyHits,
   type SearchCondition,
   type SearchField,
   type SearchOp,
@@ -35,10 +36,18 @@ function cond(field: SearchField, op: SearchOp, value: string): SearchCondition 
   return { ...newCondition(), field, op, value }
 }
 
-function matches(r: TrafficRow, conds: SearchCondition[], logic: 'and' | 'or' = 'and', marks = {}): boolean {
+function matches(
+  r: TrafficRow,
+  conds: SearchCondition[],
+  logic: 'and' | 'or' = 'and',
+  marks = {},
+  bodyHits?: BodyHits,
+): boolean {
   const { filter } = compileSearch(conds, logic)
-  return filter ? filter([r], marks).length === 1 : true
+  return filter ? filter([r], marks, bodyHits).length === 1 : true
 }
+
+const noBodyHit: BodyHits = () => false
 
 test('空值条件与写错的正则不构成筛选；只有标记色条件才依赖标记', () => {
   const empty = [newCondition(), cond('url', 'contains', '  ')]
@@ -81,10 +90,10 @@ test('正则匹配；写错的正则标为无效且不参与过滤', () => {
 })
 
 test('字段缺失时正向不命中、取反命中', () => {
-  const r = row({ status: undefined, process: undefined, resBody: undefined })
+  const r = row({ status: undefined, process: undefined })
   assert.ok(!matches(r, [cond('status', 'contains', '2')]))
   assert.ok(matches(r, [cond('process', 'notContains', 'chrome')]))
-  assert.ok(matches(r, [cond('resBody', 'notEquals', 'x')]))
+  assert.ok(matches(r, [cond('resBody', 'notEquals', 'x')], 'and', {}, noBodyHit))
 })
 
 test('头部逐行匹配「名: 值」，请求类型取 Content-Type 不分大小写', () => {
@@ -110,7 +119,7 @@ test('带字节旁路的头值按 Latin-1 还原后匹配，与详情页展示�
 })
 
 test('「全部」覆盖 URL、方法、状态码、类型、进程与头部，不含正文', () => {
-  const r = row({ method: 'POST', process: 'Chrome', reqHeaders: { 'x-trace': 'abc123' }, resBody: 'secret-token' })
+  const r = row({ method: 'POST', process: 'Chrome', reqHeaders: { 'x-trace': 'abc123' } })
   assert.ok(matches(r, [cond('all', 'contains', 'example')]))
   assert.ok(matches(r, [cond('all', 'equals', 'api.example.com')]))
   assert.ok(matches(r, [cond('all', 'wildcard', '*.example.com')]))
@@ -118,13 +127,7 @@ test('「全部」覆盖 URL、方法、状态码、类型、进程与头部，�
   assert.ok(matches(r, [cond('all', 'equals', '200')]))
   assert.ok(matches(r, [cond('all', 'contains', 'chrome')]))
   assert.ok(matches(r, [cond('all', 'contains', 'abc123')]))
-  assert.ok(!matches(r, [cond('all', 'contains', 'secret')]))
-  assert.ok(matches(r, [cond('resBody', 'contains', 'SECRET')]))
-})
-
-test('正文通配符可跨行', () => {
-  const r = row({ reqBody: '{\n  "a": 1\n}' })
-  assert.ok(matches(r, [cond('reqBody', 'wildcard', '{*"a"*}')]))
+  assert.deepEqual(compileSearch([cond('all', 'contains', 'x')], 'and').bodyQueries, [])
 })
 
 test('命中规则 / 插件、客户端地址与错误信息', () => {
@@ -198,11 +201,11 @@ test('通配符算法：* 可为空、连续 * 等价、? 恰好一个字符', (
 })
 
 test('病态正则与通配符不会卡住过滤', () => {
-  const evil = row({ url: 'a'.repeat(30) + '!', resBody: 'a'.repeat(100_000) + '!' })
+  const evil = row({ url: 'a'.repeat(30) + '!', path: 'a'.repeat(100_000) + '!' })
   const started = performance.now()
   assert.ok(matches(evil, [cond('url', 'regex', '(a+)+$')]) === false)
-  assert.ok(!matches(evil, [cond('resBody', 'wildcard', '*a*a*a*a*b')]))
-  assert.ok(!matches(evil, [cond('resBody', 'regex', '^(a|aa)+$')]))
+  assert.ok(!matches(evil, [cond('path', 'wildcard', '*a*a*a*a*b')]))
+  assert.ok(!matches(evil, [cond('path', 'regex', '^(a|aa)+$')]))
   assert.ok(performance.now() - started < 1000)
 })
 
@@ -211,17 +214,39 @@ test('正则用 RE2 语法：反向引用视为无效', () => {
   assert.deepEqual([...compileSearch([bad], 'and').invalid], [bad.id])
 })
 
-test('正文结果按行缓存：正文换了重新求值，长正文同长也不退化', () => {
-  const len = 20_000
-  const rows = Array.from({ length: 3000 }, (_, i) =>
-    row({ id: `r${i}`, resBody: 'x'.repeat(len - 8) + String(i).padStart(8, '0') }),
+test('正文条件交给后端：取反的条件按正向方式查询并共用结果，写错的正则不发出', () => {
+  const contains = cond('resBody', 'contains', ' token ')
+  const negated = cond('resBody', 'notContains', 'token')
+  const bad = cond('reqBody', 'regex', '(')
+  const { bodyQueries, invalid } = compileSearch([contains, negated, bad, cond('host', 'contains', 'x')], 'or')
+  assert.deepEqual(
+    bodyQueries.map(({ side, op, value }) => ({ side, op, value })),
+    [
+      { side: 'response', op: 'contains', value: 'token' },
+      { side: 'response', op: 'contains', value: 'token' },
+    ],
   )
-  const { filter } = compileSearch([cond('resBody', 'regex', '00000042$')], 'and')
-  assert.ok(filter)
-  const started = performance.now()
-  for (let pass = 0; pass < 3; pass++) assert.deepEqual(filter(rows, {}).map((r) => r.id), ['r42'])
-  assert.ok(performance.now() - started < 2000)
+  assert.equal(bodyQueries[0].key, bodyQueries[1].key)
+  assert.deepEqual([...invalid], [bad.id])
+})
 
-  const changed = rows.map((r) => (r.id === 'r42' ? { ...r, resBody: 'other' } : r))
-  assert.deepEqual(filter(changed, {}), [])
+test('正文通配符的含 ? 段超过 64 个字符时视为无效，与后端的限制一致', () => {
+  const part = '😀'.repeat(63)
+  const ok = cond('resBody', 'notWildcard', `*${part}?*`)
+  const long = cond('reqBody', 'wildcard', `*${part}a?*`)
+  const noQuestion = cond('reqBody', 'wildcard', `*${part}ab*`)
+  const local = cond('url', 'wildcard', `*${part}a?*`)
+  const { bodyQueries, invalid } = compileSearch([ok, long, noQuestion, local], 'or')
+  assert.deepEqual([...invalid], [long.id])
+  assert.equal(bodyQueries.length, 2)
+})
+
+test('正文条件按后端结果过滤：还没答复的行暂不列出，WebSocket 行没有正文', () => {
+  const [hit, miss, unknown] = ['hit', 'miss', 'unknown'].map((id) => row({ id }))
+  const ws = row({ id: 'ws', kind: 'ws' })
+  const bodyHits: BodyHits = (_key, r) => (r.id === 'unknown' ? undefined : r.id === 'hit')
+  const rows = [hit, miss, unknown, ws]
+  const ids = (c: SearchCondition) => compileSearch([c], 'and').filter!(rows, {}, bodyHits).map((r) => r.id)
+  assert.deepEqual(ids(cond('resBody', 'contains', 'token')), ['hit'])
+  assert.deepEqual(ids(cond('resBody', 'notContains', 'token')), ['miss', 'ws'])
 })

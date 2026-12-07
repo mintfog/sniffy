@@ -13,8 +13,8 @@ import { acceptsRefetch, createRefetcher, mergeStreamDelta, mergeWsDelta } from 
  *      失败（非 Wails 环境，如浏览器预览）则保持未连接 → 工作台展示空表。
  *   2. 读取录制开关状态。
  *   3. 订阅引擎事件总线转发来的 Wails 事件，按 id upsert 会话：
- *        - flow_started / flow_updated       → 完整 HTTPSessionDTO（flow_completed 已被 flow_updated 覆盖，忽略）
- *        - ws_message / stream_message       → 增量（见 ./delta），只带新增的那条消息
+ *        - flow_started / flow_updated / flow_completed → 会话摘要，不带正文（正文见 ./sessionBodies）
+ *        - ws_message / stream_message                  → 增量（见 ./delta），只带新增的那条消息
  *
  * store 约定 newest-first；新会话 prepend，已存在的 patch。useTraffic 再按时间正序展示。
  */
@@ -105,6 +105,7 @@ export function useBackendSync() {
     try {
       offs.push(Events.On('flow_started', (e) => upsertHttp(e.data as HttpSession)))
       offs.push(Events.On('flow_updated', (e) => upsertHttp(e.data as HttpSession)))
+      offs.push(Events.On('flow_completed', (e) => upsertHttp(e.data as HttpSession)))
       offs.push(Events.On('ws_message', (e) => applyWsDelta(e.data as WsDelta)))
       offs.push(Events.On('stream_message', (e) => applyStreamDelta(e.data as StreamDelta)))
     } catch {
@@ -122,6 +123,15 @@ export function useBackendSync() {
       }
     }
   }, [])
+}
+
+/** 单条会话带着正文预览，列表只存摘要。 */
+function withoutBodies(s: HttpSession): HttpSession {
+  return {
+    ...s,
+    request: { ...s.request, body: undefined },
+    response: s.response && { ...s.response, body: undefined },
+  }
 }
 
 /**
@@ -143,7 +153,7 @@ export async function backfillImported(ids: string[], isStale: () => boolean): P
         if (isStale()) return
         const st = useAppStore.getState()
         if (http) {
-          if (!st.sessions.some((s) => s.id === id)) st.addSession(http)
+          if (!st.sessions.some((s) => s.id === id)) st.addSession(withoutBodies(http))
         } else if (ws) {
           const current = st.webSocketSessions.find((s) => s.id === id)
           if (!acceptsRefetch(current, ws)) continue

@@ -57,6 +57,7 @@
   "body": {
     "copy": "Copy",
     "empty": "No content",
+    "loading": "Loading…",
     "hexEmpty": "(empty)",
     "rawBinary": "Binary content",
     "preview": "Preview",

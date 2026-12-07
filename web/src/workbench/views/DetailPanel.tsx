@@ -5,7 +5,6 @@ import { usePrefs } from '../prefs'
 import { useElementSize } from '../lib/useElementSize'
 import { Bridge } from '@/lib/bridge'
 import { buildCurl } from '../lib/clipboard'
-import { saveFile } from '../lib/download'
 import {
   buildRawRequest,
   buildRawResponse,
@@ -16,6 +15,7 @@ import {
   getHeader,
   headerEntriesWithBytes,
   isAwaitingResponse,
+  looksLikeJson,
   parseCookies,
   parseFormParams,
   parseQueryParams,
@@ -27,6 +27,7 @@ import { cx, EmptyState, LoadingSpinner } from '../ui/primitives'
 import { Button, KVTable } from '../ui/controls'
 import { ResizeHandle } from '../ui/ResizeHandle'
 import { BodyViewer, RawCode, UrlHighlight } from './BodyViewer'
+import { useSessionBodies } from '../data/sessionBodies'
 import { openRulesWindow } from '../lib/windows'
 
 /* ───────────────────────── 小组件 ───────────────────────── */
@@ -169,39 +170,12 @@ export function TabRow({
   )
 }
 
-/** 内容类型 → 保存文件的扩展名 */
-const kindExt: Partial<Record<TrafficRow['contentKind'], string>> = {
-  json: 'json',
-  html: 'html',
-  js: 'js',
-  css: 'css',
-  text: 'txt',
-  form: 'txt',
-}
-
-/** 二进制类内容通过 Go 侧读取原始字节后保存。 */
-const binaryKinds: TrafficRow['contentKind'][] = ['image', 'video', 'audio', 'font', 'binary', 'doc']
-
-/** 大体积透传响应正文保存在 Go 侧缓存文件中，保存时按文件读取。 */
-function bodySpilled(row: TrafficRow): boolean {
-  return !row.resBody && (row.sizeBytes ?? 0) > 0
-}
-
+/** sizeBytes 对应 Go 侧 Response.BodyLen()：空体（304/HEAD 等）没有可存的内容；会话结束前也读不到响应正文。 */
 function canSaveBody(row: TrafficRow): boolean {
-  // sizeBytes 对应 Go 侧 Response.BodyLen()；空体（304/HEAD 等）禁用保存按钮。
-  if (binaryKinds.includes(row.contentKind)) return row.status !== undefined && (row.sizeBytes ?? 0) > 0
-  return !!row.resBody || bodySpilled(row)
+  return row.state !== 'pending' && (row.sizeBytes ?? 0) > 0
 }
 
-/** 把响应体保存为本地文件（系统原生保存对话框）：二进制类与落盘的大体积响应经 Go 侧写盘（默认文件名由 Go 推导），其余文本类直接落预览字符串，文件名取 URL 最后一段、缺省按内容类型补扩展名 */
-function downloadResponseBody(row: TrafficRow): Promise<boolean> {
-  if (binaryKinds.includes(row.contentKind) || bodySpilled(row)) return Bridge.saveSessionBody(row.id, 'response')
-  const last = row.path.split('?')[0].split('/').filter(Boolean).pop() || 'response'
-  const name = last.includes('.') ? last : `${last}.${kindExt[row.contentKind] ?? 'txt'}`
-  return saveFile(row.resBody!, name)
-}
-
-/** 保存响应体按钮：成功短暂显示对勾，写盘错误显示红叉，用户取消保持当前状态。 */
+/** 保存响应体按钮：由 Go 侧弹系统保存对话框并写出完整正文，不受预览上限约束；成功短暂显示对勾，写盘错误显示红叉，用户取消保持当前状态。 */
 function SaveBodyAction({ row }: { row: TrafficRow }) {
   const { t } = useTranslation()
   const [state, setState] = useState<'idle' | 'done' | 'fail'>('idle')
@@ -216,7 +190,7 @@ function SaveBodyAction({ row }: { row: TrafficRow }) {
       disabled={!enabled}
       onClick={() => {
         if (!enabled) return
-        downloadResponseBody(row)
+        Bridge.saveSessionBody(row.id, 'response')
           .then((saved) => {
             if (saved) flash('done')
           })
@@ -241,10 +215,11 @@ type ReqTab = 'overview' | 'executions' | 'params' | 'headers' | 'body' | 'cooki
 export function RequestPane({ row, onClose, showClose = true }: { row: TrafficRow; onClose: () => void; showClose?: boolean }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<ReqTab>('overview')
+  const { req: body, loading } = useSessionBodies(row)
   // row.contentKind 仅由响应推断;请求体的类型(表单解析、图片预览)须按请求自身的 Content-Type 判定。
-  const reqKind = detectContentKind(getHeader(row.reqHeaders, 'content-type') || '', row.path, row.reqBody)
+  const reqKind = detectContentKind(getHeader(row.reqHeaders, 'content-type') || '', row.path, !!body && looksLikeJson(body))
   const query = parseQueryParams(row.url)
-  const form = reqKind === 'form' ? parseFormParams(row.reqBody) : []
+  const form = reqKind === 'form' ? parseFormParams(body) : []
   const params = [...query, ...form]
   const headers = headerEntriesWithBytes(row.reqHeaders, row.reqHeadersB64)
   const cookies = parseCookies(getHeader(row.reqHeaders, 'cookie', row.reqHeadersB64))
@@ -268,7 +243,7 @@ export function RequestPane({ row, onClose, showClose = true }: { row: TrafficRo
         right={
           <>
             <MethodPill method={row.method} />
-            <CopyIcon text={buildCurl(row)} title={t('detail.req.copyCurl')} />
+            <CopyIcon text={buildCurl(row, 'bash', body)} title={t('detail.req.copyCurl')} />
             {showClose && (
               <ActionIcon title={t('detail.req.close')} onClick={onClose}>
                 <X className="h-3.5 w-3.5" />
@@ -301,13 +276,13 @@ export function RequestPane({ row, onClose, showClose = true }: { row: TrafficRo
             <KVTable rows={headers.rows} alt={headers.alt} colLabels={[t('detail.common.nameCol'), t('detail.common.valueCol')]} emptyText={t('detail.req.headers.empty')} />
           </div>
         )}
-        {tab === 'body' && <BodyViewer body={row.reqBody} kind={reqKind} rowId={row.id} source="request" />}
+        {tab === 'body' && <BodyViewer body={body} kind={reqKind} rowId={row.id} source="request" loading={loading} />}
         {tab === 'cookies' && (
           <div className="h-full overflow-auto">
             <KVTable rows={cookies} colLabels={['Cookie', t('detail.common.valueCol')]} emptyText={t('detail.req.cookies.empty')} />
           </div>
         )}
-        {tab === 'raw' && <RawCode text={buildRawRequest(row)} />}
+        {tab === 'raw' && <RawCode text={buildRawRequest(row, body)} />}
       </div>
     </div>
   )
@@ -411,9 +386,10 @@ type ResTab = 'headers' | 'body' | 'cookies' | 'raw'
 export function ResponsePane({ row }: { row: TrafficRow }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<ResTab>('body')
+  const { res: body, loading } = useSessionBodies(row)
   const headers = headerEntriesWithBytes(row.resHeaders, row.resHeadersB64)
   const cookies = parseCookies(getHeader(row.resHeaders, 'set-cookie', row.resHeadersB64))
-  const raw = buildRawResponse(row)
+  const raw = buildRawResponse(row, body)
   // 响应头已到、正文仍在接收时照常展示已有内容。
   const waiting = isAwaitingResponse(row) && !raw
 
@@ -448,7 +424,7 @@ export function ResponsePane({ row }: { row: TrafficRow }) {
         ) : (
           <>
             {tab === 'body' && (
-              <BodyViewer body={row.resBody} kind={row.contentKind} rowId={row.id} source="response" partial={row.status === 206} />
+              <BodyViewer body={body} kind={row.contentKind} rowId={row.id} source="response" partial={row.status === 206} loading={loading} />
             )}
             {tab === 'headers' && (
               <div className="h-full overflow-auto">

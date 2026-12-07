@@ -129,7 +129,7 @@ func TestFlattenHeaders(t *testing.T) {
 	}
 }
 
-// TestSessionDTOMapsFlow 验证会话列表字段映射。
+// TestSessionDTOMapsFlow 验证会话摘要的字段映射；正文预览只在详情里。
 func TestSessionDTOMapsFlow(t *testing.T) {
 	t.Parallel()
 	f := newFlow("flow-1",
@@ -163,8 +163,8 @@ func TestSessionDTOMapsFlow(t *testing.T) {
 	if req.UserAgent != "sniffy-test/1.0" || req.Headers["Content-Type"] != "application/json" {
 		t.Errorf("请求头 = %+v", req)
 	}
-	if req.Body != `{"user":"a"}` || req.Timestamp == "" {
-		t.Errorf("请求体/时间戳 = %q / %q", req.Body, req.Timestamp)
+	if req.Body != "" || req.Size != int64(len(`{"user":"a"}`)) || req.Timestamp == "" {
+		t.Errorf("请求体/大小/时间戳 = %q / %d / %q", req.Body, req.Size, req.Timestamp)
 	}
 
 	resp := dto.Response
@@ -175,8 +175,12 @@ func TestSessionDTOMapsFlow(t *testing.T) {
 	if resp.ID != "flow-1-resp" || resp.RequestID != "flow-1" {
 		t.Errorf("响应标识 = %+v", resp)
 	}
-	if resp.Status != http.StatusCreated || resp.Body != `{"ok":true}` || resp.Headers["X-Trace"] != "abc" {
+	if resp.Status != http.StatusCreated || resp.Body != "" || resp.Headers["X-Trace"] != "abc" {
 		t.Errorf("响应内容 = %+v", resp)
+	}
+	detail := sessionDTO(f, true, true)
+	if detail.Request.Body != `{"user":"a"}` || detail.Response.Body != `{"ok":true}` {
+		t.Errorf("详情正文 = %q / %q", detail.Request.Body, detail.Response.Body)
 	}
 	if resp.Size != int64(len(`{"ok":true}`)) || resp.ResponseTime != 42 || resp.Timestamp == "" {
 		t.Errorf("响应元信息 = %+v", resp)
@@ -208,9 +212,6 @@ func TestSessionDTOHTTPVersions(t *testing.T) {
 		if dto.Request.HTTPVersion != versions.request || dto.Response.HTTPVersion != versions.response {
 			t.Errorf("会话 HTTP 版本 = %q / %q，期望 %q / %q", dto.Request.HTTPVersion, dto.Response.HTTPVersion, versions.request, versions.response)
 		}
-		if got := ResponseDTO(f).HTTPVersion; got != versions.response {
-			t.Errorf("响应事件 HTTP 版本 = %q，期望 %q", got, versions.response)
-		}
 	}
 }
 
@@ -223,9 +224,6 @@ func TestSessionDTOPartialFlows(t *testing.T) {
 		dto := SessionDTO(f)
 		if dto.Response != nil {
 			t.Errorf("未拿到响应时不应造一个空响应: %+v", dto.Response)
-		}
-		if ResponseDTO(f) != nil {
-			t.Error("ResponseDTO 在无响应时应为 nil,否则会广播出状态码 0 的假响应")
 		}
 		if dto.Status != "pending" || dto.Request.Method != http.MethodGet {
 			t.Errorf("会话 = %+v", dto)
@@ -276,6 +274,57 @@ func TestSessionDTODropsBinaryBody(t *testing.T) {
 	// 大小字段保留真实字节数，供前端显示保存操作。
 	if dto.Response.Size != int64(len(binary)) {
 		t.Errorf("响应大小 = %d, want %d", dto.Response.Size, len(binary))
+	}
+}
+
+func TestSessionDTOTextBody(t *testing.T) {
+	t.Parallel()
+	passthrough := newFlow("pass", withResponse(http.StatusOK, "text/plain", nil))
+	passthrough.Response.SetPassthroughBody("/cache/pass", 1<<30)
+	for _, tc := range []struct {
+		name    string
+		f       *flow.Flow
+		wantReq bool
+		wantRes bool
+	}{
+		{"文本", newFlow("text", withRequestBody([]byte("q=1")), withResponse(http.StatusOK, "text/plain", []byte("pong"))), true, true},
+		{"空正文", newFlow("empty", withResponse(http.StatusNoContent, "", nil)), false, false},
+		{"二进制", newFlow("bin", withRequestBody([]byte{0, 0, 0, 1}), withResponse(http.StatusOK, "image/png", []byte{0x89, 'P', 0, 0})), false, false},
+		{"非 UTF-8", newFlow("gbk", withResponse(http.StatusOK, "text/plain", []byte{0xc4, 0xe3, 0xba, 0xc3})), false, false},
+		{"透传落盘", passthrough, false, false},
+	} {
+		dto := SessionDTO(tc.f)
+		if dto.Request.TextBody != tc.wantReq || dto.Response.TextBody != tc.wantRes {
+			t.Errorf("%s: TextBody = %v/%v, want %v/%v", tc.name, dto.Request.TextBody, dto.Response.TextBody, tc.wantReq, tc.wantRes)
+		}
+	}
+}
+
+func TestSessionDTOJSONBody(t *testing.T) {
+	t.Parallel()
+	// array 返回 ["…"]，UTF-16 长度为 4 加上 char 重复 n 次的码元数。
+	array := func(char string, n int) []byte { return []byte(`["` + strings.Repeat(char, n) + `"]`) }
+	for _, tc := range []struct {
+		name string
+		mime string
+		body []byte
+		want bool
+	}{
+		{"文本类型的 JSON", "text/plain", []byte(` {"a":1} `), true},
+		{"已声明 JSON", "application/json", []byte(`{"a":1}`), false},
+		{"已声明 +json", "application/problem+json", []byte(`{"a":1}`), false},
+		{"不完整的文档", "text/html", []byte(`{"a":`), false},
+		{"二进制正文", "text/plain", []byte("{\"a\":\"\x00\"}"), false},
+		{"ASCII 恰好到上限", "text/plain", array("a", jsonSniffMax-4), true},
+		{"ASCII 超过上限", "text/plain", array("a", jsonSniffMax-3), false},
+		{"三字节字符按一个码元计", "text/plain", array("世", jsonSniffMax-4), true},
+		{"四字节字符按两个码元计", "text/plain", array("😀", (jsonSniffMax-4)/2+1), false},
+		{"四字节字符恰好到上限", "text/plain", array("😀", (jsonSniffMax-4)/2), true},
+	} {
+		dto := SessionDTO(newFlow("json", withResponse(http.StatusOK, tc.mime, tc.body)))
+		if dto.Response.JSONBody != tc.want {
+			t.Errorf("%s: JSONBody = %v, want %v", tc.name, dto.Response.JSONBody, tc.want)
+		}
 	}
 }
 

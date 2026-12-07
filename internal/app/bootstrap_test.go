@@ -155,7 +155,7 @@ func assertBuiltAppCapturesHTTP(t *testing.T, a *App, addr string) {
 			if total != 1 || len(sessions) != 1 {
 				t.Fatalf("抓包会话数量 = %d/%d，期望 1", total, len(sessions))
 			}
-			session := sessions[0]
+			session, _ := a.Service.Session(sessions[0].ID)
 			if session.Request.URL != upstream.URL+"/capture" || session.Response == nil || session.Response.Status != http.StatusOK || session.Response.Body != string(body) {
 				t.Fatalf("服务层会话与实际响应不一致: %+v", session)
 			}

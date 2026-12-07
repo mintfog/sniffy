@@ -6,11 +6,12 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import i18n from '@/i18n'
 import { bridgeName, resetWails, wails } from '@/test/wails'
 import { useAppStore } from '@/store'
 import type { HttpSession } from '@/types'
+import { resetSessionBodies } from '../data/sessionBodies'
 import { useTraffic } from '../data/useTraffic'
 import { toRowFromHttp } from '../lib/format'
 import { parsePausedFlow } from './breakpoints/model'
@@ -18,8 +19,10 @@ import { RequestPane, ResponsePane } from './DetailPanel'
 
 vi.mock('./BodyViewer', () => ({
   UrlHighlight: ({ url }: { url: string }) => <span>{url}</span>,
-  BodyViewer: () => null,
-  RawCode: () => null,
+  BodyViewer: ({ body, loading }: { body?: string; loading?: boolean }) => (
+    <output aria-label="正文">{loading ? '加载中' : body}</output>
+  ),
+  RawCode: ({ text }: { text: string }) => <pre aria-label="原始">{text}</pre>,
 }))
 
 const session: HttpSession = {
@@ -30,6 +33,7 @@ const session: HttpSession = {
     method: 'GET',
     url: 'https://example.test/',
     headers: {},
+    size: 0,
     timestamp: '2026-10-11T08:00:00Z',
     clientIP: '',
     host: 'example.test',
@@ -43,8 +47,58 @@ const session: HttpSession = {
   ],
 }
 
+beforeEach(() => {
+  resetSessionBodies()
+})
+
 afterEach(() => {
   useAppStore.setState({ sessions: [], webSocketSessions: [], pausedFlows: [] })
+})
+
+test('请求区与响应区按需取正文，同一会话只取一次', async () => {
+  resetWails()
+  const full: HttpSession = {
+    ...session,
+    request: {
+      ...session.request,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'name=sniffy',
+      size: 11,
+    },
+    response: {
+      id: 'flow-r',
+      requestId: 'flow',
+      status: 200,
+      statusText: 'OK',
+      headers: { 'Content-Type': 'text/plain' },
+      body: 'pong',
+      timestamp: '2026-10-11T08:00:01Z',
+      size: 4,
+      responseTime: 1,
+    },
+  }
+  wails.handlers.set('GetSession', () => full)
+  const row = toRowFromHttp(full, 1)
+  const { container } = render(
+    <>
+      <RequestPane row={row} onClose={() => {}} />
+      <ResponsePane row={row} />
+    </>
+  )
+  const request = within(container.querySelector<HTMLElement>('[data-find-region="request"]')!)
+  const response = within(container.querySelector<HTMLElement>('[data-find-region="response"]')!)
+  expect(response.getByRole('status', { name: '正文' })).toHaveTextContent('加载中')
+  await waitFor(() => expect(response.getByRole('status', { name: '正文' })).toHaveTextContent('pong'))
+
+  // 表单参数出自正文，正文到了才有参数页。
+  fireEvent.click(request.getByRole('button', { name: /参数/ }))
+  expect(request.getByText('sniffy')).toBeInTheDocument()
+  fireEvent.click(request.getByRole('button', { name: /原始/ }))
+  expect(request.getByLabelText('原始')).toHaveTextContent('name=sniffy')
+  expect(wails.call.mock.calls.filter(([name]) => name === bridgeName('GetSession'))).toEqual([
+    [bridgeName('GetSession'), 'flow'],
+  ])
 })
 
 test('HTTP 版本与状态码只显示在响应区', () => {

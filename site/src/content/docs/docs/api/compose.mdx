@@ -15,7 +15,7 @@ import Endpoint from "@/components/docs/Endpoint.astro";
 
 <Endpoint method="POST" path="/api/compose" />
 
-**立即**返回新会话的 ID，往返是异步的。响应经 `/api/ws` 推送，或稍后用 `GET /api/sessions/{id}` 取。
+**立即**返回新会话的 ID，往返是异步的。完成时 `/api/ws` 推送 `http_response`，带正文的完整记录用 `GET /api/sessions/{id}` 取。
 
 ```bash
 curl -X POST $SNIFFY_API/api/compose \
@@ -135,7 +135,7 @@ until curl -s "$SNIFFY_API/api/sessions/$FLOW" \
 done
 ```
 
-**订阅事件**（适合常驻程序）：发送请求前先连接 `/api/ws`，收到 `http_response` 后，用 `payload.id` 与返回的 `flowId` 关联。见[实时事件](/docs/api/events/)。
+**订阅事件**（适合常驻程序）：发送请求前先连接 `/api/ws`，收到 `http_response` 后，用 `payload.id` 与返回的 `flowId` 关联。推送里没有正文，需要时再读单条会话。见[实时事件](/docs/api/events/)。
 
 ### 限制
 

@@ -471,6 +471,7 @@ export function BodyViewer({
   rowId,
   source = 'response',
   partial,
+  loading,
 }: {
   body?: string
   kind: ContentKind
@@ -479,6 +480,8 @@ export function BodyViewer({
   source?: 'request' | 'response'
   /** 该响应是 206 分片:音视频预览据此提示「只是文件的一段」。 */
   partial?: boolean
+  /** 正文还在按需取的路上(见 data/sessionBodies)。 */
+  loading?: boolean
 }) {
   const { t } = useTranslation()
   // 查看模式持久化于统一偏好（跨行/跨重启记忆）。非 JSON 时 Tree 不可用，
@@ -487,6 +490,7 @@ export function BodyViewer({
   const stored = usePrefs((s) => s.bodyMode)
   const setPref = usePrefs((s) => s.set)
   if (kind === 'image' && rowId) return <ImageBodyViewer rowId={rowId} source={source} />
+  if (loading) return <div className="px-3 py-6 text-center text-2xs text-fg-faint">{t('body.loading')}</div>
   // 有可读文本的「音视频」是 m3u8 / mpd 一类播放列表（Go 侧刻意把它们留在内存里供直接查看），
   // 播放器对它们无意义；真正的媒体体是二进制，BodyPreview 一律丢成空串。
   if ((kind === 'video' || kind === 'audio') && rowId && !body)

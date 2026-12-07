@@ -45,6 +45,14 @@ export interface SessionBodyInfo {
   size: number
 }
 
+/** 按正文筛选会话的一次查询（对应 Go 侧 service.BodySearch）。 */
+export interface BodySearch {
+  side: 'request' | 'response'
+  op: string
+  value: string
+  ids: string[]
+}
+
 /** 请求构造器发送一次请求的入参（对应 Go 侧 flow.RequestSpec）。 */
 export interface RequestSpec {
   /** 空或缺省按 http 解释；graphql 与 http 共用处理路径，并附加后端标签。 */
@@ -517,7 +525,10 @@ export const Bridge = {
     call<SanitizeStats | null>('ExportSessions', ids, sanitize),
   importSessions: () => call<{ imported: number; dropped?: number; ids: string[] } | null>('ImportSessions'),
   getSessions: (page: number, pageSize: number) => call<SessionPage>('GetSessions', page, pageSize),
+  /** 列表与推送里的会话不带正文，读取单条会话才带上正文预览。 */
   getSession: (id: string) => call<HttpSession | null>('GetSession', id),
+  /** 返回 ids 中正文命中条件的会话。 */
+  searchSessionBodies: (q: BodySearch) => call<string[]>('SearchSessionBodies', q),
   /** 按需拉取请求/响应体原始字节（base64），用于预览图片等二进制内容。 */
   getSessionBody: (id: string, source: 'request' | 'response') =>
     call<SessionBody | null>('GetSessionBody', id, source),

@@ -6,6 +6,7 @@
 package service
 
 import (
+	"net/http"
 	"sync"
 
 	"github.com/mintfog/sniffy/internal/flow"
@@ -40,8 +41,8 @@ type sessionStore struct {
 	order []string
 	items map[string]*flow.Flow
 	cap   int
-	// pending 保存转发 goroutine 发布的快照，供异步进程补全读取；与会话共用生命周期。
-	pending map[string]HTTPSessionDTO
+	// pending 保存转发 goroutine 为进行中的会话发布的状态；与会话共用生命周期。
+	pending map[string]pendingState
 	// onEvict 在一条会话被淘汰 / 删除 / 清空时调用,用于回收它的响应体落盘副本。
 	// 一律在释放锁之后调用(删文件是 IO,不该压在存储锁里)。
 	onEvict func(f *flow.Flow)
@@ -53,7 +54,7 @@ func newSessionStore(capacity int) *sessionStore {
 	}
 	return &sessionStore{
 		items:   make(map[string]*flow.Flow),
-		pending: make(map[string]HTTPSessionDTO),
+		pending: make(map[string]pendingState),
 		cap:     capacity,
 	}
 }
@@ -82,7 +83,31 @@ func (s *sessionStore) put(f *flow.Flow) {
 	s.putWithPending(f, nil)
 }
 
-func (s *sessionStore) putWithPending(f *flow.Flow, dto *HTTPSessionDTO) {
+// pendingState 是转发 goroutine 为进行中的会话发布的只读状态。
+type pendingState struct {
+	// snapshot 是会话摘要，不带正文；要请求正文时从 request 现取。
+	snapshot HTTPSessionDTO
+	// request 是发布时的请求副本，内容与 snapshot 一致，见 publishedRequest。
+	request *flow.Request
+}
+
+// publish 在转发 goroutine 上构造进行中会话要发布的状态。
+func publish(f *flow.Flow) pendingState {
+	return pendingState{snapshot: SessionDTO(f), request: publishedRequest(f.Request)}
+}
+
+// publishedRequest 复制请求供其他 goroutine 只读。规则会原地改写头部 map，须另复制一份；
+// Body 与 RawHeaders 只会被整体替换（见 flow.Request），与原件共享。
+func publishedRequest(r *flow.Request) *flow.Request {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.Header = http.Header(r.Header).Clone()
+	return &cp
+}
+
+func (s *sessionStore) putWithPending(f *flow.Flow, p *pendingState) {
 	s.mu.Lock()
 	var evicted []*flow.Flow
 	if _, exists := s.items[f.ID]; !exists {
@@ -91,8 +116,8 @@ func (s *sessionStore) putWithPending(f *flow.Flow, dto *HTTPSessionDTO) {
 		evicted = s.trimLocked()
 	}
 	s.items[f.ID] = f
-	if dto != nil {
-		s.pending[f.ID] = *dto
+	if p != nil {
+		s.pending[f.ID] = *p
 	} else {
 		delete(s.pending, f.ID)
 	}
@@ -135,21 +160,13 @@ func (s *sessionStore) trimLocked() []*flow.Flow {
 	return evicted
 }
 
-func (s *sessionStore) pendingSnapshot(id string) (HTTPSessionDTO, bool, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	dto, pending := s.pending[id]
-	_, exists := s.items[id]
-	return dto, pending, exists
-}
-
-func (s *sessionStore) updatePendingSnapshot(dto HTTPSessionDTO) bool {
+func (s *sessionStore) updatePending(p pendingState) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, pending := s.pending[dto.ID]; !pending {
+	if _, pending := s.pending[p.snapshot.ID]; !pending {
 		return false
 	}
-	s.pending[dto.ID] = dto
+	s.pending[p.snapshot.ID] = p
 	return true
 }
 
@@ -161,16 +178,49 @@ func (s *sessionStore) get(id string) (*flow.Flow, bool) {
 }
 
 // stableView 在同一次加锁内取会话及其状态：已完成的会话经 put 在锁内交接，此后可直接读 f；
-// 进行中的会话（pending 为真）仍由转发 goroutine 改写，只能读 snapshot 与 f 的并发安全访问器。
-func (s *sessionStore) stableView(id string) (f *flow.Flow, snapshot HTTPSessionDTO, pending, ok bool) {
+// 进行中的会话（pending 为真）仍由转发 goroutine 改写，只能读 p 与 f 的并发安全访问器，以及
+// 创建后不再改写的字段（ID、Protocol、ConnID、Timing.RequestAt）。p 只在进行中有效。
+func (s *sessionStore) stableView(id string) (f *flow.Flow, p pendingState, pending, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	f, ok = s.items[id]
 	if !ok {
-		return nil, HTTPSessionDTO{}, false, false
+		return nil, pendingState{}, false, false
 	}
-	snapshot, pending = s.pending[id]
-	return f, snapshot, pending, true
+	p, pending = s.pending[id]
+	return f, p, pending, true
+}
+
+// readableRequest 是 stableView 结果里可读的请求：进行中的会话取发布的副本，否则即 f.Request。
+func readableRequest(f *flow.Flow, p pendingState, pending bool) *flow.Request {
+	if pending {
+		return p.request
+	}
+	return f.Request
+}
+
+// stableItem 是 stableView 在列表里的一项。
+type stableItem struct {
+	f        *flow.Flow
+	snapshot HTTPSessionDTO
+	pending  bool
+}
+
+// listStable 与 list 的顺序和分页相同，每条附带 stableView 的状态。
+func (s *sessionStore) listStable(page, pageSize int) ([]stableItem, int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	total := len(s.order)
+	start, end := pageBounds(total, page, pageSize)
+	out := make([]stableItem, 0, end-start)
+	for i := total - 1 - start; i >= total-end; i-- {
+		id := s.order[i]
+		if f, ok := s.items[id]; ok {
+			p, pending := s.pending[id]
+			out = append(out, stableItem{f: f, snapshot: p.snapshot, pending: pending})
+		}
+	}
+	return out, total
 }
 
 // ids 返回调用时刻的会话 ID 快照，顺序为最新优先。调用方可逐条取详情，避免
@@ -232,7 +282,7 @@ func (s *sessionStore) clear() {
 		evicted = append(evicted, f)
 	}
 	s.items = make(map[string]*flow.Flow)
-	s.pending = make(map[string]HTTPSessionDTO)
+	s.pending = make(map[string]pendingState)
 	s.order = nil
 	onEvict := s.onEvict
 	s.mu.Unlock()

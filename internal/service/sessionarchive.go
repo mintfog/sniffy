@@ -71,7 +71,7 @@ func (s *Service) WriteSessionArchive(ctx context.Context, w io.Writer, ids []st
 }
 
 func (s *Service) archiveEntry(id string, includeRequestBody, includeResponseBody bool) (*HAREntry, error) {
-	f, ok := s.sessions.get(id)
+	f, p, pending, ok := s.sessions.stableView(id)
 	if !ok {
 		ws, found := s.ws.get(id)
 		if !found {
@@ -79,10 +79,10 @@ func (s *Service) archiveEntry(id string, includeRequestBody, includeResponseBod
 		}
 		return archiveWebSocket(ws), nil
 	}
-	if f.Request == nil {
+	r := readableRequest(f, p, pending)
+	if r == nil {
 		return nil, nil
 	}
-	r := f.Request
 	proto := r.Proto
 	if proto == "" {
 		proto = "HTTP/1.1"
@@ -91,10 +91,8 @@ func (s *Service) archiveEntry(id string, includeRequestBody, includeResponseBod
 	entry := &HAREntry{
 		ID:              f.ID,
 		StartedDateTime: f.Timing.RequestAt,
-		Time:            float64(max(0, f.Timing.DurationMs)),
 		ClientIP:        r.ClientIP,
 		Process:         archiveProcess(f.Process()),
-		Error:           f.Error,
 		Cache:           map[string]any{},
 		Request: HARRequest{
 			Method:      r.Method,
@@ -122,13 +120,19 @@ func (s *Service) archiveEntry(id string, includeRequestBody, includeResponseBod
 	} else if encoding := http.Header(r.Header).Get("Content-Encoding"); encoding != "" && encoding != "identity" {
 		entry.Request.BodySize = -1
 	}
-	if size, ok := f.Metadata[harRequestBodySizeKey].(int64); ok {
-		entry.Request.BodySize = size
-	}
-
 	if includeRequestBody && len(r.Body) > 0 {
 		text, encoding := archiveText(r.Body)
 		entry.Request.PostData = &HARPostData{MimeType: detectMIME(r.Header, r.Body), Text: &text, Encoding: encoding}
+	}
+	// 进行中的会话只导出请求，响应按没有响应留空（状态码 0）：耗时、错误与响应仍由转发 goroutine 改写。
+	if pending {
+		return entry, nil
+	}
+
+	entry.Time = float64(max(0, f.Timing.DurationMs))
+	entry.Error = f.Error
+	if size, ok := f.Metadata[harRequestBodySizeKey].(int64); ok {
+		entry.Request.BodySize = size
 	}
 	wait := min(entry.Time, float64(max(0, f.Timing.TTFBMs)))
 	entry.Timings = HARTimings{Wait: wait, Receive: entry.Time - wait}

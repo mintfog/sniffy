@@ -60,7 +60,12 @@ export const MARK_COLORS: readonly MarkColor[] = ['red', 'yellow', 'green', 'blu
 /** 正则与通配符的取值是模式：不给候选取值，按文本缓存匹配结果。 */
 const PATTERN_OPS: ReadonlySet<SearchOp> = new Set(['wildcard', 'notWildcard', 'regex', 'notRegex'])
 
-const NEGATED: ReadonlySet<SearchOp> = new Set(['notContains', 'notEquals', 'notWildcard', 'notRegex'])
+const POSITIVE: Partial<Record<SearchOp, SearchOp>> = {
+  notContains: 'contains',
+  notEquals: 'equals',
+  notWildcard: 'wildcard',
+  notRegex: 'regex',
+}
 
 export function opsForField(field: SearchField): readonly SearchOp[] {
   return field === 'mark' ? MARK_OPS : SEARCH_OPS
@@ -95,13 +100,28 @@ export function withField(c: SearchCondition, field: SearchField): SearchConditi
 
 type Marks = Readonly<Partial<Record<string, MarkColor>>>
 
+export type BodySide = 'request' | 'response'
+
+/** 请求体 / 响应体条件交给后端判定：行里没有正文。取反的条件按正向方式查询，key 相同的条件共用结果。 */
+export interface BodyQuery {
+  key: string
+  side: BodySide
+  op: SearchOp
+  value: string
+}
+
+/** 正文条件在某行上的命中结果；undefined 表示后端还没答复，这样的行暂不列出。 */
+export type BodyHits = (key: string, row: TrafficRow) => boolean | undefined
+
 export interface CompiledSearch {
   /** 没有生效条件（含正则全部写错）时为 null，调用方可直接跳过，也据此判断搜索是否构成筛选。 */
-  filter: ((rows: readonly TrafficRow[], marks: Marks) => TrafficRow[]) | null
+  filter: ((rows: readonly TrafficRow[], marks: Marks, bodyHits?: BodyHits) => TrafficRow[]) | null
   /** 有标记色条件；没有时标记变化不影响结果，调用方不必重算。 */
   usesMarks: boolean
   /** 正则写错的条件 id；它们不参与过滤，避免输入途中整表变空。 */
   invalid: ReadonlySet<string>
+  /** 生效的正文条件，调用方据此向后端取 bodyHits。 */
+  bodyQueries: readonly BodyQuery[]
 }
 
 const NONE: readonly string[] = []
@@ -139,7 +159,7 @@ function hitAny(list: readonly string[], test: TextTest): boolean {
 
 const hitStatus: Hit = (r, test) => r.status !== undefined && test(String(r.status))
 
-// 「全部」不含正文：正文可能很大，逐键扫描所有正文会拖慢输入，需要时单独选请求体 / 响应体字段。
+// 「全部」不含正文，按正文搜索要单独选请求体 / 响应体字段。
 // 逐字段短路检查而不先拼出段数组：每次按键都要对全部行跑一遍，分配开销占大头。
 const hitAll: Hit = (r, test) =>
   test(r.url) ||
@@ -153,11 +173,7 @@ const hitAll: Hit = (r, test) =>
   hitAny(headerLines(r.reqHeaders, r.reqHeadersB64), test) ||
   hitAny(headerLines(r.resHeaders, r.resHeadersB64), test)
 
-// 正文可能很长，不按文本缓存（见 HASHABLE_LEN），而是按行 id 缓存结果、以引用比对正文是否变化。
-const BODY_OF: Partial<Record<SearchField, (r: TrafficRow) => string | undefined>> = {
-  reqBody: (r) => r.reqBody,
-  resBody: (r) => r.resBody,
-}
+const BODY_SIDE: Partial<Record<SearchField, BodySide>> = { reqBody: 'request', resBody: 'response' }
 
 const FIELD_HIT: Record<Exclude<SearchField, 'mark' | 'reqBody' | 'resBody'>, Hit> = {
   all: hitAll,
@@ -258,7 +274,7 @@ const MEMO_LIMIT = 50_000
 
 /**
  * 两代缓存：每轮整表过滤开始时换代、结束时丢弃上一代，本轮没访问到的条目（已删除的行、
- * 被芯片筛掉的行）随之释放，清空会话后不会继续攥着旧正文。
+ * 被芯片筛掉的行）随之释放，清空会话后不会继续攥着旧文本。
  */
 class PassCache<K, V> {
   private cur = new Map<K, V>()
@@ -308,7 +324,7 @@ function memoize(test: TextTest, cache: PassCache<string, boolean>): TextTest {
   }
 }
 
-// 字面量转义后的锚定正则只会线性扫描；带 i 标志比先 toLowerCase 少复制一份可能很大的正文。
+// 字面量转义后的锚定正则只会线性扫描；带 i 标志比先 toLowerCase 少复制一份可能很长的文本。
 function literalTest(source: string): TextTest {
   const re = new RegExp(source, 'i')
   return (s) => re.test(s)
@@ -344,30 +360,41 @@ function textTest(op: SearchOp, v: string): TextTest {
   }
 }
 
-type Matcher = (r: TrafficRow, marks: Marks) => boolean
+/** 与后端 maxGlobWildSegment 一致：后端按逐位置比较的耗时拒绝过长的含 ? 段，正文条件在这里先标为无效。 */
+const MAX_BODY_GLOB_WILD_SEGMENT = 64
 
-function compileOne(c: SearchCondition, caches: PassScope[]): Matcher | null {
-  const negate = NEGATED.has(c.op)
+function checkBodyWildcard(v: string) {
+  for (const seg of v.split('*')) {
+    if (seg.includes('?') && [...seg].length > MAX_BODY_GLOB_WILD_SEGMENT) {
+      throw new Error(`wildcard part with ? exceeds ${MAX_BODY_GLOB_WILD_SEGMENT} characters`)
+    }
+  }
+}
+
+type Matcher = (r: TrafficRow, marks: Marks, bodyHits: BodyHits | undefined) => boolean
+
+function compileOne(c: SearchCondition, caches: PassScope[], bodyQueries: BodyQuery[]): Matcher | null {
+  const positive = POSITIVE[c.op]
+  const negate = positive !== undefined
   if (c.field === 'mark') {
     const color = c.value
     return (r, marks) => (marks[r.id] === color) !== negate
   }
   const v = c.value.trim()
   if (!v) return null
+  // 正文条件也先在这里编译：正则写错时同样记为 invalid，不发给后端。
   const test = textTest(c.op, v)
 
-  const bodyOf = BODY_OF[c.field]
-  if (bodyOf) {
-    const cache = new PassCache<string, { s: string | undefined; hit: boolean }>()
-    caches.push(cache)
-    return (r) => {
-      const s = bodyOf(r)
-      let e = cache.get(r.id)
-      if (!e || e.s !== s) {
-        e = { s, hit: hitOne(s, test) !== negate }
-        cache.set(r.id, e)
-      }
-      return e.hit
+  const side = BODY_SIDE[c.field]
+  if (side) {
+    const op = positive ?? c.op
+    if (op === 'wildcard') checkBodyWildcard(v)
+    const key = `${side}\n${op}\n${v}`
+    bodyQueries.push({ key, side, op, value: v })
+    // WebSocket 行没有正文，与正文为空一样只有取反的条件成立。
+    return (r, _marks, bodyHits) => {
+      const hit = r.kind === 'http' ? bodyHits?.(key, r) : false
+      return hit !== undefined && hit !== negate
     }
   }
 
@@ -384,27 +411,28 @@ function compileOne(c: SearchCondition, caches: PassScope[]): Matcher | null {
 export function compileSearch(conds: readonly SearchCondition[], logic: SearchLogic): CompiledSearch {
   const matchers: Matcher[] = []
   const caches: PassScope[] = []
+  const bodyQueries: BodyQuery[] = []
   const invalid = new Set<string>()
   for (const c of conds) {
     try {
-      const m = compileOne(c, caches)
+      const m = compileOne(c, caches, bodyQueries)
       if (m) matchers.push(m)
     } catch {
       invalid.add(c.id)
     }
   }
   const usesMarks = conds.some((c) => c.field === 'mark')
-  if (matchers.length === 0) return { filter: null, usesMarks, invalid }
+  if (matchers.length === 0) return { filter: null, usesMarks, invalid, bodyQueries }
   // 单条件最常见，直接用它省掉每行一次 every / some 的调用，5000 行整表过滤约快一倍。
   let test: Matcher
   if (matchers.length === 1) test = matchers[0]
-  else if (logic === 'and') test = (r, marks) => matchers.every((m) => m(r, marks))
-  else test = (r, marks) => matchers.some((m) => m(r, marks))
-  const filter = (rows: readonly TrafficRow[], marks: Marks) => {
+  else if (logic === 'and') test = (r, marks, hits) => matchers.every((m) => m(r, marks, hits))
+  else test = (r, marks, hits) => matchers.some((m) => m(r, marks, hits))
+  const filter = (rows: readonly TrafficRow[], marks: Marks, bodyHits?: BodyHits) => {
     for (const c of caches) c.begin()
-    const out = rows.filter((r) => test(r, marks))
+    const out = rows.filter((r) => test(r, marks, bodyHits))
     for (const c of caches) c.end()
     return out
   }
-  return { filter, usesMarks, invalid }
+  return { filter, usesMarks, invalid, bodyQueries }
 }

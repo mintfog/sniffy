@@ -472,7 +472,7 @@ func (v *httpView) contentClass() string {
 		p = v.rawURL
 	}
 	kind := classifyContentType(ct, p)
-	if (kind == "html" || kind == "text") && sniffJSONBody(previewBody(v.resBody)) {
+	if (kind == "html" || kind == "text") && sniffJSONBody(v.resBody) {
 		kind = "json"
 	}
 	switch kind {
@@ -500,10 +500,18 @@ func previewBody(b []byte) []byte {
 }
 
 // utf16Longer 判断 UTF-8 文本按 UTF-16 码元计是否超过 n。
+// 原地逐个解码：range string(b) 会把整段正文复制一份，而它在每条响应完成时都可能跑。
 func utf16Longer(b []byte, n int) bool {
 	units := 0
-	for _, r := range string(b) {
-		units += utf16.RuneLen(r)
+	for len(b) > 0 {
+		if b[0] < utf8.RuneSelf {
+			b = b[1:]
+			units++
+		} else {
+			r, size := utf8.DecodeRune(b)
+			b = b[size:]
+			units += utf16.RuneLen(r)
+		}
 		if units > n {
 			return true
 		}
@@ -563,10 +571,9 @@ func classifyContentType(contentType, path string) string {
 // jsonSniffMax 是界面 looksLikeJson 的上限，按 UTF-16 码元计：更长的正文不嗅探，沿用 Content-Type 的归类。
 const jsonSniffMax = 256 << 10
 
+// sniffJSONBody 报告正文是否是可作文本预览的完整 JSON 文档。会话完成时对每条响应都要判一次，
+// 先看首尾括号，绝大多数正文在这一步就排除，不必扫描全文。
 func sniffJSONBody(b []byte) bool {
-	if len(b) == 0 || len(b) > jsonSniffMax && utf16Longer(b, jsonSniffMax) {
-		return false
-	}
 	i, j := 0, len(b)-1
 	for i <= j && b[i] <= 0x20 {
 		i++
@@ -578,6 +585,9 @@ func sniffJSONBody(b []byte) bool {
 		return false
 	}
 	if !(b[i] == '{' && b[j] == '}' || b[i] == '[' && b[j] == ']') {
+		return false
+	}
+	if len(b) > jsonSniffMax && utf16Longer(b, jsonSniffMax) || previewBody(b) == nil {
 		return false
 	}
 	return json.Valid(b)
@@ -690,13 +700,13 @@ func (s *Service) httpQuery(q SessionQuery) (querySource[*httpView, SessionRow],
 		return querySource[*httpView, SessionRow]{}, q, err
 	}
 	load := func(id string) (*httpView, bool) {
-		f, snap, pending, ok := s.sessions.stableView(id)
+		f, p, pending, ok := s.sessions.stableView(id)
 		if !ok {
 			return nil, false
 		}
 		var v *httpView
 		if pending {
-			v = newHTTPViewFromSnapshot(f, snap)
+			v = newHTTPViewFromSnapshot(f, p.snapshot)
 		} else {
 			v = newHTTPViewFromFlow(f)
 		}

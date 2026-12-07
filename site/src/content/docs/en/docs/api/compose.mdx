@@ -15,7 +15,7 @@ What it sends enters the session list like any other traffic and can be read bac
 
 <Endpoint method="POST" path="/api/compose" />
 
-Returns the new session's ID **immediately**; the round trip is asynchronous. The response is pushed over `/api/ws`, or fetch it later with `GET /api/sessions/{id}`.
+Returns the new session's ID **immediately**; the round trip is asynchronous. When it finishes, `/api/ws` pushes `http_response`; fetch the full record with bodies from `GET /api/sessions/{id}`.
 
 ```bash
 curl -X POST $SNIFFY_API/api/compose \
@@ -135,7 +135,7 @@ until curl -s "$SNIFFY_API/api/sessions/$FLOW" \
 done
 ```
 
-**Subscribe to events** for long-running clients: connect to `/api/ws` before sending the request, then match `payload.id` in `http_response` against the returned `flowId`. See [Real-time events](/en/docs/api/events/).
+**Subscribe to events** for long-running clients: connect to `/api/ws` before sending the request, then match `payload.id` in `http_response` against the returned `flowId`. The push carries no bodies; read the single session when you need them. See [Real-time events](/en/docs/api/events/).
 
 ### Limits
 

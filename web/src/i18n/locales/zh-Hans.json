@@ -57,6 +57,7 @@
   "body": {
     "copy": "复制",
     "empty": "无内容",
+    "loading": "正在加载…",
     "hexEmpty": "（空）",
     "rawBinary": "二进制内容",
     "preview": "预览",

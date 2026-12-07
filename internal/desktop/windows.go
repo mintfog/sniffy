@@ -161,8 +161,8 @@ func (b *Bridge) SaveSessionBody(id, source string) (bool, error) {
 		return false, errors.New("会话不存在、消息体为空或副本已过期")
 	}
 	var rawURL string
-	if f, ok := b.app.Service.RawFlow(id); ok && f.Request != nil {
-		rawURL = f.Request.URL
+	if _, r, ok := b.app.Service.SessionRequest(id); ok {
+		rawURL = r.URL
 	}
 	dlg := app.Dialog.SaveFile()
 	name := bodyFilename(rawURL, src.Mime)
@@ -208,8 +208,8 @@ func copyFileTo(src, dst string) error {
 }
 
 // 常见 MIME 的扩展名映射:mime.ExtensionsByType 依赖平台注册表,同一 MIME 在
-// 不同系统可能给出不同(甚至生僻)扩展名,如 Linux 上 video/mp4 的首项是 .f4v。
-// 保存按钮对图片/视频/音频/字体/文档均启用,常见类型固定映射保证默认文件名稳定。
+// 不同系统可能给出不同(甚至生僻)扩展名,如 Linux 上 video/mp4 的首项是 .f4v、
+// text/html 的首项是 .htm。常见类型固定映射保证默认文件名稳定。
 var wellKnownExts = map[string]string{
 	"image/png":                ".png",
 	"image/jpeg":               ".jpg",
@@ -234,6 +234,16 @@ var wellKnownExts = map[string]string{
 	"application/pdf":          ".pdf",
 	"application/zip":          ".zip",
 	"application/json":         ".json",
+
+	"text/plain":                        ".txt",
+	"text/html":                         ".html",
+	"text/css":                          ".css",
+	"text/javascript":                   ".js",
+	"application/javascript":            ".js",
+	"text/xml":                          ".xml",
+	"application/xml":                   ".xml",
+	"text/csv":                          ".csv",
+	"application/x-www-form-urlencoded": ".txt",
 }
 
 // bodyFilename 从会话 URL 的最后一段路径推导保存对话框的默认文件名;
@@ -257,17 +267,30 @@ func bodyFilename(rawURL, mimeType string) string {
 		name = "body"
 	}
 	if filepath.Ext(name) == "" {
-		ext := wellKnownExts[mimeType]
-		if ext == "" {
-			if exts, _ := mime.ExtensionsByType(mimeType); len(exts) > 0 {
-				ext = exts[0]
-			} else {
-				ext = ".bin"
-			}
-		}
-		name += ext
+		name += extForMIME(mimeType)
 	}
 	return name
+}
+
+// extForMIME 给出 MIME 对应的扩展名,兜底 .bin。嗅探得到的 MIME 带 charset 参数,先剥掉再查表。
+func extForMIME(mimeType string) string {
+	if mt, _, err := mime.ParseMediaType(mimeType); err == nil {
+		mimeType = mt
+	}
+	if ext := wellKnownExts[mimeType]; ext != "" {
+		return ext
+	}
+	// RFC 6839 的结构化语法后缀,如 application/problem+json。
+	switch {
+	case strings.HasSuffix(mimeType, "+json"):
+		return ".json"
+	case strings.HasSuffix(mimeType, "+xml"):
+		return ".xml"
+	}
+	if exts, _ := mime.ExtensionsByType(mimeType); len(exts) > 0 {
+		return exts[0]
+	}
+	return ".bin"
 }
 
 // FocusMain 把主窗口带到前台（供子窗口请求主窗口导航时配合使用）。

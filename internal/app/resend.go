@@ -241,14 +241,13 @@ func splitComposedHeaders(pairs [][2]string, urlHost string) (string, map[string
 // ResendFlow 以已捕获 flow 的请求为蓝本重新发起请求并广播新 flow。
 // 重发经过插件、规则和断点管道；返回原始 flow 是否存在。
 func (a *App) ResendFlow(id string) bool {
-	orig, ok := a.Service.RawFlow(id)
-	if !ok || orig.Request == nil {
+	orig, src, ok := a.Service.SessionRequest(id)
+	if !ok {
 		return false
 	}
 
 	nf := flow.New(orig.Protocol)
 	nf.ConnID = orig.ConnID
-	src := orig.Request
 
 	hdr := make(map[string][]string, len(src.Header))
 	for k, v := range src.Header {

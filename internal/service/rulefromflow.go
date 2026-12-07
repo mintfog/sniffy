@@ -70,7 +70,7 @@ func (s *Service) CreateRuleFromFlow(id, kind, name string) (*InterceptRule, err
 
 // ruleFromFlow 按会话生成规则，不写入存储。
 func (s *Service) ruleFromFlow(id, kind, name string) (*InterceptRule, error) {
-	f, snapshot, pending, ok := s.sessions.stableView(id)
+	f, p, pending, ok := s.sessions.stableView(id)
 	if !ok {
 		return nil, ErrFlowNotFound
 	}
@@ -79,7 +79,7 @@ func (s *Service) ruleFromFlow(id, kind, name string) (*InterceptRule, error) {
 	switch {
 	case target != nil:
 	case pending:
-		target = &flow.RequestTarget{Method: snapshot.Request.Method, Host: snapshot.Request.Host, Path: snapshot.Request.Path}
+		target = &flow.RequestTarget{Method: p.snapshot.Request.Method, Host: p.snapshot.Request.Host, Path: p.snapshot.Request.Path}
 	case f.Request != nil:
 		target = &flow.RequestTarget{Method: f.Request.Method, Host: f.Request.Host, Path: f.Request.Path}
 	default:

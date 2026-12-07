@@ -31,7 +31,7 @@ websocat "ws://127.0.0.1:8888/api/ws?token=$SNIFFY_API_TOKEN"
 const ws = new WebSocket(`ws://127.0.0.1:8888/api/ws?token=${token}`);
 ws.onmessage = (e) => {
   const { type, payload } = JSON.parse(e.data);
-  if (type === "http_response") console.log(payload.request.url, payload.response.status);
+  if (type === "http_response") console.log(payload.request.url, payload.response?.status);
 };
 ```
 
@@ -61,15 +61,15 @@ ws.onmessage = (e) => {
 
 ### 流量
 
-| `type`            | 何时推送                             | 载荷                        |
-| ----------------- | ------------------------------------ | --------------------------- |
-| `http_request`    | 读到请求，出现一条新会话             | 会话对象（此时没有 `response`） |
-| `http_response`   | 会话完成，含响应                     | 完整会话对象                |
-| `session_updated` | 会话被更新，如异步补上进程信息       | 完整会话对象                |
+| `type`            | 何时推送                                           | 载荷                            |
+| ----------------- | -------------------------------------------------- | ------------------------------- |
+| `http_request`    | 读到请求，出现一条新会话                           | 会话摘要（此时没有 `response`） |
+| `http_response`   | 会话结束：正常完成、被阻断、Mock 或出错            | 会话摘要                        |
+| `session_updated` | 会话被更新，如收到流式响应的响应头、异步补上进程信息 | 会话摘要                        |
 
-会话对象的结构见[会话](/docs/api/sessions/#会话结构)。
+会话摘要即[会话对象](/docs/api/sessions/#会话结构)去掉两侧的 `body`。需要正文时，用 `payload.id` 读[单条会话](/docs/api/sessions/#读取单条会话)。
 
-一次正常往返会依次推 `http_request` → `http_response`，中间可能插入若干 `session_updated`。用 `payload.id` 关联同一条会话。
+一次往返依次推 `http_request` → `http_response`。`session_updated` 可能出现在两者之间，进程信息补得晚时也会在 `http_response` 之后。用 `payload.id` 关联同一条会话。
 
 ### 长连接
 

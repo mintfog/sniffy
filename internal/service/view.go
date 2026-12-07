@@ -17,7 +17,7 @@ import (
 )
 
 // 这些 DTO 与前端 HttpSession / HttpResponse 形状一致，供两种 transport 展示。
-// 内部状态以 flow.Flow 为准。
+// 内部状态以 flow.Flow 为准。列表与实时推送用不带正文预览的摘要，读取单条会话时才带正文。
 
 // HTTPRequestDTO 对应前端 HttpRequest。
 type HTTPRequestDTO struct {
@@ -27,15 +27,18 @@ type HTTPRequestDTO struct {
 	Headers map[string]string `json:"headers"`
 	// HeadersB64 是稀疏的值字节旁路，键对应 Headers 中值含非 UTF-8 字节的首值，
 	// 使用标准 base64 编码，供界面按原始字节渲染。
-	HeadersB64  map[string]string `json:"headersB64,omitempty"`
-	Body        string            `json:"body,omitempty"`
-	Timestamp   string            `json:"timestamp"`
-	ClientIP    string            `json:"clientIP"`
-	Host        string            `json:"host"`
-	Path        string            `json:"path"`
-	Protocol    string            `json:"protocol"`
-	HTTPVersion string            `json:"httpVersion,omitempty"`
-	UserAgent   string            `json:"userAgent,omitempty"`
+	HeadersB64 map[string]string `json:"headersB64,omitempty"`
+	Body       string            `json:"body,omitempty"`
+	Size       int64             `json:"size"`
+	// TextBody 表示正文能按文本展示，即单条会话里 Body 有内容；摘要不带 Body，界面靠它判断有没有正文可复制。
+	TextBody    bool   `json:"textBody,omitempty"`
+	Timestamp   string `json:"timestamp"`
+	ClientIP    string `json:"clientIP"`
+	Host        string `json:"host"`
+	Path        string `json:"path"`
+	Protocol    string `json:"protocol"`
+	HTTPVersion string `json:"httpVersion,omitempty"`
+	UserAgent   string `json:"userAgent,omitempty"`
 }
 
 // HTTPResponseDTO 对应前端 HttpResponse。
@@ -47,11 +50,15 @@ type HTTPResponseDTO struct {
 	HTTPVersion string            `json:"httpVersion,omitempty"`
 	Headers     map[string]string `json:"headers"`
 	// HeadersB64 与 HTTPRequestDTO.HeadersB64 使用相同的稀疏字节表示。
-	HeadersB64   map[string]string `json:"headersB64,omitempty"`
-	Body         string            `json:"body,omitempty"`
-	Timestamp    string            `json:"timestamp"`
-	Size         int64             `json:"size"`
-	ResponseTime int64             `json:"responseTime"`
+	HeadersB64 map[string]string `json:"headersB64,omitempty"`
+	Body       string            `json:"body,omitempty"`
+	Timestamp  string            `json:"timestamp"`
+	Size       int64             `json:"size"`
+	// TextBody 与 HTTPRequestDTO.TextBody 含义相同。
+	TextBody     bool  `json:"textBody,omitempty"`
+	ResponseTime int64 `json:"responseTime"`
+	// JSONBody 表示 Content-Type 没有声明 JSON、正文却是完整的 JSON 文档，界面据此把这类接口按 JSON 展示。
+	JSONBody bool `json:"jsonBody,omitempty"`
 }
 
 // HTTPSessionDTO 对应前端 HttpSession。
@@ -200,9 +207,9 @@ func stateToStatus(s flow.FlowState) string {
 	}
 }
 
-// SessionDTO 把一个 flow.Flow 转换为前端 HttpSession 形状。
+// SessionDTO 把一个 flow.Flow 转换为前端 HttpSession 形状的摘要，不含正文预览。
 func SessionDTO(f *flow.Flow) HTTPSessionDTO {
-	return sessionDTO(f, true, true)
+	return sessionDTO(f, false, false)
 }
 
 func sessionDTO(f *flow.Flow, includeRequestBody, includeResponseBody bool) HTTPSessionDTO {
@@ -233,6 +240,8 @@ func sessionDTO(f *flow.Flow, includeRequestBody, includeResponseBody bool) HTTP
 			Headers:     headers,
 			HeadersB64:  headersB64,
 			Body:        body,
+			Size:        int64(len(f.Request.Body)),
+			TextBody:    previewBody(f.Request.Body) != nil,
 			Timestamp:   rfc3339(f.Timing.RequestAt),
 			ClientIP:    f.Request.ClientIP,
 			Host:        f.Request.Host,
@@ -245,17 +254,19 @@ func sessionDTO(f *flow.Flow, includeRequestBody, includeResponseBody bool) HTTP
 	if f.Response != nil {
 		dto.Response = responseDTOPtr(f, includeResponseBody)
 	}
-	if p := f.Process(); p != nil {
-		dto.ProcessName = p.Name
-		dto.ProcessID = p.PID
-		dto.ProcessPath = p.Path
-		dto.ProcessUser = p.User
-		dto.IconData = p.IconData
-		dto.IconType = p.IconType
-		dto.HasIcon = p.HasIcon
-		dto.IconCategory = p.IconCategory
-	}
+	dto.setProcess(f.Process())
 	return dto
+}
+
+// setProcess 填入发起进程。进程由异步补全写进 Flow，发布的快照与锁外构造的 DTO 都可能缺这一项。
+func (d *HTTPSessionDTO) setProcess(p *flow.ProcessInfo) {
+	if p == nil {
+		return
+	}
+	d.ProcessName, d.ProcessID = p.Name, p.PID
+	d.ProcessPath, d.ProcessUser = p.Path, p.User
+	d.IconData, d.IconType = p.IconData, p.IconType
+	d.HasIcon, d.IconCategory = p.HasIcon, p.IconCategory
 }
 
 func responseDTOPtr(f *flow.Flow, includeBody bool) *HTTPResponseDTO {
@@ -277,17 +288,19 @@ func responseDTOPtr(f *flow.Flow, includeBody bool) *HTTPResponseDTO {
 		Timestamp:   rfc3339(f.Timing.ResponseAt),
 		// 走过透传旁路时 Body 为空,大小只能取旁路记录的值(见 flow.Response.BodyLen)。
 		Size:         r.BodyLen(),
+		TextBody:     previewBody(r.Body) != nil,
 		ResponseTime: f.Timing.DurationMs,
+		JSONBody:     undeclaredJSON(r.Header, r.Body),
 	}
 	return dto
 }
 
-// ResponseDTO 单独导出响应 DTO,用于 http_response 实时事件。
-func ResponseDTO(f *flow.Flow) *HTTPResponseDTO {
-	if f.Response == nil {
-		return nil
+func undeclaredJSON(header map[string][]string, body []byte) bool {
+	ct := strings.ToLower(firstHeaderValue(header, "Content-Type"))
+	if strings.Contains(ct, "application/json") || strings.Contains(ct, "+json") {
+		return false
 	}
-	return responseDTOPtr(f, true)
+	return sniffJSONBody(body)
 }
 
 // WSMessageDTO 对应前端 WebSocketMessage。

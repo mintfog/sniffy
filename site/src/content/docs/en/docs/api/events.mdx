@@ -31,7 +31,7 @@ websocat "ws://127.0.0.1:8888/api/ws?token=$SNIFFY_API_TOKEN"
 const ws = new WebSocket(`ws://127.0.0.1:8888/api/ws?token=${token}`);
 ws.onmessage = (e) => {
   const { type, payload } = JSON.parse(e.data);
-  if (type === "http_response") console.log(payload.request.url, payload.response.status);
+  if (type === "http_response") console.log(payload.request.url, payload.response?.status);
 };
 ```
 
@@ -61,15 +61,15 @@ Each message is a JSON object:
 
 ### Traffic
 
-| `type`            | Pushed when                                | Payload                             |
-| ----------------- | ------------------------------------------ | ----------------------------------- |
-| `http_request`    | A request is read and a session appears    | The session object (no `response` yet) |
-| `http_response`   | A session completes with its response      | The full session object             |
-| `session_updated` | A session is updated, e.g. process info filled in | The full session object      |
+| `type`            | Pushed when                                                                  | Payload                                 |
+| ----------------- | ---------------------------------------------------------------------------- | --------------------------------------- |
+| `http_request`    | A request is read and a session appears                                      | A session summary (no `response` yet)   |
+| `http_response`   | A session ends: completed, blocked, mocked, or errored                       | A session summary                       |
+| `session_updated` | A session is updated, e.g. a streamed response's headers arrive or process info is filled in | A session summary |
 
-The session structure is in [Sessions](/en/docs/api/sessions/#session-structure).
+A session summary is the [session object](/en/docs/api/sessions/#session-structure) without `body` on either side. When you need the bodies, read [the single session](/en/docs/api/sessions/#read-one-session) by `payload.id`.
 
-A normal round trip pushes `http_request` then `http_response`, possibly with `session_updated` in between. Correlate with `payload.id`.
+A round trip pushes `http_request` then `http_response`. `session_updated` may arrive between them, and also after `http_response` when process info is filled in late. Correlate with `payload.id`.
 
 ### Long-lived connections
 

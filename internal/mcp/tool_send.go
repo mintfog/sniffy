@@ -198,14 +198,14 @@ func (s *Server) requestSpec(in sendRequestInput) (spec flow.RequestSpec, movedF
 		if len(in.Headers) > 0 {
 			return spec, "", errors.New("headers can't be combined with fromSession; change the session's headers with setHeaders and removeHeaders")
 		}
-		f, ok := s.svc.RawFlow(in.FromSession)
-		if !ok || f.Request == nil {
+		f, r, ok := s.svc.SessionRequest(in.FromSession)
+		if !ok {
 			return spec, "", fmt.Errorf("HTTP session %q not found; it may have been evicted, and search_sessions lists the current ones", in.FromSession)
 		}
 		spec.FromID = f.ID
-		spec.Method, spec.URL, spec.Body = f.Request.Method, f.Request.URL, string(f.Request.Body)
-		blueprint = f.Request.URL
-		headers = flow.OrderedRequestHeaders(f.Request)
+		spec.Method, spec.URL, spec.Body = r.Method, r.URL, string(r.Body)
+		blueprint = r.URL
+		headers = flow.OrderedRequestHeaders(r)
 	}
 	for _, h := range in.Headers {
 		if err := checkHeader(h.Name, h.Value); err != nil {

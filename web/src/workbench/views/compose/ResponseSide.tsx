@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Radio, Zap } from 'lucide-react'
 import type { StreamSession, WebSocketSession } from '@/types'
 import type { TrafficRow } from '../../lib/types'
+import { useSessionBodies } from '../../data/sessionBodies'
 import { cx, EmptyState, LoadingSpinner } from '../../ui/primitives'
 import { ResponsePane } from '../DetailPanel'
 import { StreamMessagesPane } from '../messages/StreamMessagesPane'
@@ -115,10 +116,10 @@ function ResponseFailure({ message }: { message: string }) {
 /* ───────────────────────── http / graphql ───────────────────────── */
 
 /** GraphQL 的坑：状态药丸显示绿色 200，错误却全在 body 的 errors 里。 */
-function gqlErrorCount(row?: TrafficRow): number {
-  if (!row?.resBody) return 0
+function gqlErrorCount(body?: string): number {
+  if (!body) return 0
   try {
-    const parsed = JSON.parse(row.resBody) as { errors?: unknown }
+    const parsed = JSON.parse(body) as { errors?: unknown }
     return Array.isArray(parsed.errors) ? parsed.errors.length : 0
   } catch {
     return 0
@@ -137,7 +138,8 @@ function HttpResponse({
   partial?: string
 }) {
   const { t } = useTranslation()
-  const errors = graphql ? gqlErrorCount(row) : 0
+  const { res: body } = useSessionBodies(graphql ? row : undefined)
+  const errors = gqlErrorCount(body)
 
   // 有响应就交给详情面板：body / 头 / cookies / 原始报文它都已经会渲染。
   if (row) {

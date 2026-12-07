@@ -26,6 +26,7 @@ const http: HttpSession = {
     method: 'POST',
     url: 'https://example.test/events',
     headers: {},
+    size: 0,
     timestamp,
     clientIP: '',
     host: 'example.test',
@@ -241,7 +242,7 @@ test('cURL 导入的 POST 按响应实时显示 SSE，停止后可再次发送',
       session: { ...stream, messages: [], status: 'closed' },
       retained: 1,
     })
-    emit('flow_updated', { ...http, status: 'completed' })
+    emit('flow_completed', { ...http, status: 'completed' })
     return true
   })
   await user.click(screen.getByRole('button', { name: '停止' }))
@@ -274,7 +275,7 @@ test('首轮回填后漏掉流事件，可根据完成响应头补回 SSE', asyn
     ...stream,
     status: 'closed',
   }))
-  act(() => emit('flow_updated', { ...http, status: 'completed' }))
+  act(() => emit('flow_completed', { ...http, status: 'completed' }))
   expect(await screen.findByText('PROGRESS')).toBeVisible()
 })
 
@@ -416,7 +417,7 @@ test('SSE 关闭通知丢失且首轮回填在途时，轮询补回流终态并�
       message: stream.messages[0],
       retained: 1,
     })
-    emit('flow_updated', { ...http, status: 'completed' })
+    emit('flow_completed', { ...http, status: 'completed' })
   })
   await act(async () => firstFetch.resolve(stream))
   const refetch = vi
@@ -512,11 +513,11 @@ test('SSE 完整 mock 在终态后确认流不存在，停止查询并随会话�
   const { result } = renderHook(useOutboundSessions)
   await act(async () => result.current.track(id, 'http'))
   getStream.mockClear()
-  await act(async () => emit('flow_updated', { ...http, status: 'completed' }))
+  await act(async () => emit('flow_completed', { ...http, status: 'completed' }))
   expect(getStream).toHaveBeenCalledTimes(1)
   await act(async () => {
     await vi.advanceTimersByTimeAsync(20000)
-    emit('flow_updated', { ...http, status: 'completed' })
+    emit('flow_completed', { ...http, status: 'completed' })
   })
   expect(getStream).toHaveBeenCalledTimes(1)
   expect(result.current.stream[id]).toBeUndefined()
@@ -539,7 +540,7 @@ test('终态后的快照查询失败时继续重试，成功返回空后停止',
     .mockRejectedValueOnce(new Error('查询失败'))
     .mockResolvedValue(null)
   wails.handlers.set('GetStreamSession', getStream)
-  await act(async () => emit('flow_updated', { ...http, status: 'completed' }))
+  await act(async () => emit('flow_completed', { ...http, status: 'completed' }))
   expect(getStream).toHaveBeenCalledTimes(1)
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000)
@@ -559,7 +560,7 @@ test('SSE 已收到关闭通知时，在途的同号 open 快照不会重新打�
   const staleFetch = deferred<StreamSession | null>()
   const refetch = vi.fn(() => staleFetch.promise)
   wails.handlers.set('GetStreamSession', refetch)
-  await act(async () => emit('flow_updated', { ...http, status: 'completed' }))
+  await act(async () => emit('flow_completed', { ...http, status: 'completed' }))
   expect(refetch).toHaveBeenCalledTimes(1)
   await act(async () =>
     emit('stream_message', {

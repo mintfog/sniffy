@@ -376,14 +376,14 @@ func (h *recordingHook) OnResponse(context.Context, *flow.Flow) flow.Decision {
 }
 
 // waitFlowCompleted 等到 id 对应的 flow 收尾(finishResend 经 ImportFlowCompleted 广播
-// flow_updated)。订阅必须早于 SendRequest:总线对慢订阅者丢消息,不补发历史事件。
+// flow_completed)。订阅必须早于 SendRequest:总线对慢订阅者丢消息,不补发历史事件。
 func waitFlowCompleted(t *testing.T, ch <-chan core.Event, id string) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
 		select {
 		case ev := <-ch:
-			if ev.Type != core.EventFlowUpdated {
+			if ev.Type != core.EventFlowCompleted {
 				continue
 			}
 			if dto, ok := ev.Payload.(service.HTTPSessionDTO); ok && dto.ID == id {

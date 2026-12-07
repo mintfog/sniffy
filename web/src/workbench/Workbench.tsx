@@ -50,10 +50,12 @@ import { MAX_THROTTLE_KIBPS, MIN_THROTTLE_KIBPS, toSanitizeOptions, usePrefs, ty
 import { useTraffic } from './data/useTraffic'
 import { backfillImported, useBackendSync } from './data/useBackendSync'
 import { useBreakpointSync } from './data/useBreakpointSync'
+import { fetchSessionBodies, type SessionBodies } from './data/sessionBodies'
+import { useBodySearch } from './data/useBodySearch'
 import { isTunClosing, isTunOn, toggleTun, useTun, useTunPhase, useTunSync } from './lib/tun'
 import type { MarkColor, TrafficRow } from './lib/types'
 import { localizeInstallError } from './lib/backendError'
-import { buildCurl, copyText, headersToText } from './lib/clipboard'
+import { buildCurl, copyText, headersToText, type CurlShell } from './lib/clipboard'
 import { BIZ_FAILED_CHIP, FILTER_CHIPS, isFilterEmpty, matchFilter, toggleFilterChip, type FilterSelection } from './lib/trafficFilter'
 import { hasBizRules } from './lib/bizStatus'
 import { BIZ_FIELDS, compileSearch, isConditionEffective, newCondition, type SearchCondition, type SearchLogic } from './lib/searchFilter'
@@ -168,6 +170,11 @@ function isTypingTarget(): boolean {
 
 // 插件与重写规则使用独立窗口，主窗导航列表仅包含可切换的视图。
 const NAV_VIEWS: WorkbenchView[] = ['traffic', 'breakpoints', 'mcp', 'settings']
+
+async function copyCurl(row: TrafficRow, shell: CurlShell = 'bash') {
+  const body = row.kind === 'http' ? await fetchSessionBodies(row).then((b) => b.req, () => undefined) : undefined
+  await copyText(buildCurl(row, shell, body))
+}
 
 export default function Workbench() {
   const { t, i18n } = useTranslation()
@@ -327,17 +334,18 @@ export default function Workbench() {
 
   /* ── 过滤 ── */
 
-  // 正文上的正则 / 通配符改条件后要整表重算（5000 条 4KB 正文约百余毫秒），延后过滤让输入框先响应。
+  // 改条件后要整表重算，延后过滤让输入框先响应。
   const deferredConditions = useDeferredValue(conditions)
   const deferredLogic = useDeferredValue(logic)
   const search = useMemo(() => compileSearch(deferredConditions, deferredLogic), [deferredConditions, deferredLogic])
   const searchActive = search.filter !== null
   const searchMarks = search.usesMarks ? marks : NO_MARKS
+  const bodyHits = useBodySearch(search.bodyQueries, rows)
 
   const filtered = useMemo(() => {
     const base = rows.filter((r) => matchFilter(r, filterSel))
-    return search.filter ? search.filter(base, searchMarks) : base
-  }, [rows, filterSel, search, searchMarks])
+    return search.filter ? search.filter(base, searchMarks, bodyHits) : base
+  }, [rows, filterSel, search, searchMarks, bodyHits])
 
   // 列排序状态（提升到 Workbench，让键盘导航/选择与表格视觉顺序对齐）
   const [sort, setSort] = useState<SortState>(null)
@@ -557,6 +565,21 @@ export default function Workbench() {
       const list = selectedRows.length > 0 ? selectedRows : focusedRow ? [focusedRow] : []
       const text = list.map(pick).filter(Boolean).join('\n')
       if (text) void copyText(text)
+    },
+    [selectedRows, focusedRow],
+  )
+
+  // 正文不在行里，逐条取完再一次写进剪贴板。
+  const copyBodiesFromRows = useCallback(
+    async (side: keyof SessionBodies) => {
+      const list = selectedRows.length > 0 ? selectedRows : focusedRow ? [focusedRow] : []
+      const texts: string[] = []
+      for (const r of list) {
+        if (r.kind !== 'http') continue
+        const text = await fetchSessionBodies(r).then((b) => b[side], () => undefined)
+        if (text) texts.push(text)
+      }
+      if (texts.length > 0) await copyText(texts.join('\n'))
     },
     [selectedRows, focusedRow],
   )
@@ -908,7 +931,7 @@ export default function Workbench() {
     if (sel) {
       const target =
         sel === 'json'
-          ? [...rows].reverse().find((r) => r.contentKind === 'json' && r.resBody) ?? rows[rows.length - 1]
+          ? [...rows].reverse().find((r) => r.contentKind === 'json' && r.resText) ?? rows[rows.length - 1]
           : rows[Number(sel) || 0]
       if (target) selectSingle(target.id)
     }
@@ -1022,7 +1045,7 @@ export default function Workbench() {
         deleteSelected()
       } else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
         e.preventDefault()
-        if (focusedRow) void copyText(buildCurl(focusedRow))
+        if (focusedRow) void copyCurl(focusedRow)
       } else if (!e.altKey && !e.shiftKey && !e.repeat && e.key.toLowerCase() === 'r') {
         // 裸 R 重发选中行；Ctrl/Cmd+R 已在上方处理为暂停/继续。
         e.preventDefault()
@@ -1173,9 +1196,9 @@ export default function Workbench() {
           {
             label: t('workbench.ctx.copyCurlBash'),
             shortcut: 'Ctrl+Shift+C',
-            onSelect: () => void copyText(buildCurl(row, 'bash')),
+            onSelect: () => void copyCurl(row, 'bash'),
           },
-          { label: t('workbench.ctx.copyCurlCmd'), onSelect: () => void copyText(buildCurl(row, 'cmd')) },
+          { label: t('workbench.ctx.copyCurlCmd'), onSelect: () => void copyCurl(row, 'cmd') },
           { type: 'separator' },
           { label: many ? t('workbench.ctx.copyUrlN', { count: ids.length }) : 'URL', onSelect: () => copyFromRows((r) => r.url) },
           { label: 'Host', onSelect: () => copyFromRows((r) => r.host) },
@@ -1193,13 +1216,13 @@ export default function Workbench() {
           },
           {
             label: t('workbench.ctx.copyReqBody'),
-            disabled: !targets.some((r) => r.reqBody),
-            onSelect: () => copyFromRows((r) => r.reqBody),
+            disabled: !targets.some((r) => r.reqText),
+            onSelect: () => void copyBodiesFromRows('req'),
           },
           {
             label: t('workbench.ctx.copyResBody'),
-            disabled: !targets.some((r) => r.resBody),
-            onSelect: () => copyFromRows((r) => r.resBody),
+            disabled: !targets.some((r) => r.resText),
+            onSelect: () => void copyBodiesFromRows('res'),
           },
         ],
       },
@@ -1268,6 +1291,7 @@ export default function Workbench() {
     editBreakpoint,
     marks,
     copyFromRows,
+    copyBodiesFromRows,
     selectAll,
     clearSelection,
     invertSelection,
