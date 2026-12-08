@@ -22,6 +22,7 @@ function delta(messageCount: number, msgId?: string, retained = 500, status = 'o
     session: sess(messageCount, status),
     message: msgId ? { id: msgId } : undefined,
     retained,
+    floor: 1,
   }
 }
 

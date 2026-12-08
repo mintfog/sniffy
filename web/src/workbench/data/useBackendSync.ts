@@ -1,20 +1,24 @@
 import { useEffect } from 'react'
 import { Events } from '@wailsio/runtime'
 import { useAppStore } from '@/store'
-import { Bridge } from '@/lib/bridge'
+import { Bridge, type HttpSessionEvent, type SessionFloors } from '@/lib/bridge'
 import type { HttpSession, WebSocketSession, StreamSession, WsDelta, StreamDelta } from '@/types'
 import { acceptsRefetch, createRefetcher, mergeStreamDelta, mergeWsDelta } from './delta'
+import { acceptPage, peekSession, queueUpsert, raiseFloor, resetSessionSync } from './sessionBatch'
 
 /**
  * 后端实时同步（Wails v3）。
  *
  * 挂载时：
- *   1. 初次拉取已有会话回填 store（GetSessions），成功即标记 isConnected=true；
+ *   1. 按后端容量取回已有会话回填 store（GetSessionCounts + GetSessions），成功即标记 isConnected=true；
  *      失败（非 Wails 环境，如浏览器预览）则保持未连接 → 工作台展示空表。
  *   2. 读取录制开关状态。
  *   3. 订阅引擎事件总线转发来的 Wails 事件，按 id upsert 会话：
  *        - flow_started / flow_updated / flow_completed → 会话摘要，不带正文（正文见 ./sessionBodies）
  *        - ws_message / stream_message                  → 增量（见 ./delta），只带新增的那条消息
+ *        - session_floors                               → 推送之外变化的存储下限（调小容量、清空）
+ *      推送与回填都带着存储的序号下限，序号低于下限的会话已被后端淘汰，从列表删掉；
+ *      变更经 ./sessionBatch 合批写进 store。
  *
  * store 约定 newest-first；新会话 prepend，已存在的 patch。useTraffic 再按时间正序展示。
  */
@@ -23,23 +27,23 @@ export function useBackendSync() {
     let alive = true
     const store = useAppStore.getState()
 
-    const upsertHttp = (s: HttpSession) => {
-      if (!s || !s.id) return
-      const st = useAppStore.getState()
-      if (st.sessions.some((x) => x.id === s.id)) st.updateSession(s.id, s)
-      else st.addSession(s)
+    const applyHttpEvent = (e: HttpSessionEvent) => {
+      if (!e?.id) return
+      const { floor, ...session } = e
+      raiseFloor('sessions', floor)
+      queueUpsert('sessions', session)
     }
     const upsertWs = (s: WebSocketSession) => {
-      if (!s || !s.id) return
-      const st = useAppStore.getState()
-      if (st.webSocketSessions.some((x) => x.id === s.id)) st.updateWebSocketSession(s.id, s)
-      else st.addWebSocketSession(s)
+      if (s?.id) queueUpsert('webSocketSessions', s)
     }
     const upsertStream = (s: StreamSession) => {
-      if (!s || !s.id) return
-      const st = useAppStore.getState()
-      if (st.streamSessions.some((x) => x.id === s.id)) st.updateStreamSession(s.id, s)
-      else st.addStreamSession(s)
+      if (s?.id) queueUpsert('streamSessions', s)
+    }
+    const applyFloors = (f: SessionFloors) => {
+      if (!f) return
+      raiseFloor('sessions', f.http)
+      raiseFloor('webSocketSessions', f.webSocket)
+      raiseFloor('streamSessions', f.stream)
     }
 
     // 丢帧后整条重拉（后端始终留着完整会话）。
@@ -49,51 +53,56 @@ export function useBackendSync() {
     // 重拉的结果落地之前可能已经有更新的增量合进去了，覆盖前先比一次（见 acceptsRefetch）：
     // 直接盖会把刚收到的帧丢掉，还会把 messageCount 拨回去，让下一条增量再判一次跳号。
     const applyRefetchedWs = (s: WebSocketSession) => {
-      if (acceptsRefetch(useAppStore.getState().webSocketSessions.find((x) => x.id === s.id), s)) upsertWs(s)
+      if (acceptsRefetch(peekSession('webSocketSessions', s.id), s)) upsertWs(s)
     }
     const applyRefetchedStream = (s: StreamSession) => {
-      if (acceptsRefetch(useAppStore.getState().streamSessions.find((x) => x.id === s.id), s)) upsertStream(s)
+      if (acceptsRefetch(peekSession('streamSessions', s.id), s)) upsertStream(s)
     }
 
     const applyWsDelta = (d: WsDelta) => {
       if (!d?.session?.id) return
-      const prev = useAppStore.getState().webSocketSessions.find((x) => x.id === d.session.id)
+      raiseFloor('webSocketSessions', d.floor)
+      const prev = peekSession('webSocketSessions', d.session.id)
       const { session, gap } = mergeWsDelta(prev, d)
       upsertWs(session)
       if (gap) refetchWs(session.id, applyRefetchedWs)
     }
     const applyStreamDelta = (d: StreamDelta) => {
       if (!d?.session?.id) return
-      const prev = useAppStore.getState().streamSessions.find((x) => x.id === d.session.id)
+      raiseFloor('streamSessions', d.floor)
+      const prev = peekSession('streamSessions', d.session.id)
       const { session, gap } = mergeStreamDelta(prev, d)
       upsertStream(session)
       if (gap) refetchStream(session.id, applyRefetchedStream)
     }
 
-    // 1. 初次回填 + 标记连接
-    Bridge.getSessions(1, 2000)
-      .then((page) => {
-        if (!alive) return
-        if (page?.data) store.setSessions(page.data)
-        store.setConnected(true)
+    // 1. 初次回填 + 标记连接。按容量取全量：列表之后只靠下限删减，回填少取的那部分会一直缺着。
+    Bridge.getSessionCounts()
+      .then((counts) => {
+        // 1a. HTTP 会话
+        Bridge.getSessions(1, counts.httpCapacity)
+          .then((page) => {
+            if (!alive) return
+            if (page?.data) store.setSessions(acceptPage('sessions', page))
+            store.setConnected(true)
+          })
+          .catch(() => {})
+        // 1b. WebSocket 会话（实时帧另经 ws_message 增量推送）
+        Bridge.getWSSessions(1, counts.webSocketCapacity)
+          .then((page) => {
+            if (alive && page?.data) store.setWebSocketSessions(acceptPage('webSocketSessions', page))
+          })
+          .catch(() => {})
+        // 1c. 流式会话（SSE / gRPC / 分块流；实时消息另经 stream_message 增量推送）
+        Bridge.getStreamSessions(1, counts.streamCapacity)
+          .then((page) => {
+            if (alive && page?.data) store.setStreamSessions(acceptPage('streamSessions', page))
+          })
+          .catch(() => {})
       })
       .catch(() => {
         // 非 Wails 环境：保持未连接，工作台展示空表。
       })
-
-    // 1b. 回填已捕获的 WebSocket 会话（实时帧另经 ws_message 增量推送）
-    Bridge.getWSSessions(1, 2000)
-      .then((page) => {
-        if (alive && page?.data) store.setWebSocketSessions(page.data)
-      })
-      .catch(() => {})
-
-    // 1c. 回填已捕获的流式会话（SSE / gRPC / 分块流；实时消息另经 stream_message 增量推送）
-    Bridge.getStreamSessions(1, 2000)
-      .then((page) => {
-        if (alive && page?.data) store.setStreamSessions(page.data)
-      })
-      .catch(() => {})
 
     // 2. 录制状态
     Bridge.isRecording()
@@ -103,17 +112,19 @@ export function useBackendSync() {
     // 3. 订阅事件（非 Wails 环境下 Events.On 不会触发，无害）
     const offs: Array<() => void> = []
     try {
-      offs.push(Events.On('flow_started', (e) => upsertHttp(e.data as HttpSession)))
-      offs.push(Events.On('flow_updated', (e) => upsertHttp(e.data as HttpSession)))
-      offs.push(Events.On('flow_completed', (e) => upsertHttp(e.data as HttpSession)))
+      offs.push(Events.On('flow_started', (e) => applyHttpEvent(e.data as HttpSessionEvent)))
+      offs.push(Events.On('flow_updated', (e) => applyHttpEvent(e.data as HttpSessionEvent)))
+      offs.push(Events.On('flow_completed', (e) => applyHttpEvent(e.data as HttpSessionEvent)))
       offs.push(Events.On('ws_message', (e) => applyWsDelta(e.data as WsDelta)))
       offs.push(Events.On('stream_message', (e) => applyStreamDelta(e.data as StreamDelta)))
+      offs.push(Events.On('session_floors', (e) => applyFloors(e.data as SessionFloors)))
     } catch {
       // ignore: runtime 不可用
     }
 
     return () => {
       alive = false
+      resetSessionSync()
       for (const off of offs) {
         try {
           off()
@@ -145,20 +156,16 @@ export async function backfillImported(ids: string[], isStale: () => boolean): P
     while (next < ids.length) {
       if (isStale()) return
       const id = ids[next++]
-      if (useAppStore.getState().sessions.some((s) => s.id === id)) continue
+      if (peekSession('sessions', id)) continue
       try {
         const http = await Bridge.getSession(id)
         if (isStale()) return
         const ws = http ? null : await Bridge.getWSSession(id)
         if (isStale()) return
-        const st = useAppStore.getState()
         if (http) {
-          if (!st.sessions.some((s) => s.id === id)) st.addSession(withoutBodies(http))
-        } else if (ws) {
-          const current = st.webSocketSessions.find((s) => s.id === id)
-          if (!acceptsRefetch(current, ws)) continue
-          if (current) st.updateWebSocketSession(id, ws)
-          else st.addWebSocketSession(ws)
+          if (!peekSession('sessions', id)) queueUpsert('sessions', withoutBodies(http))
+        } else if (ws && acceptsRefetch(peekSession('webSocketSessions', id), ws)) {
+          queueUpsert('webSocketSessions', ws)
         }
       } catch {
         // 一条查询失败不阻断其它导入记录的回填。

@@ -49,6 +49,7 @@ import { useTheme } from './theme/useTheme'
 import { MAX_THROTTLE_KIBPS, MIN_THROTTLE_KIBPS, toSanitizeOptions, usePrefs, type ExportSanitizePrefs } from './prefs'
 import { useTraffic } from './data/useTraffic'
 import { backfillImported, useBackendSync } from './data/useBackendSync'
+import { discardPendingSessions } from './data/sessionBatch'
 import { useBreakpointSync } from './data/useBreakpointSync'
 import { fetchSessionBodies, type SessionBodies } from './data/sessionBodies'
 import { useBodySearch } from './data/useBodySearch'
@@ -613,6 +614,7 @@ export default function Workbench() {
     setMarks({})
     setCtxMenu(null)
     clearGenRef.current++
+    discardPendingSessions()
     clearAllData()
     void Bridge.clearSessions().catch(() => {})
   }, [clearAllData])
@@ -626,6 +628,7 @@ export default function Workbench() {
     setMarks({})
     setCtxMenu(null)
     clearGenRef.current++
+    discardPendingSessions()
     clearAllData()
   }, [clearAllData])
 

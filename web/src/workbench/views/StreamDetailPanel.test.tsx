@@ -8,6 +8,7 @@ import { StreamDetailPanel } from './StreamDetailPanel'
 
 const session: StreamSession = {
   id: 'events',
+  seq: 1,
   url: 'https://example.test/events',
   kind: 'sse',
   status: 'open',

@@ -3,6 +3,21 @@ import { devtools, persist } from 'zustand/middleware'
 import { HttpSession, WebSocketSession, StreamSession, Filter, UIState, Statistics } from '@/types'
 import type { PausedFlow } from '@/workbench/views/breakpoints/model'
 
+/**
+ * 一种会话的一批变更：先删掉序号低于 floor 的会话（已被后端淘汰），再按 id 把 upserts
+ * 合并进已有会话；没见过的 id 是新会话，upserts 的插入顺序即到达顺序（由旧到新）。
+ */
+export interface SessionChanges<T> {
+  upserts: ReadonlyMap<string, T>
+  floor?: number
+}
+
+export interface SessionBatch {
+  sessions?: SessionChanges<HttpSession>
+  webSocketSessions?: SessionChanges<WebSocketSession>
+  streamSessions?: SessionChanges<StreamSession>
+}
+
 // 主应用状态接口
 interface AppState {
   // UI 状态
@@ -50,20 +65,17 @@ interface AppState {
   // Actions
   setUIState: (ui: Partial<UIState>) => void
   setSessions: (sessions: HttpSession[]) => void
-  addSession: (session: HttpSession) => void
-  updateSession: (id: string, session: Partial<HttpSession>) => void
   removeSession: (id: string) => void
   setSelectedSession: (id?: string) => void
   
   setWebSocketSessions: (sessions: WebSocketSession[]) => void
-  addWebSocketSession: (session: WebSocketSession) => void
-  updateWebSocketSession: (id: string, session: Partial<WebSocketSession>) => void
   removeWebSocketSession: (id: string) => void
 
   setStreamSessions: (sessions: StreamSession[]) => void
-  addStreamSession: (session: StreamSession) => void
-  updateStreamSession: (id: string, session: Partial<StreamSession>) => void
   removeStreamSession: (id: string) => void
+
+  /** 一次写入三种会话的变更，只触发一次订阅通知。 */
+  applySessionBatch: (batch: SessionBatch) => void
   
   setPausedFlows: (flows: PausedFlow[]) => void
   upsertPausedFlow: (flow: PausedFlow) => void
@@ -104,6 +116,36 @@ const initialStatistics: Statistics = {
   topHosts: [],
 }
 
+/**
+ * 把一批变更并进 newest-first 的会话列表，整个列表只走一遍。没有实际变化时返回原数组，
+ * 订阅这一种会话的组件不会因为别的种类变了而重算。
+ */
+function applyChanges<T extends { id: string; seq: number }>(list: T[], changes?: SessionChanges<T>): T[] {
+  if (!changes || (changes.upserts.size === 0 && changes.floor === undefined)) return list
+  const { upserts, floor } = changes
+  let changed = false
+  const merged = new Set<string>()
+  const kept: T[] = []
+  for (const session of list) {
+    if (floor !== undefined && session.seq < floor) {
+      changed = true
+      continue
+    }
+    const update = upserts.get(session.id)
+    if (update) {
+      merged.add(session.id)
+      kept.push({ ...session, ...update })
+      changed = true
+    } else {
+      kept.push(session)
+    }
+  }
+  const added: T[] = []
+  for (const [id, session] of upserts) if (!merged.has(id)) added.push(session)
+  if (added.length === 0) return changed ? kept : list
+  return [...added.reverse(), ...kept]
+}
+
 export const useAppStore = create<AppState>()(
   devtools(
     persist(
@@ -132,19 +174,7 @@ export const useAppStore = create<AppState>()(
 
         // Session Actions
         setSessions: (sessions) => set({ sessions }),
-        
-        addSession: (session) =>
-          set((state) => ({
-            sessions: [session, ...state.sessions],
-          })),
-          
-        updateSession: (id, sessionUpdate) =>
-          set((state) => ({
-            sessions: state.sessions.map((session) =>
-              session.id === id ? { ...session, ...sessionUpdate } : session
-            ),
-          })),
-          
+
         removeSession: (id) =>
           set((state) => ({
             sessions: state.sessions.filter((session) => session.id !== id),
@@ -154,18 +184,6 @@ export const useAppStore = create<AppState>()(
 
         // WebSocket Actions
         setWebSocketSessions: (webSocketSessions) => set({ webSocketSessions }),
-        
-        addWebSocketSession: (session) =>
-          set((state) => ({
-            webSocketSessions: [session, ...state.webSocketSessions],
-          })),
-          
-        updateWebSocketSession: (id, sessionUpdate) =>
-          set((state) => ({
-            webSocketSessions: state.webSocketSessions.map((session) =>
-              session.id === id ? { ...session, ...sessionUpdate } : session
-            ),
-          })),
 
         removeWebSocketSession: (id) =>
           set((state) => ({
@@ -175,21 +193,16 @@ export const useAppStore = create<AppState>()(
         // Stream Actions(SSE / gRPC / 分块流)
         setStreamSessions: (streamSessions) => set({ streamSessions }),
 
-        addStreamSession: (session) =>
-          set((state) => ({
-            streamSessions: [session, ...state.streamSessions],
-          })),
-
-        updateStreamSession: (id, sessionUpdate) =>
-          set((state) => ({
-            streamSessions: state.streamSessions.map((session) =>
-              session.id === id ? { ...session, ...sessionUpdate } : session
-            ),
-          })),
-
         removeStreamSession: (id) =>
           set((state) => ({
             streamSessions: state.streamSessions.filter((session) => session.id !== id),
+          })),
+
+        applySessionBatch: (batch) =>
+          set((state) => ({
+            sessions: applyChanges(state.sessions, batch.sessions),
+            webSocketSessions: applyChanges(state.webSocketSessions, batch.webSocketSessions),
+            streamSessions: applyChanges(state.streamSessions, batch.streamSessions),
           })),
 
         // 断点 Actions

@@ -237,7 +237,7 @@ func TestResendCapStopsTransferPromptly(t *testing.T) {
 	for settled := false; !settled; {
 		select {
 		case ev := <-events:
-			dto, ok := ev.Payload.(service.HTTPSessionDTO)
+			dto, ok := ev.Payload.(service.HTTPSessionEvent)
 			settled = ok && dto.ID == id && dto.Status != "pending"
 		case <-deadline:
 			t.Fatal("5s 后 flow 仍未收尾 —— 触顶之后还在陪上游把 body 传完")

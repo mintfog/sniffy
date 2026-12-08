@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/flow"
 )
 
@@ -294,7 +295,7 @@ func TestWSStoreEvictsOldestAndPaginates(t *testing.T) {
 		t.Error("超出容量后最旧的 WebSocket 会话应被淘汰")
 	}
 
-	list, total := s.list(1, 10)
+	list, total := values(s.list(1, 10))
 	if total != 2 || len(list) != 2 || list[0].ID != "c" {
 		t.Fatalf("分页应最新优先: total=%d list=%+v", total, list)
 	}
@@ -331,7 +332,7 @@ func TestStreamStoreEvictsOldestAndPaginates(t *testing.T) {
 		t.Error("超出容量后最旧的流式会话应被淘汰")
 	}
 
-	list, total := s.list(1, 10)
+	list, total := values(s.list(1, 10))
 	if total != 2 || len(list) != 2 || list[0].ID != "c" {
 		t.Fatalf("分页应最新优先: total=%d list=%+v", total, list)
 	}
@@ -373,5 +374,157 @@ func BenchmarkSessionStoreList(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		s.list(1, 50)
+	}
+}
+
+// values 去掉 ring.list 结果里的序号。
+func values[T any](entries []stored[T], total int) ([]T, int) {
+	out := make([]T, len(entries))
+	for i, e := range entries {
+		out[i] = e.v
+	}
+	return out, total
+}
+
+func TestSequenceFloorTracksOldestRetained(t *testing.T) {
+	t.Parallel()
+	s := newSessionStore(2)
+	put := func(id string) (uint64, uint64) { return s.put(newFlow(id)) }
+
+	if seq, floor := put("a"); seq != 1 || floor != 1 {
+		t.Fatalf("首条 seq=%d floor=%d, want 1/1", seq, floor)
+	}
+	put("b")
+	if seq, floor := put("c"); seq != 3 || floor != 2 {
+		t.Fatalf("淘汰 a 后 seq=%d floor=%d, want 3/2", seq, floor)
+	}
+	if seq, floor := put("c"); seq != 3 || floor != 2 {
+		t.Fatalf("复写不应换序号: seq=%d floor=%d", seq, floor)
+	}
+	if seq, floor := put("a"); seq != 4 || floor != 3 {
+		t.Fatalf("淘汰后重新入库应拿新序号: seq=%d floor=%d, want 4/3", seq, floor)
+	}
+
+	s.delete("a")
+	if got := s.floor(); got != 3 {
+		t.Fatalf("删掉最新一条后 floor=%d, want 3", got)
+	}
+	s.delete("c")
+	if got := s.floor(); got != 5 {
+		t.Fatalf("删空后 floor 应是下一个序号: %d", got)
+	}
+	put("d")
+	s.clear()
+	if got := s.floor(); got != 6 {
+		t.Fatalf("清空后 floor=%d, want 6", got)
+	}
+	if seq, _ := put("e"); seq != 6 {
+		t.Fatalf("清空后序号不归零: seq=%d, want 6", seq)
+	}
+}
+
+// drainEvents 取出总线上已有的事件,按「类型 id 序号 下限」记成一行。
+func drainEvents(events <-chan core.Event) []string {
+	var out []string
+	for len(events) > 0 {
+		e := <-events
+		switch p := e.Payload.(type) {
+		case HTTPSessionEvent:
+			out = append(out, fmt.Sprintf("%s %s %d %d", e.Type, p.ID, p.Seq, p.Floor))
+		case WSDeltaDTO:
+			out = append(out, fmt.Sprintf("%s %s %d %d", e.Type, p.Session.ID, p.Session.Seq, p.Floor))
+		case StreamDeltaDTO:
+			out = append(out, fmt.Sprintf("%s %s %d %d", e.Type, p.Session.ID, p.Session.Seq, p.Floor))
+		case SessionFloors:
+			out = append(out, fmt.Sprintf("%s %d %d %d", e.Type, p.HTTP, p.WebSocket, p.Stream))
+		default:
+			out = append(out, string(e.Type))
+		}
+	}
+	return out
+}
+
+// 在途会话被淘汰后完成时重新入库，拿到新序号；先前推送的旧序号低于之后的下限，界面会丢掉它。
+func TestSessionPushesCarrySeqAndFloor(t *testing.T) {
+	t.Parallel()
+	svc := New(nil, core.NewEventBus(), "", "")
+	svc.UpdateConfig(map[string]any{"maxFlows": float64(1)})
+	events, unsubscribe := svc.Bus().Subscribe()
+	defer unsubscribe()
+
+	a, b := newFlow("a"), newFlow("b")
+	svc.RecordFlowStarted(a)
+	svc.RecordFlowStarted(b)
+	svc.RecordFlowResponseHeaders(b)
+	a.Response, a.State = &flow.Response{Status: 200}, flow.StateCompleted
+	svc.RecordFlowCompleted(a)
+	svc.ImportFlowCompleted(newFlow("c"))
+
+	want := []string{
+		"flow_started a 1 1",
+		"flow_started b 2 2",
+		"flow_updated b 2 2",
+		"flow_completed a 3 3",
+		"flow_completed c 4 4",
+	}
+	if got := drainEvents(events); !slices.Equal(got, want) {
+		t.Fatalf("事件序列 = %q\nwant %q", got, want)
+	}
+	if list, _ := svc.Sessions(1, 10); len(list) != 1 || list[0].ID != "c" || list[0].Seq != 4 {
+		t.Fatalf("列表应带序号: %+v", list)
+	}
+	if dto, ok := svc.Session("c"); !ok || dto.Seq != 4 {
+		t.Fatalf("单条会话应带序号: %+v", dto)
+	}
+}
+
+func TestFloorChangesOutsidePushesAreBroadcast(t *testing.T) {
+	t.Parallel()
+	svc := New(nil, core.NewEventBus(), "", "")
+	for _, id := range []string{"a", "b", "c"} {
+		svc.ImportFlowCompleted(newFlow(id))
+	}
+	svc.ImportWSSession(&flow.WSSession{ID: "w"}, nil)
+	events, unsubscribe := svc.Bus().Subscribe()
+	defer unsubscribe()
+
+	svc.UpdateConfig(map[string]any{"maxFlows": float64(1)})
+	svc.ClearSessions()
+	got := drainEvents(events)
+	for _, want := range []string{"session_floors 3 1 1", "session_floors 4 2 1"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("缺少 %q, 得到 %q", want, got)
+		}
+	}
+}
+
+func TestLongLivedSessionPushesCarrySeqAndFloor(t *testing.T) {
+	t.Parallel()
+	svc := New(nil, core.NewEventBus(), "", "")
+	svc.ws.cap, svc.stream.cap = 1, 1
+	events, unsubscribe := svc.Bus().Subscribe()
+	defer unsubscribe()
+
+	svc.RecordWSSession(&flow.WSSession{ID: "w1"}, nil)
+	svc.RecordWSSession(&flow.WSSession{ID: "w2"}, nil)
+	svc.RecordWSSession(&flow.WSSession{ID: "w2", MessageCount: 1}, nil)
+	svc.RecordStreamSession(&flow.StreamSession{ID: "s1"}, nil)
+	svc.RecordStreamSession(&flow.StreamSession{ID: "s2"}, nil)
+
+	want := []string{
+		"ws_message w1 1 1",
+		"ws_message w2 2 2",
+		"ws_message w2 2 2",
+		"stream_message s1 1 1",
+		"stream_message s2 2 2",
+	}
+	if got := drainEvents(events); !slices.Equal(got, want) {
+		t.Fatalf("事件序列 = %q\nwant %q", got, want)
+	}
+	if list, _ := svc.WSSessions(1, 10); len(list) != 1 || list[0].Seq != 2 {
+		t.Fatalf("WebSocket 列表应带序号: %+v", list)
+	}
+	if dto, ok := svc.StreamSession("s2"); !ok || dto.Seq != 2 {
+		t.Fatalf("流式会话应带序号: %+v", dto)
 	}
 }

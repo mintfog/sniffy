@@ -152,7 +152,7 @@ func TestStopAllStreamsEndsActiveStreams(t *testing.T) {
 			if ev.Type != core.EventFlowCompleted {
 				continue
 			}
-			if dto, ok := ev.Payload.(service.HTTPSessionDTO); ok && pending[dto.ID] {
+			if dto, ok := ev.Payload.(service.HTTPSessionEvent); ok && pending[dto.ID] {
 				delete(pending, dto.ID)
 			}
 		case <-deadline:

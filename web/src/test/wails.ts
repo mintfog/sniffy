@@ -56,6 +56,8 @@ export function resetWails(initial = updateState()) {
       if (method === 'GetUpdateState') return initial
       if (method === 'GetVersion') return initial.current
       if (method === 'GetTunStatus') return { revision: 0, state: 'off' }
+      if (method === 'GetSessionCounts')
+        return { http: 0, httpCapacity: 5000, webSocket: 0, webSocketCapacity: 2000, stream: 0, streamCapacity: 2000 }
       if (method === 'GetMCPStatus')
         return { revision: 0, enabled: false, socket: { state: 'off' }, clients: [], relay: { bundled: false, path: '', state: 'missing' } }
       if (method === 'GetMCPActivity' || method === 'GetMCPClientConfigs') return []

@@ -104,11 +104,11 @@ func waitFlowSettled(t *testing.T, ch <-chan core.Event, id string) service.HTTP
 			if ev.Type != core.EventFlowCompleted {
 				continue
 			}
-			dto, ok := ev.Payload.(service.HTTPSessionDTO)
+			dto, ok := ev.Payload.(service.HTTPSessionEvent)
 			if !ok || dto.ID != id {
 				continue
 			}
-			return dto
+			return dto.HTTPSessionDTO
 		case <-deadline:
 			t.Fatal("等待 flow 收尾超时")
 			return service.HTTPSessionDTO{}

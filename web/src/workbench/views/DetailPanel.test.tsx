@@ -27,6 +27,7 @@ vi.mock('./BodyViewer', () => ({
 
 const session: HttpSession = {
   id: 'flow',
+  seq: 1,
   status: 'completed',
   request: {
     id: 'flow',

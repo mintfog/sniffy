@@ -145,6 +145,45 @@ func (s *Service) emit(t core.EventType, payload any) {
 	}
 }
 
+// HTTPSessionEvent 是 HTTP 会话推送的载荷：会话摘要加上推送时会话存储的序号下限（见 sequence）。
+// 界面丢掉序号低于下限的会话，与存储的容量淘汰保持一致。
+type HTTPSessionEvent struct {
+	HTTPSessionDTO
+	Floor uint64 `json:"floor"`
+}
+
+func (s *Service) emitHTTP(t core.EventType, dto HTTPSessionDTO, floor uint64) {
+	s.emit(t, HTTPSessionEvent{HTTPSessionDTO: dto, Floor: floor})
+}
+
+func (s *Service) emitWS(ws *flow.WSSession, added *flow.WSMessage, seq, floor uint64) {
+	d := WSDelta(ws, added)
+	d.Session.Seq, d.Floor = seq, floor
+	s.emit(core.EventWSMessage, d)
+}
+
+func (s *Service) emitStream(ss *flow.StreamSession, added *flow.StreamMessage, seq, floor uint64) {
+	d := StreamDelta(ss, added)
+	d.Session.Seq, d.Floor = seq, floor
+	s.emit(core.EventStreamMessage, d)
+}
+
+// SessionFloors 是三类会话存储当前的序号下限，见 sequence。
+type SessionFloors struct {
+	HTTP      uint64 `json:"http"`
+	WebSocket uint64 `json:"webSocket"`
+	Stream    uint64 `json:"stream"`
+}
+
+func (s *Service) SessionFloors() SessionFloors {
+	return SessionFloors{HTTP: s.sessions.floor(), WebSocket: s.ws.floor(), Stream: s.stream.floor()}
+}
+
+// emitFloors 广播不随会话推送送达的下限变化（调小容量、清空），没有新流量时界面也能及时删掉。
+func (s *Service) emitFloors() {
+	s.emit(core.EventSessionFloors, s.SessionFloors())
+}
+
 // ---- 录制 ----
 
 // IsRecording 返回当前是否在录制(抓包写入存储)。
@@ -170,8 +209,8 @@ func (s *Service) RecordFlowStarted(f *flow.Flow) {
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
 	p.snapshot.setProcess(f.Process())
-	s.sessions.putWithPending(f, &p)
-	s.emit(core.EventFlowStarted, p.snapshot)
+	_, floor := s.sessions.putWithPending(f, &p)
+	s.emitHTTP(core.EventFlowStarted, p.snapshot, floor)
 }
 
 // RecordFlowCompleted 在拿到响应/完成时更新会话、累加统计并广播。
@@ -187,10 +226,11 @@ func (s *Service) RecordFlowCompleted(f *flow.Flow) {
 	dto := SessionDTO(f)
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
-	s.sessions.put(f)
+	var floor uint64
+	dto.Seq, floor = s.sessions.put(f)
 	s.stats.record(f)
 	dto.setProcess(f.Process())
-	s.emit(core.EventFlowCompleted, dto)
+	s.emitHTTP(core.EventFlowCompleted, dto, floor)
 }
 
 // RecordFlowResponseHeaders 发布流式响应头快照，供持续接收期间展示。
@@ -200,8 +240,8 @@ func (s *Service) RecordFlowResponseHeaders(f *flow.Flow) {
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
 	p.snapshot.setProcess(f.Process())
-	if s.sessions.updatePending(p) {
-		s.emit(core.EventFlowUpdated, p.snapshot)
+	if floor, ok := s.sessions.updatePending(&p); ok {
+		s.emitHTTP(core.EventFlowUpdated, p.snapshot, floor)
 	}
 }
 
@@ -209,11 +249,13 @@ func (s *Service) RecordFlowResponseHeaders(f *flow.Flow) {
 func (s *Service) RecordFlowUpdated(f *flow.Flow) {
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
-	_, p, pending, exists := s.sessions.stableView(f.ID)
+	it, exists := s.sessions.view(f.ID)
 	if !exists {
 		return
 	}
-	s.emit(core.EventFlowUpdated, summaryOf(f, p.snapshot, pending))
+	dto := summaryOf(f, it.p.snapshot, it.pending)
+	dto.Seq = it.seq
+	s.emitHTTP(core.EventFlowUpdated, dto, s.sessions.floor())
 }
 
 // summaryOf 是会话的摘要。进行中的会话仍由转发 goroutine 改写，只能取它发布的快照，
@@ -233,7 +275,9 @@ func (s *Service) Sessions(page, pageSize int) ([]HTTPSessionDTO, int) {
 	views, total := s.sessions.listStable(page, pageSize)
 	out := make([]HTTPSessionDTO, 0, len(views))
 	for _, v := range views {
-		out = append(out, summaryOf(v.f, v.snapshot, v.pending))
+		dto := summaryOf(v.f, v.p.snapshot, v.pending)
+		dto.Seq = v.seq
+		out = append(out, dto)
 	}
 	return out, total
 }
@@ -269,18 +313,20 @@ func (s *Service) SessionMetadata(id string) (HTTPSessionMetadata, bool) {
 // SessionWithBodyPreviews 返回会话 DTO，并按调用方需要决定是否构造请求/响应 Body 预览。
 // 进行中的会话返回发布的快照，请求正文取自发布的请求副本，没有响应正文。
 func (s *Service) SessionWithBodyPreviews(id string, includeRequestBody, includeResponseBody bool) (HTTPSessionDTO, bool) {
-	f, p, pending, ok := s.sessions.stableView(id)
+	it, ok := s.sessions.view(id)
 	if !ok {
 		return HTTPSessionDTO{}, false
 	}
-	if !pending {
-		return sessionDTO(f, includeRequestBody, includeResponseBody), true
+	if !it.pending {
+		dto := sessionDTO(it.f, includeRequestBody, includeResponseBody)
+		dto.Seq = it.seq
+		return dto, true
 	}
-	dto := p.snapshot
-	if includeRequestBody && p.request != nil {
-		dto.Request.Body = flow.BodyPreview(p.request.Body, bodyPreviewLimit)
+	dto := it.p.snapshot
+	if includeRequestBody && it.p.request != nil {
+		dto.Request.Body = flow.BodyPreview(it.p.request.Body, bodyPreviewLimit)
 	}
-	dto.setProcess(f.Process())
+	dto.setProcess(it.f.Process())
 	return dto, true
 }
 
@@ -450,6 +496,7 @@ func (s *Service) ClearSessions() {
 	s.ws.clear()
 	s.stream.clear()
 	s.agentTexts.drop(nil)
+	s.emitFloors()
 }
 
 // ---- WebSocket 会话 ----
@@ -460,27 +507,31 @@ func (s *Service) RecordWSSession(ws *flow.WSSession, added *flow.WSMessage) {
 	if !s.recording.Load() {
 		return
 	}
-	s.ws.put(ws)
-	s.emit(core.EventWSMessage, WSDelta(ws, added))
+	seq, floor := s.ws.put(ws)
+	s.emitWS(ws, added, seq, floor)
 }
 
 // WSSessions 返回分页 WebSocket 会话。
 func (s *Service) WSSessions(page, pageSize int) ([]WSSessionDTOType, int) {
 	list, total := s.ws.list(page, pageSize)
 	out := make([]WSSessionDTOType, 0, len(list))
-	for _, ws := range list {
-		out = append(out, WSSessionDTO(ws))
+	for _, e := range list {
+		dto := WSSessionDTO(e.v)
+		dto.Seq = e.seq
+		out = append(out, dto)
 	}
 	return out, total
 }
 
 // WSSession 返回单个 WebSocket 会话。
 func (s *Service) WSSession(id string) (WSSessionDTOType, bool) {
-	ws, ok := s.ws.get(id)
+	e, ok := s.ws.entry(id)
 	if !ok {
 		return WSSessionDTOType{}, false
 	}
-	return WSSessionDTO(ws), true
+	dto := WSSessionDTO(e.v)
+	dto.Seq = e.seq
+	return dto, true
 }
 
 // ---- 流式会话(SSE / gRPC / 分块流) ----
@@ -490,27 +541,31 @@ func (s *Service) RecordStreamSession(ss *flow.StreamSession, added *flow.Stream
 	if !s.recording.Load() {
 		return
 	}
-	s.stream.put(ss)
-	s.emit(core.EventStreamMessage, StreamDelta(ss, added))
+	seq, floor := s.stream.put(ss)
+	s.emitStream(ss, added, seq, floor)
 }
 
 // StreamSessions 返回分页流会话。
 func (s *Service) StreamSessions(page, pageSize int) ([]StreamSessionDTOType, int) {
 	list, total := s.stream.list(page, pageSize)
 	out := make([]StreamSessionDTOType, 0, len(list))
-	for _, ss := range list {
-		out = append(out, StreamSessionDTO(ss))
+	for _, e := range list {
+		dto := StreamSessionDTO(e.v)
+		dto.Seq = e.seq
+		out = append(out, dto)
 	}
 	return out, total
 }
 
 // StreamSession 返回单个流会话。
 func (s *Service) StreamSession(id string) (StreamSessionDTOType, bool) {
-	ss, ok := s.stream.get(id)
+	e, ok := s.stream.entry(id)
 	if !ok {
 		return StreamSessionDTOType{}, false
 	}
-	return StreamSessionDTO(ss), true
+	dto := StreamSessionDTO(e.v)
+	dto.Seq = e.seq
+	return dto, true
 }
 
 // ---- 统计 ----
@@ -629,6 +684,7 @@ func (s *Service) updateConfigLocked(patch map[string]any) AppConfig {
 	}
 	if v, ok := patch["maxFlows"].(float64); ok && int(v) > 0 {
 		s.sessions.setCap(int(v))
+		s.emitFloors()
 	}
 	// 上游代理开关/地址即时生效:以合并后的最终配置下发(幂等,地址未变时引擎内部不会动连接池)。
 	if s.applyUpstream != nil {
@@ -747,38 +803,43 @@ func (s *Service) DeleteServerCert(id string) {
 
 // ImportFlowStarted 广播一条进行中的外部 flow(如重发)并存入会话。
 func (s *Service) ImportFlowStarted(f *flow.Flow) {
-	s.sessions.put(f)
-	s.emit(core.EventFlowStarted, SessionDTO(f))
+	s.emitImported(core.EventFlowStarted, f)
 }
 
 // ImportFlowCompleted 更新并广播一条完成的外部 flow,累加统计。
 func (s *Service) ImportFlowCompleted(f *flow.Flow) {
 	f.Biz = s.biz.Load().extract(f)
-	s.sessions.put(f)
 	s.stats.record(f)
-	s.emit(core.EventFlowCompleted, SessionDTO(f))
+	s.emitImported(core.EventFlowCompleted, f)
 }
 
 // ImportFlowUpdated 更新并广播一条仍在进行中的外部 flow(如构造器已收到 SSE 响应头、
 // 消息还在陆续到达)。与 ImportFlowCompleted 只差一处:不累加统计 —— 一条流在收尾时
 // 由 ImportFlowCompleted 计一次,中途每刷新一次都记会把一次请求算成很多次。
 func (s *Service) ImportFlowUpdated(f *flow.Flow) {
-	s.sessions.put(f)
-	s.emit(core.EventFlowUpdated, SessionDTO(f))
+	s.emitImported(core.EventFlowUpdated, f)
+}
+
+// emitImported 存入一条外部 flow 并广播其摘要。
+func (s *Service) emitImported(t core.EventType, f *flow.Flow) {
+	seq, floor := s.sessions.put(f)
+	dto := SessionDTO(f)
+	dto.Seq = seq
+	s.emitHTTP(t, dto, floor)
 }
 
 // ImportStreamSession 存储/更新一条由 UI 主动发起(构造器)的流会话并广播。
 // 与 RecordStreamSession 只差一处:不看录制开关 —— 否则暂停录制时用构造器发 SSE,
 // 只会留下一条没有任何消息的空壳会话。
 func (s *Service) ImportStreamSession(ss *flow.StreamSession, added *flow.StreamMessage) {
-	s.stream.put(ss)
-	s.emit(core.EventStreamMessage, StreamDelta(ss, added))
+	seq, floor := s.stream.put(ss)
+	s.emitStream(ss, added, seq, floor)
 }
 
 // ImportWSSession 存储/更新一条由构造器发起的 WebSocket 会话并广播,同样不看录制开关。
 func (s *Service) ImportWSSession(ws *flow.WSSession, added *flow.WSMessage) {
-	s.ws.put(ws)
-	s.emit(core.EventWSMessage, WSDelta(ws, added))
+	seq, floor := s.ws.put(ws)
+	s.emitWS(ws, added, seq, floor)
 }
 
 // ---- 状态 ----

@@ -45,6 +45,7 @@ function createSession(count: number, id = 'events'): StreamSession {
   const timestamp = '2026-09-26T08:00:00Z'
   return {
     id,
+    seq: 1,
     url: 'https://example.test/events',
     kind: 'sse',
     status: 'open',

@@ -24,9 +24,9 @@ func waitProxyResponseHeaders(t *testing.T, events <-chan core.Event) service.HT
 	for {
 		select {
 		case event := <-events:
-			dto, ok := event.Payload.(service.HTTPSessionDTO)
+			dto, ok := event.Payload.(service.HTTPSessionEvent)
 			if event.Type == core.EventFlowUpdated && ok && dto.Response != nil {
-				return dto
+				return dto.HTTPSessionDTO
 			}
 		case <-deadline:
 			t.Fatal("等待代理响应头快照超时")

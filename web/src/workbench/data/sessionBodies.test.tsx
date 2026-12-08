@@ -9,6 +9,7 @@ import { fetchSessionBodies, resetSessionBodies, useSessionBodies } from './sess
 function session(id: string, req: string, res?: string): HttpSession {
   return {
     id,
+    seq: 1,
     status: res === undefined ? 'pending' : 'completed',
     request: {
       id,

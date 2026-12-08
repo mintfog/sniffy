@@ -48,7 +48,7 @@ func TestProcessUpdateDuringResponse(t *testing.T) {
 	wg.Wait()
 	select {
 	case e := <-events:
-		dto := e.Payload.(HTTPSessionDTO)
+		dto := e.Payload.(HTTPSessionEvent)
 		if dto.Status != "pending" || dto.Response != nil || dto.ProcessID != 42 {
 			t.Fatalf("进程补全未使用已发布快照: %+v", dto)
 		}
@@ -74,7 +74,7 @@ func TestProcessUpdateDuringResponse(t *testing.T) {
 	for len(events) > 0 {
 		e := <-events
 		if e.Type == core.EventFlowUpdated {
-			final = e.Payload.(HTTPSessionDTO)
+			final = e.Payload.(HTTPSessionEvent).HTTPSessionDTO
 		}
 	}
 	if final.Status != "completed" || final.Response == nil || final.ProcessID != 42 {
@@ -103,7 +103,7 @@ func TestResponseHeadersSnapshotSurvivesProcessUpdate(t *testing.T) {
 	if len(events) != 1 || events[0].Type != core.EventFlowUpdated {
 		t.Fatalf("响应头事件 = %+v，期望一次 flow_updated", events)
 	}
-	initial := events[0].Payload.(HTTPSessionDTO)
+	initial := events[0].Payload.(HTTPSessionEvent)
 	f.Response.Proto = "HTTP/1.1"
 	f.Response.Header["Content-Type"][0] = "application/x-ndjson"
 	f.SetProcess(&flow.ProcessInfo{PID: 42, Name: "测试进程"})
@@ -112,7 +112,7 @@ func TestResponseHeadersSnapshotSurvivesProcessUpdate(t *testing.T) {
 	if len(events) != 1 || events[0].Type != core.EventFlowUpdated {
 		t.Fatalf("进程补全事件 = %+v，期望一次 flow_updated", events)
 	}
-	updated := events[0].Payload.(HTTPSessionDTO)
+	updated := events[0].Payload.(HTTPSessionEvent)
 	if updated.Status != "pending" || updated.ProcessID != 42 || updated.Response == nil {
 		t.Fatalf("进程补全快照 = %+v", updated)
 	}

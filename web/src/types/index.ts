@@ -66,6 +66,8 @@ export interface BizStatus {
 
 export interface HttpSession {
   id: string
+  /** 入库序号（后端按入库先后分配，清空后也不归零）；低于存储下限的会话已被淘汰。 */
+  seq: number
   request: HttpRequest
   response?: HttpResponse
   duration?: number
@@ -108,6 +110,8 @@ export interface WebSocketMessage {
 
 export interface WebSocketSession {
   id: string
+  /** 同 HttpSession.seq。 */
+  seq: number
   url: string
   /** 后端取值：open（连接中）| closed（已关闭） */
   status: 'open' | 'closed'
@@ -154,6 +158,8 @@ export interface StreamMessage {
 
 export interface StreamSession {
   id: string
+  /** 同 HttpSession.seq。 */
+  seq: number
   url: string
   kind: StreamKind
   method?: string
@@ -183,11 +189,13 @@ export interface StreamSession {
  * - `retained` 是后端裁剪后保留的条数，本地时间线据此裁到同样长度。
  * - `session.messageCount` 兼作序号：它按真实收到的条数递增、不受裁剪影响。事件总线
  *   对慢订阅者是直接丢弃的，跳号即意味着漏帧，须整条重拉（见 mergeDelta 的 gap）。
+ * - `floor` 是推送时这类会话存储的序号下限，见 SessionFloors。
  */
 export interface SessionDelta<S, M> {
   session: S
   message?: M
   retained: number
+  floor: number
 }
 
 export type WsDelta = SessionDelta<WebSocketSession, WebSocketMessage>

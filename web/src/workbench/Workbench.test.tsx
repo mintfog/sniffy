@@ -5,6 +5,7 @@ import { bridgeName, deferred, resetWails, wails } from '@/test/wails'
 import { useAppStore } from '@/store'
 import Workbench from './Workbench'
 import { backfillImported } from './data/useBackendSync'
+import { flushSessions } from './data/sessionBatch'
 import { usePrefs } from './prefs'
 import { useTun } from './lib/tun'
 import type { HttpSession, WebSocketMessage, WebSocketSession } from '@/types'
@@ -51,6 +52,7 @@ function httpSession(
 ): HttpSession {
   return {
     id,
+    seq: 1,
     status,
     request: {
       id,
@@ -79,6 +81,7 @@ function wsSession(
 ): WebSocketSession {
   return {
     id,
+    seq: 1,
     url: `wss://example.com/${id}`,
     status: 'open',
     startTime: '2026-10-08T10:00:00Z',
@@ -228,10 +231,11 @@ test('回填不覆盖已经通过事件到达的会话', async () => {
   await waitFor(() =>
     expect(wails.call).toHaveBeenCalledWith(bridgeName('GetSession'), 'a')
   )
-  emitTraffic('flow_completed', httpSession('a', 'completed'))
+  emitTraffic('flow_completed', { ...httpSession('a', 'completed'), floor: 1 })
   await act(async () => {
     pending.resolve(httpSession('a'))
   })
+  act(() => flushSessions())
   const sessions = useAppStore.getState().sessions
   expect(sessions).toHaveLength(1)
   expect(sessions[0].status).toBe('completed')
@@ -253,7 +257,7 @@ test('导入的 WS 元数据已到达时，回填补齐消息列表', async () =
   wails.handlers.set('ImportSessions', () => {
     wails.listeners.get('ws_message')?.forEach(listener =>
       listener({
-        data: { session: { ...full, messages: [] }, retained: 1 },
+        data: { session: { ...full, messages: [] }, retained: 1, floor: 1 },
       })
     )
     return { imported: 1, ids: ['ws-new'] }
@@ -297,10 +301,12 @@ test('WS 回填保留查询期间收到的更新消息', async () => {
     session: { ...full, messageCount: 2, messages: [] },
     message: latest,
     retained: 2,
+    floor: 1,
   })
   await act(async () => {
     pending.resolve(full)
   })
+  act(() => flushSessions())
   expect(
     useAppStore.getState().webSocketSessions[0].messages.map(m => m.id)
   ).toEqual(['first', 'latest'])

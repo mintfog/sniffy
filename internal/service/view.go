@@ -63,7 +63,9 @@ type HTTPResponseDTO struct {
 
 // HTTPSessionDTO 对应前端 HttpSession。
 type HTTPSessionDTO struct {
-	ID       string           `json:"id"`
+	ID string `json:"id"`
+	// Seq 是会话的入库序号（见 sequence），只有从会话存储读出的会话才有。
+	Seq      uint64           `json:"seq,omitempty"`
 	Request  HTTPRequestDTO   `json:"request"`
 	Response *HTTPResponseDTO `json:"response,omitempty"`
 	Duration int64            `json:"duration,omitempty"`
@@ -362,7 +364,9 @@ func wsMessageDTO(sessionID string, m flow.WSMessage) WSMessageDTO {
 
 // WSSessionDTOType 对应前端 WebSocketSession。
 type WSSessionDTOType struct {
-	ID           string         `json:"id"`
+	ID string `json:"id"`
+	// Seq 同 HTTPSessionDTO.Seq。
+	Seq          uint64         `json:"seq,omitempty"`
 	URL          string         `json:"url"`
 	Status       string         `json:"status"`
 	StartTime    string         `json:"startTime"`
@@ -429,7 +433,9 @@ func streamMessageDTO(sessionID string, m flow.StreamMessage) StreamMessageDTO {
 
 // StreamSessionDTOType 对应前端 StreamSession。
 type StreamSessionDTOType struct {
-	ID           string             `json:"id"`
+	ID string `json:"id"`
+	// Seq 同 HTTPSessionDTO.Seq。
+	Seq          uint64             `json:"seq,omitempty"`
 	URL          string             `json:"url"`
 	Kind         string             `json:"kind"` // sse|grpc|chunk
 	Method       string             `json:"method,omitempty"`
@@ -547,6 +553,8 @@ type WSDeltaDTO struct {
 	Message *WSMessageDTO    `json:"message,omitempty"` // 本次新增的那条;为空表示只更新了元数据
 	// Retained 是后端裁剪后当前保留的条数，前端据此同步本地时间线。
 	Retained int `json:"retained"`
+	// Floor 是推送时 WebSocket 会话存储的序号下限，见 sequence。
+	Floor uint64 `json:"floor"`
 }
 
 // StreamDeltaDTO 是流式会话的实时推送载荷,语义同 WSDeltaDTO。
@@ -554,6 +562,7 @@ type StreamDeltaDTO struct {
 	Session  StreamSessionDTOType `json:"session"`
 	Message  *StreamMessageDTO    `json:"message,omitempty"`
 	Retained int                  `json:"retained"`
+	Floor    uint64               `json:"floor"`
 }
 
 // WSDelta 组装一条 WebSocket 增量推送。added 为 nil 表示本次只有元数据变化。

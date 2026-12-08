@@ -46,6 +46,7 @@ const { buildCurl, headersToText } = await import('./clipboard.ts')
 test('Raw 视图分别使用客户端请求版本和上游响应版本', () => {
   const session: HttpSession = {
     id: 'versions',
+    seq: 1,
     status: 'completed',
     request: {
       id: 'versions',

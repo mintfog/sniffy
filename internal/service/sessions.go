@@ -7,6 +7,7 @@ package service
 
 import (
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/mintfog/sniffy/internal/flow"
@@ -35,10 +36,75 @@ func pageBounds(total, page, pageSize int) (start, end int) {
 	return start, end
 }
 
+// sequence 记录会话的入库顺序与入库序号。容量淘汰只发生在最旧的一端，所以存储里每条会话的
+// 序号都不小于 floor，且 floor 只增不减；界面记住见过的最大下限、丢掉序号更小的会话，就与存储
+// 一致，不依赖每次淘汰的通知按时按序送达。用户删除的会话可能在中间，由界面自己移除。
+type sequence struct {
+	order []string
+	seqs  map[string]uint64
+	// last 是最近分配的序号。清空后不归零，下限因此只增不减。
+	last uint64
+}
+
+func (q *sequence) add(id string) uint64 {
+	if q.seqs == nil {
+		q.seqs = make(map[string]uint64)
+	}
+	q.last++
+	q.order = append(q.order, id)
+	q.seqs[id] = q.last
+	return q.last
+}
+
+func (q *sequence) len() int { return len(q.order) }
+
+// popOldest 摘掉最旧的一条并返回其 ID，调用方保证非空。
+func (q *sequence) popOldest() string {
+	id := q.order[0]
+	q.order = q.order[1:]
+	delete(q.seqs, id)
+	return id
+}
+
+func (q *sequence) remove(id string) {
+	if _, ok := q.seqs[id]; !ok {
+		return
+	}
+	delete(q.seqs, id)
+	if i := slices.Index(q.order, id); i >= 0 {
+		q.order = slices.Delete(q.order, i, i+1)
+	}
+}
+
+func (q *sequence) reset() {
+	q.order = nil
+	q.seqs = nil
+}
+
+func (q *sequence) of(id string) uint64 { return q.seqs[id] }
+
+// floor 是存储里最旧那条的序号；存储为空时是下一个待分配的序号。
+func (q *sequence) floor() uint64 {
+	if len(q.order) == 0 {
+		return q.last + 1
+	}
+	return q.seqs[q.order[0]]
+}
+
+// newestFirst 返回 order 在 [start, end)（按最新优先计数）区间内的 ID。
+func (q *sequence) newestFirst(start, end int) []string {
+	total := len(q.order)
+	out := make([]string, 0, end-start)
+	for i := total - 1 - start; i >= total-end; i-- {
+		out = append(out, q.order[i])
+	}
+	return out
+}
+
 // sessionStore 按 flow.ID 键控存储 HTTP 会话(即 Flow),带容量上限的有序环。
 type sessionStore struct {
 	mu    sync.RWMutex
-	order []string
+	seq   sequence
 	items map[string]*flow.Flow
 	cap   int
 	// pending 保存转发 goroutine 为进行中的会话发布的状态；与会话共用生命周期。
@@ -79,8 +145,9 @@ func evictAll(fn func(f *flow.Flow), flows []*flow.Flow) {
 	}
 }
 
-func (s *sessionStore) put(f *flow.Flow) {
-	s.putWithPending(f, nil)
+// put 存入或覆盖一条会话，返回它的序号与存入后存储的下限（见 sequence）。
+func (s *sessionStore) put(f *flow.Flow) (seq, floor uint64) {
+	return s.putWithPending(f, nil)
 }
 
 // pendingState 是转发 goroutine 为进行中的会话发布的只读状态。
@@ -107,23 +174,27 @@ func publishedRequest(r *flow.Request) *flow.Request {
 	return &cp
 }
 
-func (s *sessionStore) putWithPending(f *flow.Flow, p *pendingState) {
+// putWithPending 同 put；p 非空时把会话序号写进 p.snapshot 后一并保存。
+func (s *sessionStore) putWithPending(f *flow.Flow, p *pendingState) (seq, floor uint64) {
 	s.mu.Lock()
 	var evicted []*flow.Flow
-	if _, exists := s.items[f.ID]; !exists {
-		s.order = append(s.order, f.ID)
-		// 超出容量时淘汰最旧的。
+	seq = s.seq.of(f.ID)
+	if seq == 0 {
+		seq = s.seq.add(f.ID)
 		evicted = s.trimLocked()
 	}
 	s.items[f.ID] = f
 	if p != nil {
+		p.snapshot.Seq = seq
 		s.pending[f.ID] = *p
 	} else {
 		delete(s.pending, f.ID)
 	}
+	floor = s.seq.floor()
 	onEvict := s.onEvict
 	s.mu.Unlock()
 	evictAll(onEvict, evicted)
+	return seq, floor
 }
 
 // setCap 调整容量上限并按需淘汰最旧记录(0 或负数忽略)。
@@ -145,29 +216,37 @@ func (s *sessionStore) capacity() int {
 	return s.cap
 }
 
+func (s *sessionStore) floor() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.seq.floor()
+}
+
 // trimLocked 把超出容量的最旧记录摘出来,返回被淘汰的 Flow(供锁外回收其落盘副本)。
 func (s *sessionStore) trimLocked() []*flow.Flow {
 	var evicted []*flow.Flow
-	for len(s.order) > s.cap {
-		oldest := s.order[0]
-		s.order = s.order[1:]
-		if f, ok := s.items[oldest]; ok {
+	for s.seq.len() > s.cap {
+		id := s.seq.popOldest()
+		if f, ok := s.items[id]; ok {
 			evicted = append(evicted, f)
 		}
-		delete(s.items, oldest)
-		delete(s.pending, oldest)
+		delete(s.items, id)
+		delete(s.pending, id)
 	}
 	return evicted
 }
 
-func (s *sessionStore) updatePending(p pendingState) bool {
+// updatePending 替换进行中会话发布的状态，把会话序号写进 p.snapshot；会话已不在进行中时返回 false。
+func (s *sessionStore) updatePending(p *pendingState) (floor uint64, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, pending := s.pending[p.snapshot.ID]; !pending {
-		return false
+	id := p.snapshot.ID
+	if _, pending := s.pending[id]; !pending {
+		return 0, false
 	}
-	s.pending[p.snapshot.ID] = p
-	return true
+	p.snapshot.Seq = s.seq.of(id)
+	s.pending[id] = *p
+	return s.seq.floor(), true
 }
 
 func (s *sessionStore) get(id string) (*flow.Flow, bool) {
@@ -177,18 +256,36 @@ func (s *sessionStore) get(id string) (*flow.Flow, bool) {
 	return f, ok
 }
 
-// stableView 在同一次加锁内取会话及其状态：已完成的会话经 put 在锁内交接，此后可直接读 f；
-// 进行中的会话（pending 为真）仍由转发 goroutine 改写，只能读 p 与 f 的并发安全访问器，以及
-// 创建后不再改写的字段（ID、Protocol、ConnID、Timing.RequestAt）。p 只在进行中有效。
-func (s *sessionStore) stableView(id string) (f *flow.Flow, p pendingState, pending, ok bool) {
+// stableItem 是会话及其状态：已完成的会话经 put 在锁内交接，此后可直接读 f；进行中的会话
+// （pending 为真）仍由转发 goroutine 改写，只能读 p 与 f 的并发安全访问器，以及创建后不再
+// 改写的字段（ID、Protocol、ConnID、Timing.RequestAt）。p 只在进行中有效。
+type stableItem struct {
+	f       *flow.Flow
+	p       pendingState
+	pending bool
+	seq     uint64
+}
+
+func (s *sessionStore) itemLocked(id string) (stableItem, bool) {
+	f, ok := s.items[id]
+	if !ok {
+		return stableItem{}, false
+	}
+	p, pending := s.pending[id]
+	return stableItem{f: f, p: p, pending: pending, seq: s.seq.of(id)}, true
+}
+
+// view 在同一次加锁内取会话及其状态，约定见 stableItem。
+func (s *sessionStore) view(id string) (stableItem, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	f, ok = s.items[id]
-	if !ok {
-		return nil, pendingState{}, false, false
-	}
-	p, pending = s.pending[id]
-	return f, p, pending, true
+	return s.itemLocked(id)
+}
+
+// stableView 是只要会话与状态、不要序号的 view。
+func (s *sessionStore) stableView(id string) (f *flow.Flow, p pendingState, pending, ok bool) {
+	it, ok := s.view(id)
+	return it.f, it.p, it.pending, ok
 }
 
 // readableRequest 是 stableView 结果里可读的请求：进行中的会话取发布的副本，否则即 f.Request。
@@ -199,25 +296,16 @@ func readableRequest(f *flow.Flow, p pendingState, pending bool) *flow.Request {
 	return f.Request
 }
 
-// stableItem 是 stableView 在列表里的一项。
-type stableItem struct {
-	f        *flow.Flow
-	snapshot HTTPSessionDTO
-	pending  bool
-}
-
-// listStable 与 list 的顺序和分页相同，每条附带 stableView 的状态。
+// listStable 与 list 的顺序和分页相同，每条附带 view 的状态。
 func (s *sessionStore) listStable(page, pageSize int) ([]stableItem, int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	total := len(s.order)
+	total := s.seq.len()
 	start, end := pageBounds(total, page, pageSize)
 	out := make([]stableItem, 0, end-start)
-	for i := total - 1 - start; i >= total-end; i-- {
-		id := s.order[i]
-		if f, ok := s.items[id]; ok {
-			p, pending := s.pending[id]
-			out = append(out, stableItem{f: f, snapshot: p.snapshot, pending: pending})
+	for _, id := range s.seq.newestFirst(start, end) {
+		if it, ok := s.itemLocked(id); ok {
+			out = append(out, it)
 		}
 	}
 	return out, total
@@ -228,27 +316,18 @@ func (s *sessionStore) listStable(page, pageSize int) ([]stableItem, int) {
 func (s *sessionStore) ids() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return newestFirst(s.order)
-}
-
-func newestFirst(order []string) []string {
-	out := make([]string, 0, len(order))
-	for i := len(order) - 1; i >= 0; i-- {
-		out = append(out, order[i])
-	}
-	return out
+	return s.seq.newestFirst(0, s.seq.len())
 }
 
 // list 返回最新优先的分页结果与总数。
 func (s *sessionStore) list(page, pageSize int) ([]*flow.Flow, int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	total := len(s.order)
+	total := s.seq.len()
 	start, end := pageBounds(total, page, pageSize)
 	out := make([]*flow.Flow, 0, end-start)
-	// order 按入库顺序追加,倒序遍历即"最新在前";只遍历本页区间,不整表倒排。
-	for i := total - 1 - start; i >= total-end; i-- {
-		if f, ok := s.items[s.order[i]]; ok {
+	for _, id := range s.seq.newestFirst(start, end) {
+		if f, ok := s.items[id]; ok {
 			out = append(out, f)
 		}
 	}
@@ -261,12 +340,7 @@ func (s *sessionStore) delete(id string) {
 	if ok {
 		delete(s.items, id)
 		delete(s.pending, id)
-		for i, oid := range s.order {
-			if oid == id {
-				s.order = append(s.order[:i], s.order[i+1:]...)
-				break
-			}
-		}
+		s.seq.remove(id)
 	}
 	onEvict := s.onEvict
 	s.mu.Unlock()
@@ -283,136 +357,107 @@ func (s *sessionStore) clear() {
 	}
 	s.items = make(map[string]*flow.Flow)
 	s.pending = make(map[string]pendingState)
-	s.order = nil
+	s.seq.reset()
 	onEvict := s.onEvict
 	s.mu.Unlock()
 	evictAll(onEvict, evicted)
 }
 
-// wsStore 存储 WebSocket 会话。
-type wsStore struct {
+// ring 是 WebSocket 与流式会话的存储：按入库顺序保存，超出容量淘汰最旧的；同 ID 复写
+// （消息追加）只覆盖内容，不改变位置与序号。
+type ring[T any] struct {
 	mu    sync.RWMutex
-	order []string
-	items map[string]*flow.WSSession
+	seq   sequence
+	items map[string]T
 	cap   int
+	idOf  func(T) string
+}
+
+// stored 是存储里的一条会话及其序号。
+type stored[T any] struct {
+	v   T
+	seq uint64
+}
+
+type (
+	wsStore     = ring[*flow.WSSession]
+	streamStore = ring[*flow.StreamSession]
+)
+
+func newRing[T any](capacity int, idOf func(T) string) *ring[T] {
+	if capacity <= 0 {
+		capacity = 2000
+	}
+	return &ring[T]{items: make(map[string]T), cap: capacity, idOf: idOf}
 }
 
 func newWSStore(capacity int) *wsStore {
-	if capacity <= 0 {
-		capacity = 2000
-	}
-	return &wsStore{items: make(map[string]*flow.WSSession), cap: capacity}
-}
-
-func (s *wsStore) put(ws *flow.WSSession) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.items[ws.ID]; !exists {
-		s.order = append(s.order, ws.ID)
-		for len(s.order) > s.cap {
-			oldest := s.order[0]
-			s.order = s.order[1:]
-			delete(s.items, oldest)
-		}
-	}
-	s.items[ws.ID] = ws
-}
-
-func (s *wsStore) get(id string) (*flow.WSSession, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	ws, ok := s.items[id]
-	return ws, ok
-}
-
-// ids 返回最新优先的 ID 快照。
-func (s *wsStore) ids() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return newestFirst(s.order)
-}
-
-func (s *wsStore) list(page, pageSize int) ([]*flow.WSSession, int) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	total := len(s.order)
-	start, end := pageBounds(total, page, pageSize)
-	out := make([]*flow.WSSession, 0, end-start)
-	for i := total - 1 - start; i >= total-end; i-- {
-		if ws, ok := s.items[s.order[i]]; ok {
-			out = append(out, ws)
-		}
-	}
-	return out, total
-}
-
-func (s *wsStore) clear() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.items = make(map[string]*flow.WSSession)
-	s.order = nil
-}
-
-// streamStore 存储流式会话(SSE / gRPC / 分块流),结构同 wsStore。
-type streamStore struct {
-	mu    sync.RWMutex
-	order []string
-	items map[string]*flow.StreamSession
-	cap   int
+	return newRing(capacity, func(ws *flow.WSSession) string { return ws.ID })
 }
 
 func newStreamStore(capacity int) *streamStore {
-	if capacity <= 0 {
-		capacity = 2000
-	}
-	return &streamStore{items: make(map[string]*flow.StreamSession), cap: capacity}
+	return newRing(capacity, func(ss *flow.StreamSession) string { return ss.ID })
 }
 
-func (s *streamStore) put(ss *flow.StreamSession) {
+// put 存入或覆盖一条会话，返回它的序号与存入后存储的下限（见 sequence）。
+func (s *ring[T]) put(v T) (seq, floor uint64) {
+	id := s.idOf(v)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.items[ss.ID]; !exists {
-		s.order = append(s.order, ss.ID)
-		for len(s.order) > s.cap {
-			oldest := s.order[0]
-			s.order = s.order[1:]
-			delete(s.items, oldest)
+	seq = s.seq.of(id)
+	if seq == 0 {
+		seq = s.seq.add(id)
+		for s.seq.len() > s.cap {
+			delete(s.items, s.seq.popOldest())
 		}
 	}
-	s.items[ss.ID] = ss
+	s.items[id] = v
+	return seq, s.seq.floor()
 }
 
-func (s *streamStore) get(id string) (*flow.StreamSession, bool) {
+func (s *ring[T]) get(id string) (T, bool) {
+	e, ok := s.entry(id)
+	return e.v, ok
+}
+
+func (s *ring[T]) entry(id string) (stored[T], bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ss, ok := s.items[id]
-	return ss, ok
+	v, ok := s.items[id]
+	return stored[T]{v: v, seq: s.seq.of(id)}, ok
 }
 
 // ids 返回最新优先的 ID 快照。
-func (s *streamStore) ids() []string {
+func (s *ring[T]) ids() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return newestFirst(s.order)
+	return s.seq.newestFirst(0, s.seq.len())
 }
 
-func (s *streamStore) list(page, pageSize int) ([]*flow.StreamSession, int) {
+// list 返回最新优先的分页结果与总数。
+func (s *ring[T]) list(page, pageSize int) ([]stored[T], int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	total := len(s.order)
+	total := s.seq.len()
 	start, end := pageBounds(total, page, pageSize)
-	out := make([]*flow.StreamSession, 0, end-start)
-	for i := total - 1 - start; i >= total-end; i-- {
-		if ss, ok := s.items[s.order[i]]; ok {
-			out = append(out, ss)
+	out := make([]stored[T], 0, end-start)
+	for _, id := range s.seq.newestFirst(start, end) {
+		if v, ok := s.items[id]; ok {
+			out = append(out, stored[T]{v: v, seq: s.seq.of(id)})
 		}
 	}
 	return out, total
 }
 
-func (s *streamStore) clear() {
+func (s *ring[T]) floor() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.seq.floor()
+}
+
+func (s *ring[T]) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.items = make(map[string]*flow.StreamSession)
-	s.order = nil
+	s.items = make(map[string]T)
+	s.seq.reset()
 }

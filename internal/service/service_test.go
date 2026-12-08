@@ -154,7 +154,7 @@ func TestFlowLifecycleEmitsEvents(t *testing.T) {
 	if len(events) != 1 || events[0].Type != core.EventFlowStarted {
 		t.Fatalf("开始事件 = %+v", events)
 	}
-	if started := events[0].Payload.(HTTPSessionDTO); started.Request.Body != "" || started.Request.Size != 3 {
+	if started := events[0].Payload.(HTTPSessionEvent); started.Request.Body != "" || started.Request.Size != 3 {
 		t.Fatalf("flow_started 应只带正文大小: %+v", started.Request)
 	}
 	if detail, _ := svc.Session("flow-evt"); detail.Request.Body != "req" {
@@ -168,7 +168,7 @@ func TestFlowLifecycleEmitsEvents(t *testing.T) {
 	if len(events) != 1 || events[0].Type != core.EventFlowCompleted {
 		t.Fatalf("完成应只广播一次 flow_completed,实际 %+v", events)
 	}
-	session, ok := events[0].Payload.(HTTPSessionDTO)
+	session, ok := events[0].Payload.(HTTPSessionEvent)
 	if !ok || session.ID != "flow-evt" || session.Response == nil || session.Response.ResponseTime != 12 {
 		t.Fatalf("flow_completed 载荷应为会话摘要: %#v", events[0].Payload)
 	}
@@ -198,7 +198,7 @@ func TestRecordFlowCompletedWithoutResponse(t *testing.T) {
 	if len(events) != 1 || events[0].Type != core.EventFlowCompleted {
 		t.Fatalf("无响应时应只广播一次 flow_completed,实际 %+v", events)
 	}
-	if session := events[0].Payload.(HTTPSessionDTO); session.Response != nil || session.Status != "error" {
+	if session := events[0].Payload.(HTTPSessionEvent); session.Response != nil || session.Status != "error" {
 		t.Fatalf("无响应的会话摘要 = %+v", session)
 	}
 }

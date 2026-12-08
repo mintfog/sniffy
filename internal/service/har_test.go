@@ -432,7 +432,7 @@ func TestArchiveWebSocketMessages(t *testing.T) {
 	if err != nil || result.WebSocket != 1 {
 		t.Fatalf("WS 导入: %+v, %v", result, err)
 	}
-	list, total := target.ws.list(1, 10)
+	list, total := values(target.ws.list(1, 10))
 	if total != 1 || list[0].Status != "closed" || len(list[0].Messages) != 2 || list[0].ID == ws.ID {
 		t.Fatalf("WS 会话错误: %+v", list)
 	}
@@ -485,7 +485,7 @@ func TestImportArchiveWebSocketRetention(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			sockets, total := svc.ws.list(1, 10)
+			sockets, total := values(svc.ws.list(1, 10))
 			if total != 2 || sockets[0].ID == sockets[1].ID {
 				t.Fatalf("重复导入应生成两条独立会话：总数=%d", total)
 			}

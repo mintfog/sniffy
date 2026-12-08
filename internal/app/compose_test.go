@@ -386,7 +386,7 @@ func waitFlowCompleted(t *testing.T, ch <-chan core.Event, id string) {
 			if ev.Type != core.EventFlowCompleted {
 				continue
 			}
-			if dto, ok := ev.Payload.(service.HTTPSessionDTO); ok && dto.ID == id {
+			if dto, ok := ev.Payload.(service.HTTPSessionEvent); ok && dto.ID == id {
 				return
 			}
 		case <-deadline:

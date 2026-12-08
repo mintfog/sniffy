@@ -20,6 +20,7 @@ const id = 'compose-events'
 const timestamp = '2026-09-23T08:00:00Z'
 const http: HttpSession = {
   id,
+  seq: 1,
   status: 'pending',
   request: {
     id,
@@ -46,6 +47,7 @@ const http: HttpSession = {
 }
 const stream: StreamSession = {
   id,
+  seq: 1,
   url: http.request.url,
   kind: 'sse',
   status: 'open',

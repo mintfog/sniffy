@@ -172,12 +172,18 @@ func (b *Bridge) forwardEvents(ch <-chan core.Event) {
 type SessionPage struct {
 	Data  []service.HTTPSessionDTO `json:"data"`
 	Total int                      `json:"total"`
+	// Floor 是取完本页之后存储的序号下限（见 service.SessionFloors）。在取页之后读：
+	// 取页期间被淘汰的会话序号都低于它，界面据此滤掉。
+	Floor uint64 `json:"floor"`
 }
 
 func (b *Bridge) GetSessions(page, pageSize int) SessionPage {
 	list, total := b.app.Service.Sessions(page, pageSize)
-	return SessionPage{Data: list, Total: total}
+	return SessionPage{Data: list, Total: total, Floor: b.app.Service.SessionFloors().HTTP}
 }
+
+// GetSessionCounts 返回各类会话的条数与容量;启动回填按容量取全量。
+func (b *Bridge) GetSessionCounts() service.SessionCounts { return b.app.Service.SessionCounts() }
 
 func (b *Bridge) GetSession(id string) *service.HTTPSessionDTO {
 	s, ok := b.app.Service.Session(id)
@@ -219,12 +225,13 @@ func (b *Bridge) ClearSessions()          { b.app.Service.ClearSessions() }
 type WSSessionPage struct {
 	Data  []service.WSSessionDTOType `json:"data"`
 	Total int                        `json:"total"`
+	Floor uint64                     `json:"floor"` // 同 SessionPage.Floor
 }
 
 // GetWSSessions 回填已捕获的 WebSocket 会话(实时帧仍经 ws_message 事件推送)。
 func (b *Bridge) GetWSSessions(page, pageSize int) WSSessionPage {
 	list, total := b.app.Service.WSSessions(page, pageSize)
-	return WSSessionPage{Data: list, Total: total}
+	return WSSessionPage{Data: list, Total: total, Floor: b.app.Service.SessionFloors().WebSocket}
 }
 
 // GetWSSession 返回单个 WebSocket 会话(含全部消息)。
@@ -240,12 +247,13 @@ func (b *Bridge) GetWSSession(id string) *service.WSSessionDTOType {
 type StreamSessionPage struct {
 	Data  []service.StreamSessionDTOType `json:"data"`
 	Total int                            `json:"total"`
+	Floor uint64                         `json:"floor"` // 同 SessionPage.Floor
 }
 
 // GetStreamSessions 回填已捕获的流式会话(SSE / gRPC / 分块流;实时消息经 stream_message 事件推送)。
 func (b *Bridge) GetStreamSessions(page, pageSize int) StreamSessionPage {
 	list, total := b.app.Service.StreamSessions(page, pageSize)
-	return StreamSessionPage{Data: list, Total: total}
+	return StreamSessionPage{Data: list, Total: total, Floor: b.app.Service.SessionFloors().Stream}
 }
 
 // GetStreamSession 返回单个流式会话(含全部消息)。

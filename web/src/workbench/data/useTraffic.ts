@@ -1,8 +1,8 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useAppStore, usePausedFlows, useSessions, useWebSocketSessions } from '@/store'
 import { Bridge } from '@/lib/bridge'
-import { toRowFromHttp, toRowFromWs } from '../lib/format'
 import type { TrafficRow } from '../lib/types'
+import { TrafficRows } from './trafficRows'
 
 /**
  * 流量数据源（工作台专用）：把 store 里的真实会话（WS 推送 / 轮询填充）
@@ -12,22 +12,12 @@ export function useTraffic() {
   const httpSessions = useSessions()
   const wsSessions = useWebSocketSessions()
   const paused = usePausedFlows()
+  const [cache] = useState(() => new TrafficRows())
 
-  const rows = useMemo<TrafficRow[]>(() => {
-    if (httpSessions.length === 0 && wsSessions.length === 0) return []
-    const total = httpSessions.length
-    // 暂停态在前端 join 而不是让后端在命中时补发一条会话更新：那条更新会把该行翻成
-    // 一条已完成的记录（暂停期间 flow 还没有响应），也会打乱「进行中」的语义。
-    const pausedById = new Map(paused.map((p) => [p.id, p]))
-    const http = httpSessions.map((s, i) => {
-      const row = toRowFromHttp(s, total - i)
-      const breakpoint = pausedById.get(row.id)
-      return breakpoint ? { ...row, paused: true, executions: breakpoint.executions ?? row.executions } : row
-    })
-    const ws = wsSessions.map((s, i) => toRowFromWs(s, wsSessions.length - i))
-    // store 是 newest-first；合并后按时间正序稳定排序（最新的在底部）
-    return [...http, ...ws].sort((a, b) => a.startedAt - b.startedAt)
-  }, [httpSessions, wsSessions, paused])
+  const rows = useMemo<TrafficRow[]>(
+    () => cache.build(httpSessions, wsSessions, paused),
+    [cache, httpSessions, wsSessions, paused],
+  )
 
   /** 按 id 删除若干行（按 kind 分发到 store） */
   const removeRows = useCallback(

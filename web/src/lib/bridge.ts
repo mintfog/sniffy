@@ -19,15 +19,42 @@ function call<T>(method: string, ...args: unknown[]): Promise<T> {
   return Call.ByName(`${NS}.${method}`, ...args) as unknown as Promise<T>
 }
 
+/** floor 是取完这一页之后存储的序号下限，见 SessionFloors。 */
 export interface SessionPage {
   data: HttpSession[]
   total: number
+  floor: number
 }
 
 export interface WSSessionPage {
   data: WebSocketSession[]
   total: number
+  floor: number
 }
+
+/** 各类会话的条数与容量（对应 Go 侧 service.SessionCounts）；超出容量时后端淘汰最旧的。 */
+export interface SessionCounts {
+  http: number
+  httpCapacity: number
+  webSocket: number
+  webSocketCapacity: number
+  stream: number
+  streamCapacity: number
+}
+
+/**
+ * 三类会话存储的序号下限（对应 Go 侧 service.SessionFloors）。后端只从最旧的一端淘汰会话，
+ * 存储里的会话序号都不低于下限，且下限只增不减；会话推送与分页结果都带着它，
+ * 推送之外的变化（调小容量、清空）经 session_floors 事件送达。
+ */
+export interface SessionFloors {
+  http: number
+  webSocket: number
+  stream: number
+}
+
+/** flow_started / flow_updated / flow_completed 的载荷：会话摘要加推送时的 HTTP 会话下限。 */
+export type HttpSessionEvent = HttpSession & { floor: number }
 
 /** 按需拉取的原始消息体（对应 Go 侧 service.BodyDTO，用于图片等二进制内容预览）。 */
 export interface SessionBody {
@@ -102,6 +129,7 @@ export function sessionBodyUrl(id: string, source: 'request' | 'response'): stri
 export interface StreamSessionPage {
   data: StreamSession[]
   total: number
+  floor: number
 }
 
 export interface RuleRegexPreviewInput {
@@ -525,6 +553,7 @@ export const Bridge = {
     call<SanitizeStats | null>('ExportSessions', ids, sanitize),
   importSessions: () => call<{ imported: number; dropped?: number; ids: string[] } | null>('ImportSessions'),
   getSessions: (page: number, pageSize: number) => call<SessionPage>('GetSessions', page, pageSize),
+  getSessionCounts: () => call<SessionCounts>('GetSessionCounts'),
   /** 列表与推送里的会话不带正文，读取单条会话才带上正文预览。 */
   getSession: (id: string) => call<HttpSession | null>('GetSession', id),
   /** 返回 ids 中正文命中条件的会话。 */
