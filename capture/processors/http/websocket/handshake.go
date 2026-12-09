@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -67,7 +68,7 @@ func (p *Processor) dialUpstreamFaithful() (net.Conn, *bufio.Reader, []byte, int
 		conn = tc
 	}
 
-	if err := WriteFaithfulHandshake(conn, p.request); err != nil {
+	if err := writeHandshake(conn, p.request, interceptDropHeaders); err != nil {
 		_ = conn.Close()
 		return nil, nil, nil, 0, err
 	}
@@ -88,13 +89,13 @@ func (p *Processor) dialUpstreamFaithful() (net.Conn, *bufio.Reader, []byte, int
 // 的必需项,删掉握手就不成立。故只点名剔除代理专属的那几个。
 var proxyHopHeaders = []string{"Proxy-Authorization", "Proxy-Connection"}
 
-func isProxyHopHeader(name string) bool {
-	for _, h := range proxyHopHeaders {
-		if strings.EqualFold(name, h) {
-			return true
-		}
-	}
-	return false
+// interceptDropHeaders 是逐帧解析时握手要剔除的头,比原样中继多出 Sec-WebSocket-Extensions:帧在这里
+// 按 RFC 6455 基础帧格式重新编码,不保留 RSV 位。permessage-deflate 一旦协商成功,压缩过的 payload 会丢掉
+// 压缩标记转给对端,被当成未压缩数据处理:文本消息以 1007 断开,二进制消息收到乱码,插件看到的也是压缩字节。
+var interceptDropHeaders = append(slices.Clone(proxyHopHeaders), "Sec-WebSocket-Extensions")
+
+func dropsHeader(drop []string, name string) bool {
+	return slices.ContainsFunc(drop, func(h string) bool { return strings.EqualFold(name, h) })
 }
 
 // WriteFaithfulHandshake 把客户端的升级请求(WebSocket 或其他 Upgrade)按原样(顺序+大小写)写到上游,
@@ -102,6 +103,11 @@ func isProxyHopHeader(name string) bool {
 // Sec-WebSocket-Key,使上游回的 Sec-WebSocket-Accept 与客户端预期一致(随后把该 101 原样转回客户端,校验自洽)。
 // 缺失原始序列时回退按 Header map 重建(顺序不保真,但功能可用)。
 func WriteFaithfulHandshake(w io.Writer, req *http.Request) error {
+	return writeHandshake(w, req, proxyHopHeaders)
+}
+
+// writeHandshake 同 WriteFaithfulHandshake,剔除的头由 drop 指定。
+func writeHandshake(w io.Writer, req *http.Request, drop []string) error {
 	var b strings.Builder
 	b.WriteString(req.Method)
 	b.WriteByte(' ')
@@ -110,7 +116,7 @@ func WriteFaithfulHandshake(w io.Writer, req *http.Request) error {
 
 	if raw, ok := flow.RawHeadersFrom(req.Context()); ok {
 		for _, kv := range raw {
-			if isProxyHopHeader(kv[0]) {
+			if dropsHeader(drop, kv[0]) {
 				continue
 			}
 			b.WriteString(kv[0])
@@ -126,7 +132,7 @@ func WriteFaithfulHandshake(w io.Writer, req *http.Request) error {
 			b.WriteString("\r\n")
 		}
 		for k, vs := range req.Header {
-			if isProxyHopHeader(k) {
+			if dropsHeader(drop, k) {
 				continue
 			}
 			for _, v := range vs {

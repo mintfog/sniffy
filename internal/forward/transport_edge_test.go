@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -316,14 +317,22 @@ func injectDeadIdle(t *testing.T, tr *Transport, key string, n int) {
 	t.Helper()
 	list := make([]*persistConn, 0, n)
 	for i := 0; i < n; i++ {
-		c1, c2 := net.Pipe()
-		_ = c1.Close()
-		_ = c2.Close()
-		list = append(list, &persistConn{conn: c1, br: bufio.NewReader(c1), key: key, idleAt: time.Now()})
+		list = append(list, deadIdleConn(key))
 	}
 	tr.mu.Lock()
 	tr.idle[key] = list
 	tr.mu.Unlock()
+}
+
+// deadIdleConn 返回一条底层已关闭的空闲连接,后台读取预置为「已被取用方打断」:
+// 模拟对端关闭发生在后台读取察觉之前,取用后才在写线时失败。
+func deadIdleConn(key string) *persistConn {
+	c1, c2 := net.Pipe()
+	_ = c1.Close()
+	_ = c2.Close()
+	pc := &persistConn{conn: c1, br: bufio.NewReader(c1), key: key, idleAt: time.Now(), idleRead: make(chan error, 1)}
+	pc.idleRead <- os.ErrDeadlineExceeded
+	return pc
 }
 
 // TestRoundTripWriteErrorOnCanceledContext 覆盖写线失败且 ctx 已取消的分支:

@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +218,83 @@ func TestFaithfulWSProxyEndToEnd(t *testing.T) {
 	}
 	if mt != gws.BinaryMessage || !bytes.Equal(msg, bin) {
 		t.Fatalf("二进制回显不符: type=%d msg=%x", mt, msg)
+	}
+}
+
+// TestWSProxyDoesNotNegotiateCompression 客户端与源站都支持 permessage-deflate 时,经代理不协商压缩,
+// 可压缩的文本消息原样往返。
+func TestWSProxyDoesNotNegotiateCompression(t *testing.T) {
+	prev := activePipeline
+	activePipeline = pipeline.New(nil, nil)
+	defer func() { activePipeline = prev }()
+
+	gotExt := make(chan string, 1)
+	upgrader := gws.Upgrader{EnableCompression: true}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotExt <- r.Header.Get("Sec-WebSocket-Extensions")
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		for {
+			mt, msg, err := c.ReadMessage()
+			if err != nil {
+				return
+			}
+			if err := c.WriteMessage(mt, msg); err != nil {
+				return
+			}
+		}
+	}))
+	defer up.Close()
+	upAddr := strings.TrimPrefix(up.URL, "http://")
+	proxyAddr, _ := startProxy(t, upAddr, newMockServer())
+
+	dialer := gws.Dialer{
+		NetDial:           func(network, addr string) (net.Conn, error) { return net.Dial("tcp", proxyAddr) },
+		HandshakeTimeout:  5 * time.Second,
+		EnableCompression: true,
+	}
+	ws, resp, err := dialer.Dial("ws://"+upAddr+"/", nil)
+	if err != nil {
+		t.Fatalf("握手失败: %v", err)
+	}
+	defer ws.Close()
+	if ext := <-gotExt; ext != "" {
+		t.Fatalf("源站不应收到扩展提议, 实得 %q", ext)
+	}
+	if ext := resp.Header.Get("Sec-WebSocket-Extensions"); ext != "" {
+		t.Fatalf("握手不应协商出扩展, 实得 %q", ext)
+	}
+
+	msg := strings.Repeat("compressible ", 64)
+	if err := ws.WriteMessage(gws.TextMessage, []byte(msg)); err != nil {
+		t.Fatalf("写消息: %v", err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, got, err := ws.ReadMessage()
+	if err != nil || string(got) != msg {
+		t.Fatalf("回显应原样返回, 实得 %q err=%v", got, err)
+	}
+}
+
+// TestWriteFaithfulHandshakeKeepsExtensions 不逐帧解析的原样中继不改写帧,扩展提议照常转发。
+func TestWriteFaithfulHandshakeKeepsExtensions(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "http://h.example/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Sec-WebSocket-Extensions", "permessage-deflate")
+	req.Header.Set("Proxy-Authorization", "Basic eA==")
+	var b bytes.Buffer
+	if err := WriteFaithfulHandshake(&b, req); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Sec-Websocket-Extensions: permessage-deflate\r\n") {
+		t.Fatalf("应保留扩展提议: %q", b.String())
+	}
+	if strings.Contains(b.String(), "Proxy-Authorization") {
+		t.Fatalf("不应转发代理凭据: %q", b.String())
 	}
 }

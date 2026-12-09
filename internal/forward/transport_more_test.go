@@ -277,8 +277,8 @@ func TestPutIdleDropsBroken(t *testing.T) {
 
 func TestPutIdleEvictsOldestOnOverflow(t *testing.T) {
 	tr := New(Config{Fallback: &errRT{}, MaxIdlePerHost: 1})
-	pc1 := &persistConn{key: "k"}
-	pc2 := &persistConn{key: "k"}
+	pc1 := pipePersistConn(t, "k")
+	pc2 := pipePersistConn(t, "k")
 	tr.putIdle(pc1)
 	tr.putIdle(pc2)
 	tr.mu.Lock()
@@ -287,6 +287,14 @@ func TestPutIdleEvictsOldestOnOverflow(t *testing.T) {
 	if len(list) != 1 || list[0] != pc2 {
 		t.Fatalf("超上限应淘汰最旧、保留最新, 实得 %v", list)
 	}
+}
+
+// pipePersistConn 返回一条对端常开的连接,入池后的后台读取会一直阻塞到连接关闭。
+func pipePersistConn(t *testing.T, key string) *persistConn {
+	t.Helper()
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+	return newPersistConn(c1, key)
 }
 
 func TestPersistConnCloseNilSafe(t *testing.T) {
@@ -361,14 +369,7 @@ func TestRoundTripWriteErrorRetriesNewConn(t *testing.T) {
 	tr := New(Config{Fallback: &errRT{}})
 	key := connKey(mustURL(t, "http://"+echo.addr()+"/"), nil)
 
-	// 注入一条底层已关闭的“空闲”连接:bufio 写在 Flush 时打到坏连接 → 写失败。
-	c1, c2 := net.Pipe()
-	_ = c1.Close()
-	_ = c2.Close()
-	dead := &persistConn{conn: c1, br: bufio.NewReader(c1), key: key, idleAt: time.Now()}
-	tr.mu.Lock()
-	tr.idle[key] = []*persistConn{dead}
-	tr.mu.Unlock()
+	injectDeadIdle(t, tr, key, 1)
 
 	ordered := [][2]string{{"Host", echo.addr()}, {"User-Agent", "x"}}
 	req := mkReq(t, "GET", "http://"+echo.addr()+"/", nil, ordered)

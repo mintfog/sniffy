@@ -47,7 +47,7 @@ func readFrame(r io.Reader) (wsFrame, error) {
 		return wsFrame{}, err
 	}
 	fin := h[0]&0x80 != 0
-	opcode := h[0] & 0x0f // RSV 位(扩展)不解析,透明转发
+	opcode := h[0] & 0x0f // 握手时不转发扩展提议(见 interceptDropHeaders),RSV 位恒为 0
 	masked := h[1]&0x80 != 0
 	n := uint64(h[1] & 0x7f)
 	switch n {

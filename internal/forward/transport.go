@@ -24,12 +24,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +130,8 @@ type persistConn struct {
 	// 并发置位,故用原子量。
 	broken    atomic.Bool
 	closeOnce sync.Once
+	// idleRead 收到值即表示空闲期的后台读取已退出,值是它的读取结果(见 watchIdle)。
+	idleRead chan error
 }
 
 // close 关闭底层连接;可并发、可重复调用(connGuard 与读取方可能同时触发)。
@@ -318,8 +322,11 @@ func (t *Transport) acquire(ctx context.Context, u *url.URL, proxyURL *url.URL) 
 		// 透明连接的请求连的是应用的原始目标：同一域名、不同原始目标的连接不能互相复用。
 		key += "\x00" + originalDst
 	}
-	if pc := t.getIdle(key); pc != nil {
-		return pc, true, false, nil
+	for pc := t.getIdle(key); pc != nil; pc = t.getIdle(key) {
+		if pc.reclaim() {
+			return pc, true, false, nil
+		}
+		pc.close()
 	}
 	pc, h2, err := t.dial(ctx, u, proxyURL, key)
 	return pc, false, h2, err
@@ -490,20 +497,33 @@ func readResponse(pc *persistConn, req *http.Request, respHeaderTimeout time.Dur
 	if respHeaderTimeout > 0 {
 		_ = pc.conn.SetReadDeadline(time.Now().Add(respHeaderTimeout))
 	}
-	statusLine, rawHdr := peekResponseHead(pc.br)
-	resp, err := http.ReadResponse(pc.br, req)
-	if err != nil {
-		return nil, err
-	}
-	_ = pc.conn.SetReadDeadline(time.Time{})
-	if len(rawHdr) > 0 {
-		if rc, ok := flow.ResponseCaptureFrom(req.Context()); ok {
-			rc.StatusLine = statusLine
-			rc.Headers = rawHdr
+	// 100 Continue、103 Early Hints 等 1xx 之后才是最终响应;漏读的最终响应会被下一个复用这条连接的请求
+	// 读走,此后整条连接的响应全部错位。请求体已随请求头整段发出,不必等 100 Continue。
+	for range max1xxResponses + 1 {
+		statusLine, rawHdr := peekResponseHead(pc.br)
+		resp, err := http.ReadResponse(pc.br, req)
+		if err != nil {
+			return nil, err
 		}
+		if resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
+			continue
+		}
+		_ = pc.conn.SetReadDeadline(time.Time{})
+		if len(rawHdr) > 0 {
+			if rc, ok := flow.ResponseCaptureFrom(req.Context()); ok {
+				rc.StatusLine = statusLine
+				rc.Headers = rawHdr
+			}
+		}
+		return resp, nil
 	}
-	return resp, nil
+	return nil, errTooMany1xx
 }
+
+// max1xxResponses 与 net/http 的上限一致。
+const max1xxResponses = 5
+
+var errTooMany1xx = errors.New("上游返回的 1xx 中间响应过多")
 
 // peekResponseHead 在 http.ReadResponse 之前增量 Peek 出完整响应头块(直到 CRLFCRLF),
 // 解析出原始状态行与头序列(顺序+大小写)。Peek 不推进读指针;头块超缓冲 / 出错时返回空。
@@ -645,6 +665,7 @@ func (t *Transport) putIdle(pc *persistConn) {
 		return
 	}
 	pc.idleAt = time.Now()
+	pc.idleRead = make(chan error, 1)
 	t.mu.Lock()
 	list := t.idle[pc.key]
 	list = append(list, pc)
@@ -655,6 +676,48 @@ func (t *Transport) putIdle(pc *persistConn) {
 	}
 	t.idle[pc.key] = list
 	t.mu.Unlock()
+	go t.watchIdle(pc)
+}
+
+// watchIdle 在连接空闲期间阻塞读。读到 EOF(上游按自己的 keep-alive 超时关了连接)或不请自来的字节,
+// 连接都已不可复用,立即移出空闲池并关闭;否则要等下次复用写完请求才发现,非幂等请求那时已不能安全重发。
+// 取用方用过去的读期限打断它,见 reclaim。
+func (t *Transport) watchIdle(pc *persistConn) {
+	_, err := pc.br.Peek(1)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.dropIdle(pc)
+	}
+	pc.idleRead <- err
+}
+
+// reclaim 打断空闲期的后台读取并报告连接是否仍可复用。
+func (pc *persistConn) reclaim() bool {
+	_ = pc.conn.SetReadDeadline(aLongTimeAgo)
+	err := <-pc.idleRead
+	_ = pc.conn.SetReadDeadline(time.Time{})
+	return errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+// aLongTimeAgo 用作读期限时让阻塞中的读立即超时返回。
+var aLongTimeAgo = time.Unix(1, 0)
+
+// dropIdle 把仍在空闲池里的 pc 移出并关闭。
+func (t *Transport) dropIdle(pc *persistConn) {
+	t.mu.Lock()
+	list := t.idle[pc.key]
+	for i, c := range list {
+		if c == pc {
+			list = append(list[:i:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(t.idle, pc.key)
+	} else {
+		t.idle[pc.key] = list
+	}
+	t.mu.Unlock()
+	pc.close()
 }
 
 // CloseIdleConnections 关闭并清空全部空闲连接(切换上游代理时调用)。
