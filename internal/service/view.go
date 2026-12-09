@@ -31,7 +31,9 @@ type HTTPRequestDTO struct {
 	Body       string            `json:"body,omitempty"`
 	Size       int64             `json:"size"`
 	// TextBody 表示正文能按文本展示，即单条会话里 Body 有内容；摘要不带 Body，界面靠它判断有没有正文可复制。
-	TextBody    bool   `json:"textBody,omitempty"`
+	TextBody bool `json:"textBody,omitempty"`
+	// BodyNotKept 表示请求体边读边发、会话里没有保存，只知道大小；界面据此区分「没有请求体」与「没保存」。
+	BodyNotKept bool   `json:"bodyNotKept,omitempty"`
 	Timestamp   string `json:"timestamp"`
 	ClientIP    string `json:"clientIP"`
 	Host        string `json:"host"`
@@ -242,7 +244,8 @@ func sessionDTO(f *flow.Flow, includeRequestBody, includeResponseBody bool) HTTP
 			Headers:     headers,
 			HeadersB64:  headersB64,
 			Body:        body,
-			Size:        int64(len(f.Request.Body)),
+			Size:        f.Request.BodyLen(),
+			BodyNotKept: f.Request.BodyStreamed(),
 			TextBody:    previewBody(f.Request.Body) != nil,
 			Timestamp:   rfc3339(f.Timing.RequestAt),
 			ClientIP:    f.Request.ClientIP,

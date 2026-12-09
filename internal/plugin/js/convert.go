@@ -298,12 +298,15 @@ func applyHTTP(f *flow.Flow, sent *jsFlow, out []byte, phase flow.Phase, logf fu
 			}
 		}
 		if !dropped.has("flow.body", "flow.bodyB64") {
-			if b, ok := resolvePayload(jf.Body, jf.BodyB64, "flow.body",
-				"flow.bodyB64 不是合法的标准 base64,请求体保持原值", logf); ok {
-				if !bytes.Equal(b, r.Body) {
-					r.Body = b
-					changed = true
-				}
+			b, ok := resolvePayload(jf.Body, jf.BodyB64, "flow.body",
+				"flow.bodyB64 不是合法的标准 base64,请求体保持原值", logf)
+			switch {
+			case !ok || bytes.Equal(b, r.Body):
+			case r.BodyUnbuffered:
+				emitLog(logf, "warn", "请求体边收边发、不经插件,对 flow.body 的修改已忽略")
+			default:
+				r.Body = b
+				changed = true
 			}
 		}
 	}

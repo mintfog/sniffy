@@ -271,17 +271,39 @@ func (p *Processor) handleHttpProtocol(server types.Server, reader *bufio.Reader
 		body := p.guardRequestBody(server, request)
 		err = p.handleRequest(server)
 		// 请求体读到一半失败：读指针停在 body 中间，剩余字节会被当成下一个请求解析。
-		if body != nil && body.readErr != nil {
+		if body != nil && body.readFailed.Load() {
 			p.closeAfterResponse = true
 		}
 		if err != nil {
 			return err
 		}
 		handled = true
+		// 请求体没读完时剩余字节还在连接上，接着读下一个请求会把它们当成请求解析。
+		if body != nil && body.unread() {
+			p.lingerClose(writer, body)
+			return nil
+		}
 		if request.Close || p.closeAfterResponse {
 			return nil
 		}
 	}
+}
+
+// lingerDuration 与 net/http 服务端的 rstAvoidanceDelay 一致。
+const lingerDuration = 500 * time.Millisecond
+
+// lingerClose 用于响应已写出、客户端还在上传请求体的连接（阻断超大上传、上游提前回 413）。
+// 接收缓冲里留有未读数据时直接 close，内核会发 RST，客户端没来得及读的响应随之被丢弃；
+// 故先半关写端让客户端看到响应结束，再在 lingerDuration 内读掉陆续到达的数据，之后才关。
+func (p *Processor) lingerClose(writer *bufio.Writer, body *clientRequestBody) {
+	conn := p.conn.GetConn()
+	if writer.Flush() != nil {
+		return
+	}
+	body.linger.Store(true)
+	_ = conn.SetReadDeadline(time.Now().Add(lingerDuration))
+	_ = types.CloseWrite(conn)
+	_, _ = io.Copy(io.Discard, conn)
 }
 
 // armReadDeadline 把客户端连接的读期限续到 now+ReadTimeout（未配置则不设）。
@@ -347,28 +369,38 @@ func (p *Processor) clientWriter(server types.Server) *deadlineConnWriter {
 }
 
 // clientRequestBody 包装客户端请求体：每次读取前把读期限续到 now+ReadTimeout，并记住
-// 首个读取错误。
+// 是否读出过错。
 //
 // ReadTimeout 是给「等下一个请求」用的空闲期限，直接拿它约束整个请求体会把上传总时长
 // 也卡死在同一个值上（默认 30s，大文件必然被腰斩）。改成逐次续期后，慢但持续的上传不
 // 受限，真正停滞的上传仍会被掐断。
+//
+// 边读边发的请求体在响应写出后仍可能被转发 goroutine 读取，故状态都用原子量。
 type clientRequestBody struct {
-	rc      io.ReadCloser
-	conn    net.Conn
-	timeout time.Duration
-	readErr error
+	rc         io.ReadCloser
+	conn       net.Conn
+	timeout    time.Duration
+	readFailed atomic.Bool
+	eof        atomic.Bool
+	// linger 置位后不再续读期限，让 lingerClose 设的期限同样约束仍在读的转发 goroutine。
+	linger atomic.Bool
 }
 
 func (b *clientRequestBody) Read(p []byte) (int, error) {
-	if b.timeout > 0 {
+	if b.timeout > 0 && !b.linger.Load() {
 		_ = b.conn.SetReadDeadline(time.Now().Add(b.timeout))
 	}
 	n, err := b.rc.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && b.readErr == nil {
-		b.readErr = err
+	if errors.Is(err, io.EOF) {
+		b.eof.Store(true)
+	} else if err != nil {
+		b.readFailed.Store(true)
 	}
 	return n, err
 }
+
+// unread 报告请求体是否还有没读的字节留在连接上。读取出错的不算：客户端那头已经断了。
+func (b *clientRequestBody) unread() bool { return !b.eof.Load() && !b.readFailed.Load() }
 
 func (b *clientRequestBody) Close() error { return b.rc.Close() }
 

@@ -574,6 +574,61 @@ func TestCaptureScopeOutOfScopeStreamsBody(t *testing.T) {
 	}
 }
 
+// 白名单外的大请求体还没发完，上游就回了不带 Connection: close 的响应：剩余正文还在连接上，
+// 不能接着把它当成下一个请求来读，应结束这条连接。
+func TestCaptureScopeOutOfScopeEarlyResponseEndsConn(t *testing.T) {
+	restoreScopeGlobals(t)
+	tunnelUpstream.Store(nil)
+	origin, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Close()
+	release := make(chan struct{})
+	defer close(release)
+	go func() {
+		c, err := origin.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+			return
+		}
+		_, _ = io.WriteString(c, "HTTP/1.1 413 Request Entity Too Large\r\nContent-Length: 4\r\n\r\nbig!")
+		<-release
+	}()
+	prevClient, prevStream := sharedHttpClient, sharedStreamClient
+	t.Cleanup(func() { sharedHttpClient, sharedStreamClient = prevClient, prevStream })
+	SetUpstreamClient(&http.Client{Transport: forward.New(forward.Config{Fallback: &http.Transport{}}), Timeout: 10 * time.Second})
+	countingPipeline(t)
+	withCaptureScope(t, hostsScope(t, "example.com"))
+	proxy := startProxy(t)
+	defer proxy.Close()
+
+	conn, err := net.Dial("tcp", proxy.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// 只发一部分正文后停住：代理若接着读下一个请求，会一直等在这里。
+	_, _ = fmt.Fprintf(conn, "POST http://%s/upload HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n%s",
+		origin.Addr(), origin.Addr(), 3<<20, strings.Repeat("x", 2<<20))
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("应转回上游的 413, 实得 %d", resp.StatusCode)
+	}
+	if n, err := br.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("响应后代理应结束连接, 实得 n=%d err=%v", n, err)
+	}
+}
+
 // throttleSwitchConn 记下连接的限速开关。
 type throttleSwitchConn struct {
 	*transparentConn

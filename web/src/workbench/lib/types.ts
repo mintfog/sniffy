@@ -78,4 +78,7 @@ export interface TrafficRow {
   /** 两侧正文能否按文本展示。正文本身不在行里，详情与复制时按需取（见 data/sessionBodies）。 */
   reqText?: boolean
   resText?: boolean
+  /** 请求体边收边发、会话里没有保存；reqSize 是它的字节数。 */
+  reqBodyNotKept?: boolean
+  reqSize?: number
 }

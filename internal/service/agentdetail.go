@@ -229,6 +229,7 @@ var agentErrorTexts = [][2]string{
 	{flow.ErrTextSelfRequest, "the request was sent to Sniffy's own proxy port; set this address as the proxy instead"},
 	{flow.ErrTextRequestTimeout, "the request timed out; the response body is incomplete"},
 	{flow.ErrTextStopped, "the request was stopped; the response body is incomplete"},
+	{flow.ErrTextBodyNotKept, "the original request body was streamed through without being kept, so the request can't be resent"},
 }
 
 // agentErrorReasons 换掉 Go 错误中间包着的说明。

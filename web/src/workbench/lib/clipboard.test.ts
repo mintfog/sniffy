@@ -190,6 +190,18 @@ test('不导出伪头、Host、Content-Length 与 Accept-Encoding', () => {
   assert.doesNotMatch(curl, /authority|Host:|Content-Length|compressed/i)
 })
 
+test('请求体没有保存时不带 Content-Length，curl 不会去等一个不存在的正文', () => {
+  const hs: [string, string][] = [['Content-Length', '33554432'], ['Content-Type', 'video/mp4']]
+  const kept = curlOf(row('POST', 'https://x.test/upload', hs, ''))
+  assert.match(kept, /Content-Length: 33554432/)
+  const req = row('POST', 'https://x.test/upload', hs, '')
+  req.row.reqBodyNotKept = true
+  const curl = curlOf(req)
+  assert.doesNotMatch(curl, /Content-Length/i)
+  assert.match(curl, /-X 'POST'/)
+  assert.match(curl, /Content-Type: video\/mp4/)
+})
+
 for (const shell of SHELLS) {
   test(`${shell}：URL 里的 [] {} 转义成字面量，不触发 curl 通配，导入后还原`, () => {
     const curl = curlOf(

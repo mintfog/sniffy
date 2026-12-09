@@ -114,6 +114,9 @@ type Request struct {
 	// BodyUnbuffered 表示正文经流式转发，正文规则须跳过；零值允许修改空正文。
 	BodyUnbuffered bool `json:"-"`
 
+	// stream 在正文超出缓冲上限、改为边读边发时非空，记录声明长度与已转发的字节数，Body 保持为空。
+	stream *bodyProgress
+
 	// 以下私有字段记录入站请求体的原始线缆形态，供 body 未改动时保真回放。
 	// 线缆、插件、UI 与存储统一使用 Body 的 identity 视图。
 	origEncodedBody []byte // 原始(编码后)线缆字节
@@ -139,6 +142,22 @@ func (r *Request) OriginalEncodedBody(currentBody []byte) []byte {
 	}
 	return r.origEncodedBody
 }
+
+// BodyLen 返回请求体字节数。边读边发的正文取客户端声明的 Content-Length（线上字节数），被阻断、没转发出去的
+// 也是这个大小；没有声明长度时取至今已转发的字节数。
+func (r *Request) BodyLen() int64 {
+	if r.stream != nil {
+		if r.stream.declared >= 0 {
+			return r.stream.declared
+		}
+		return r.stream.n.Load()
+	}
+	return int64(len(r.Body))
+}
+
+// BodyStreamed 报告正文是否超出缓冲上限、改为边读边发，会话里没有保存。gRPC 等流式请求的 BodyUnbuffered
+// 同样为真，但不在此列。
+func (r *Request) BodyStreamed() bool { return r.stream != nil }
 
 // Response 表示一次响应。Body 语义同 Request.Body。
 type Response struct {

@@ -44,11 +44,14 @@ func (s *Service) ComposeSeed(id string) (*ComposeSeedDTO, bool) {
 		Method:   r.Method,
 		URL:      r.URL,
 		Headers:  flow.OrderedRequestHeaders(r),
-		BodySize: len(r.Body),
+		BodySize: int(r.BodyLen()),
 	}
 	seed.HeadersB64 = flow.HeaderPairValuesB64(seed.Headers)
 	// IsBinary 只嗅前若干字节，能通过文本判定的超大 JSON 才是内存风险，故长度判定排在形态判定之前。
 	switch {
+	// 没保存的请求体按超出上限处理，不能当成空正文载入。
+	case r.BodyStreamed():
+		seed.BodyTooLarge = true
 	case len(r.Body) == 0:
 	case len(r.Body) > MaxComposeSeedBytes:
 		seed.BodyTooLarge = true

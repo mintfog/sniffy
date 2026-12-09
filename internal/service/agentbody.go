@@ -47,8 +47,7 @@ func (s *Service) missingSession(id string) error {
 	return errSessionGone
 }
 
-// errBodyNotKept 对应只转发、没留副本的正文：带压缩编码的透传响应、写缓存失败，或只带大小的 HAR 导入。
-var errBodyNotKept = agentErrorf("this body was forwarded without keeping a copy (compressed passthrough, a body cache failure or an imported size-only entry); only its size is known")
+var errBodyNotKept = agentErrorf("this body was forwarded without keeping a copy (a request body over the buffering limit, compressed passthrough, a body cache failure or an imported size-only entry); only its size is known")
 
 // agentBody 是一侧正文的只读来源：内存里的 identity 字节，或透传旁路的落盘副本。
 type agentBody struct {
@@ -66,11 +65,12 @@ type agentBody struct {
 
 func requestBody(f *flow.Flow) *agentBody {
 	r := f.Request
-	b := &agentBody{data: r.Body, size: int64(len(r.Body)), header: r.Header}
+	b := &agentBody{data: r.Body, size: r.BodyLen(), header: r.Header}
 	// 只带大小导入的请求没有正文字节，大小记在元数据里（线上字节数）。
 	if size, ok := f.Metadata[harRequestBodySizeKey].(int64); ok && len(r.Body) == 0 && size > 0 {
-		b.size, b.notKept = size, true
+		b.size = size
 	}
+	b.notKept = r.BodyStreamed() || int64(len(b.data)) < b.size
 	return b
 }
 

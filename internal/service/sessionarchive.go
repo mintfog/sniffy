@@ -102,7 +102,7 @@ func (s *Service) archiveEntry(id string, includeRequestBody, includeResponseBod
 			Cookies:     archiveCookies(requestCookies),
 			QueryString: archiveQueryURL(r.URL),
 			HeadersSize: -1,
-			BodySize:    int64(len(r.Body)),
+			BodySize:    r.BodyLen(),
 		},
 		Response: HARResponse{
 			Headers:     []HARPair{},
@@ -117,7 +117,7 @@ func (s *Service) archiveEntry(id string, includeRequestBody, includeResponseBod
 	}
 	if encoded := r.OriginalEncodedBody(r.Body); encoded != nil {
 		entry.Request.BodySize = int64(len(encoded))
-	} else if encoding := http.Header(r.Header).Get("Content-Encoding"); encoding != "" && encoding != "identity" {
+	} else if encoding := http.Header(r.Header).Get("Content-Encoding"); encoding != "" && encoding != "identity" && !r.BodyStreamed() {
 		entry.Request.BodySize = -1
 	}
 	if includeRequestBody && len(r.Body) > 0 {

@@ -170,6 +170,31 @@ func TestComposeSeedFlagsOversizedBody(t *testing.T) {
 	}
 }
 
+// 边读边发、没有保存的请求体按超出上限处理，大小取声明的长度，不能当成 0 B 的空正文载入。
+func TestComposeSeedFlagsStreamedBody(t *testing.T) {
+	const size = 16<<20 + 1
+	req, err := http.NewRequest(http.MethodPost, "http://example.test/upload", bytes.NewReader(make([]byte, size)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := flow.BuildRequestFlow(req, flow.ProtoHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ID = "seed-streamed"
+	f.State = flow.StateBlocked
+	svc := newTestService(t)
+	svc.sessions.put(f)
+
+	seed, ok := svc.ComposeSeed("seed-streamed")
+	if !ok {
+		t.Fatal("ComposeSeed 未找到会话")
+	}
+	if !seed.BodyTooLarge || seed.BodySize != size || seed.Body != "" || seed.BodyBinary {
+		t.Fatalf("蓝本 = tooLarge %v size %d body %d binary %v", seed.BodyTooLarge, seed.BodySize, len(seed.Body), seed.BodyBinary)
+	}
+}
+
 // 恰好等于上限要能载入,否则「载得进来就发得出去」这条约定在边界上不成立。
 func TestComposeSeedAllowsBodyAtLimit(t *testing.T) {
 	svc := newTestService(t)

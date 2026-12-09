@@ -22,6 +22,7 @@ vi.mock('./BodyViewer', () => ({
   BodyViewer: ({ body, loading }: { body?: string; loading?: boolean }) => (
     <output aria-label="正文">{loading ? '加载中' : body}</output>
   ),
+  BodyNotKept: ({ size }: { size: number }) => <p>未保存 {size}</p>,
   RawCode: ({ text }: { text: string }) => <pre aria-label="原始">{text}</pre>,
 }))
 
@@ -100,6 +101,27 @@ test('请求区与响应区按需取正文，同一会话只取一次', async ()
   expect(wails.call.mock.calls.filter(([name]) => name === bridgeName('GetSession'))).toEqual([
     [bridgeName('GetSession'), 'flow'],
   ])
+})
+
+test('请求体没有保存时，正文与原始页都说明没保存，不显示成无内容', async () => {
+  resetWails()
+  const upload: HttpSession = {
+    ...session,
+    request: {
+      ...session.request,
+      method: 'POST',
+      headers: { 'Content-Length': '33554432' },
+      size: 33554432,
+      bodyNotKept: true,
+    },
+  }
+  wails.handlers.set('GetSession', () => upload)
+  render(<RequestPane row={toRowFromHttp(upload, 1)} onClose={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: /请求体/ }))
+  expect(await screen.findByText('未保存 33554432')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /原始/ }))
+  expect(screen.getByText('未保存 33554432')).toBeInTheDocument()
+  expect(screen.getByLabelText('原始')).toHaveTextContent('Content-Length: 33554432')
 })
 
 test('HTTP 版本与状态码只显示在响应区', () => {

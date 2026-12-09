@@ -7,6 +7,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"net"
 	"net/http"
@@ -280,6 +281,41 @@ func TestResendKeepsCapturedUserAgentWithoutRawHeaders(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("上游未收到请求")
+	}
+}
+
+// 请求体当初边读边发、会话里没有保存时，重发不能发出一个空请求体的请求。
+func TestResendRefusesBodyNotKept(t *testing.T) {
+	app := newComposeApp(t)
+	addr, got := rawEchoServer(t)
+
+	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/upload", bytes.NewReader(make([]byte, 16<<20+1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig, err := flow.BuildRequestFlow(req, flow.ProtoHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Service.ImportFlowCompleted(orig)
+
+	if !app.ResendFlow(orig.ID) {
+		t.Fatal("ResendFlow 未找到蓝本")
+	}
+	sessions, _ := app.Service.Sessions(1, 10)
+	var resent *service.HTTPSessionDTO
+	for i := range sessions {
+		if sessions[i].ID != orig.ID {
+			resent = &sessions[i]
+		}
+	}
+	if resent == nil || resent.Error != flow.ErrTextBodyNotKept {
+		t.Fatalf("重发应记为失败并说明原因: %+v", resent)
+	}
+	select {
+	case raw := <-got:
+		t.Fatalf("不应发出请求:\n%s", raw)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

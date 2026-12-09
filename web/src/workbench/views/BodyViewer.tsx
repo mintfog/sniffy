@@ -106,6 +106,14 @@ function CodeLines({ text, highlight, wrap = true }: CodeLinesProps) {
   )
 }
 
+/** 正文边收边发、会话里没有保存时的说明；size 为 0 表示大小未知。 */
+export function BodyNotKept({ size, banner }: { size: number; banner?: boolean }) {
+  const { t } = useTranslation()
+  const text = size > 0 ? t('body.notKept', { size: formatSize(size) }) : t('body.notKeptNoSize')
+  if (banner) return <div className="border-b border-line/60 px-3 py-1.5 text-2xs text-fg-faint">{text}</div>
+  return <div className="px-3 py-6 text-center text-2xs text-fg-faint">{text}</div>
+}
+
 export function RawCode({ text, highlight, wrap }: CodeLinesProps) {
   const { t } = useTranslation()
   if (!text) return <div className="px-3 py-6 text-center text-2xs text-fg-faint">{t('body.empty')}</div>

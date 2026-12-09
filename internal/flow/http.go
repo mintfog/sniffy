@@ -13,6 +13,7 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // 这些转换函数是 Flow 契约与 net/http 之间的桥,集中处理 MITM 改写 body 的正确性。
@@ -24,13 +25,40 @@ import (
 const (
 	metaReqEncoding  = "reqContentEncoding"
 	metaRespEncoding = "respContentEncoding"
+	// metaRequestPassthrough 标记请求体边读边发、不在 Flow 里，界面据此禁止编辑请求体。
+	metaRequestPassthrough = "requestPassthrough"
 )
+
+// streamedBody 是边读边发的请求体：先放出缓冲上限内已读的前段，再接着读客户端连接。
+// 它只挂在出站的 req.Body 上；会话里的 Request 只引用 progress，没转发完的前段不会随会话常驻。
+type streamedBody struct {
+	r        io.Reader
+	src      io.Closer
+	progress *bodyProgress
+}
+
+// bodyProgress 由转发 goroutine 写、会话展示与处理 goroutine 读。
+type bodyProgress struct {
+	declared int64 // 客户端声明的长度，未声明时为 -1
+	n        atomic.Int64
+}
+
+func (b *streamedBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.progress.n.Add(int64(n))
+	return n, err
+}
+
+func (b *streamedBody) Close() error { return b.src.Close() }
 
 const maxBufferedBodyBytes int64 = 16 << 20
 
 // BuildRequestFlow 从一个客户端 *http.Request 构造 Flow。
 // 它会读尽并(按 Content-Encoding)解码请求体,然后用解码后的 body 重置 req.Body,
 // 使调用方仍可正常转发。
+//
+// 传输正文或解压结果超过 16 MiB 时改为边读边发:req.Body 换成已读前段接回连接上剩余部分的线上字节,
+// Flow.Request.Body 留空、BodyUnbuffered 置位,插件与规则只能改头部,已转发的字节数见 Request.BodyLen。
 //
 // 请求体读取失败时仍返回已填好的 Flow(便于调用方记录一条 errored 流),同时返回该错误:
 // 此时 Flow.Request.Body 是截断的,调用方绝不能把它当完整请求转发上游 —— 否则会按截断
@@ -41,16 +69,17 @@ func BuildRequestFlow(req *http.Request, protocol string) (*Flow, error) {
 	var raw []byte
 	var readErr error
 	if req.Body != nil {
-		raw, readErr = io.ReadAll(req.Body)
-		_ = req.Body.Close()
+		raw, readErr = io.ReadAll(io.LimitReader(req.Body, maxBufferedBodyBytes+1))
 	}
 	ce := req.Header.Get("Content-Encoding")
-	decoded, was := DecodeBody(raw, ce)
-	if was {
-		f.Metadata[metaReqEncoding] = ce
+	var decoded []byte
+	var was bool
+	tooLarge := readErr == nil && int64(len(raw)) > maxBufferedBodyBytes
+	if !tooLarge {
+		var decErr error
+		decoded, was, decErr = DecodeBodyLimit(raw, ce, maxBufferedBodyBytes)
+		tooLarge = errors.Is(decErr, ErrBodyTooLarge)
 	}
-	// 复位 req.Body,内容为 identity 字节(供未修改时直接转发)。
-	req.Body = io.NopCloser(bytes.NewReader(decoded))
 
 	f.Request = &Request{
 		Method:   req.Method,
@@ -59,13 +88,30 @@ func BuildRequestFlow(req *http.Request, protocol string) (*Flow, error) {
 		Path:     req.URL.Path,
 		Proto:    req.Proto,
 		Header:   FromHTTPHeader(req.Header),
-		Body:     decoded,
 		ClientIP: req.RemoteAddr,
 	}
 	// 读取侧抓到的原始头序列(顺序+大小写),供出站时按原样回放。h2/超大头时为空。
 	if rawHdr, ok := RawHeadersFrom(req.Context()); ok {
 		f.Request.RawHeaders = rawHdr
 	}
+	if tooLarge {
+		progress := &bodyProgress{declared: req.ContentLength}
+		req.Body = &streamedBody{r: io.MultiReader(bytes.NewReader(raw), req.Body), src: req.Body, progress: progress}
+		f.Request.stream = progress
+		f.Request.BodyUnbuffered = true
+		f.Metadata[metaRequestPassthrough] = true
+		return f, nil
+	}
+
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	if was {
+		f.Metadata[metaReqEncoding] = ce
+	}
+	// 复位 req.Body,内容为 identity 字节(供未修改时直接转发)。
+	req.Body = io.NopCloser(bytes.NewReader(decoded))
+	f.Request.Body = decoded
 	// 记录请求体原始线缆形态:仅当客户端确实带了 Content-Encoding 时,出站可在 body
 	// 未被改动的前提下按原样回放编码字节(保真),避免重编码成 identity 破坏 body 指纹。
 	if ce != "" && len(raw) > 0 {
@@ -102,9 +148,24 @@ func ApplyRequestToHTTP(f *Flow, req *http.Request) *http.Request {
 	// 重写 header。gRPC 要求请求携带 `TE: trailers`(h2 下 TE 唯一合法值),否则严格的
 	// gRPC 源站会拒绝。TE 是逐跳头、会被 StripHopByHop 删除,故先探测再删后按需补回,
 	// 避免破坏 gRPC-over-h2 的转发(Go 的 h2 客户端不会自行补 te)。
+	wireEncoding := req.Header.Values("Content-Encoding")
 	req.Header = ToHTTPHeader(r.Header)
 	keepTETrailers := hasToken(req.Header.Values("TE"), "trailers")
 	StripHopByHop(req.Header)
+	if keepTETrailers {
+		req.Header.Set("TE", "trailers")
+	}
+	req.Host = r.Host
+	req.RequestURI = "" // 出站请求必须清空
+
+	// 边读边发的正文原样出线：长度沿用客户端的 req.ContentLength，编码头不随插件改动，与正文字节保持一致。
+	if r.stream != nil {
+		req.Header.Del("Content-Encoding")
+		if len(wireEncoding) > 0 {
+			req.Header["Content-Encoding"] = wireEncoding
+		}
+		return withWireHeaders(req, r.RawHeaders)
+	}
 
 	// 出站 body 与 Content-Encoding:插件未改动 body 且客户端原带编码 → 按原样回放编码后的
 	// 线缆字节并保留 Content-Encoding(保真);否则以 identity 重建并删除 Content-Encoding。
@@ -115,14 +176,9 @@ func ApplyRequestToHTTP(f *Flow, req *http.Request) *http.Request {
 	} else {
 		req.Header.Del("Content-Encoding")
 	}
-	if keepTETrailers {
-		req.Header.Set("TE", "trailers")
-	}
 
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
-	req.Host = r.Host
-	req.RequestURI = "" // 出站请求必须清空
 
 	// 探测客户端原始是否带过 Content-Length(决定出站是否合成这个头)。
 	clientHadCL := false

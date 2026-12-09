@@ -95,6 +95,12 @@ test('流式与透传响应的正文不可编辑：暂停时它根本不在内�
   assert.equal(bodyEditable(paused({ ...base, metadata: { passthrough: true } })), false)
 })
 
+test('超大请求体不可编辑：暂停时它不在内存里', () => {
+  const base = { pausedAt: 'request', request: { method: 'POST', url: 'https://x.test/up', body: '' } }
+  assert.equal(bodyEditable(paused({ ...base })), true)
+  assert.equal(bodyEditable(paused({ ...base, metadata: { requestPassthrough: true } })), false)
+})
+
 /* ── 头行 ── */
 
 test('头行往返：尾部留一行空行，回传时被丢掉', () => {

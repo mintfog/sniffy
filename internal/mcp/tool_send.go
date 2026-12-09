@@ -202,6 +202,10 @@ func (s *Server) requestSpec(in sendRequestInput) (spec flow.RequestSpec, movedF
 		if !ok {
 			return spec, "", fmt.Errorf("HTTP session %q not found; it may have been evicted, and search_sessions lists the current ones", in.FromSession)
 		}
+		if r.BodyStreamed() && in.Body == nil {
+			return spec, "", errors.New("this session's request body was streamed through without being kept, so it can't be resent as captured; " +
+				"give body to send a replacement")
+		}
 		spec.FromID = f.ID
 		spec.Method, spec.URL, spec.Body = r.Method, r.URL, string(r.Body)
 		blueprint = r.URL

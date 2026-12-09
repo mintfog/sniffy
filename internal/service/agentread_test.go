@@ -694,6 +694,46 @@ func TestReadBodyRequestSizeOnly(t *testing.T) {
 	}
 }
 
+// TestReadBodyRequestStreamed 超过缓冲上限、边读边发的请求体报告声明的大小并写明没有副本，不说成空正文；
+// 被阻断、一个字节都没转发的也是如此。
+func TestReadBodyRequestStreamed(t *testing.T) {
+	const size = 16<<20 + 1
+	req, err := http.NewRequest(http.MethodPost, "http://example.test/upload", bytes.NewReader(make([]byte, size)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := flow.BuildRequestFlow(req, flow.ProtoHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ID = "b"
+	f.State = flow.StateBlocked
+	f.Response = &flow.Response{Status: http.StatusOK, Header: map[string][]string{}}
+
+	if dto := SessionDTO(f).Request; dto.Size != size || !dto.BodyNotKept {
+		t.Errorf("会话摘要应带声明的大小与未保存标记: size=%d notKept=%v", dto.Size, dto.BodyNotKept)
+	}
+	svc := newTestService(t)
+	svc.sessions.put(f)
+	d, _ := svc.AgentSession("b", AgentDetailOptions{})
+	if b := d.Request.Body; b == nil || b.Size != size || !strings.Contains(b.Withheld, "without keeping a copy") {
+		t.Errorf("详情: %+v", b)
+	}
+	if _, err := svc.ReadAgentBody("b", BodyReadRequest{Side: BodySideRequest}); err == nil || !strings.Contains(err.Error(), "without keeping a copy") {
+		t.Errorf("read_body: %v", err)
+	}
+}
+
+// gRPC 请求体同样不在 Flow 里（消息记在流会话），但没有超出缓冲上限，不能标成未保存。
+func TestGRPCRequestNotMarkedNotKept(t *testing.T) {
+	f := flow.New(flow.ProtoHTTPS)
+	f.Request = &flow.Request{Method: http.MethodPost, URL: "https://example.test/pkg.Svc/Call",
+		Header: map[string][]string{"Content-Type": {"application/grpc"}}, BodyUnbuffered: true}
+	if SessionDTO(f).Request.BodyNotKept || requestBody(f).notKept {
+		t.Fatal("gRPC 请求不应标成未保存")
+	}
+}
+
 // TestReadBodySniffedMIME 没有 Content-Type 时用嗅探出的类型，去掉参数。
 func TestReadBodySniffedMIME(t *testing.T) {
 	svc := bodyService(t, "", []byte("plain words"))

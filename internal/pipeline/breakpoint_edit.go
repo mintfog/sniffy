@@ -225,7 +225,8 @@ func (e *RequestEdit) apply(r *flow.Request) bool {
 		changed = true
 	}
 
-	if e.Body != nil && *e.Body != string(r.Body) {
+	// 边读边发的请求体不在 Flow 里，出线的始终是客户端发来的字节。
+	if e.Body != nil && !r.BodyUnbuffered && *e.Body != string(r.Body) {
 		r.Body = []byte(*e.Body)
 		changed = true
 	}

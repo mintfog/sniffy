@@ -14,6 +14,7 @@ const (
 	ErrTextSelfRequest        = "请求目标是 Sniffy 的代理监听端口，请将此地址配置为代理服务器"
 	ErrTextRequestTimeout     = "请求超时(响应体不完整)"
 	ErrTextStopped            = "已停止(响应体不完整)"
+	ErrTextBodyNotKept        = "原请求的请求体边收边发，会话里没有保存，无法重发"
 	// ErrTextProxyLoop 是拨号被拒的原因，出现在 Go 错误的中间，如 Get "http://localhost:8080/": 后面。
 	ErrTextProxyLoop = "拒绝连接代理自身的监听端口"
 	// ErrTextOwnPort 是替 AI 助手发的请求连向 Sniffy 自己的监听端口时拨号被拒的原因，同样出现在 Go 错误中间。

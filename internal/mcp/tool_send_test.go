@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"bytes"
 	"net/http"
 	"slices"
 	"strings"
@@ -93,6 +94,38 @@ func TestSendRequestFromSession(t *testing.T) {
 		if strings.Contains(e.Args, "send-secret-31") || len(e.Objects) != 1 {
 			t.Errorf("审计 %+v", e)
 		}
+	}
+}
+
+// TestSendRequestFromSessionBodyNotKept 蓝本的请求体当初边读边发、没有保存时，不能把空正文当原文发出去；
+// 自己给了 body 的照常发。
+func TestSendRequestFromSessionBodyNotKept(t *testing.T) {
+	s, fs := newSendServer(t, Access{Network: true})
+	addFlow(s.svc, "upload", "https://api.example.com/upload", func(f *flow.Flow) {
+		req, err := http.NewRequest(http.MethodPost, f.Request.URL, bytes.NewReader(make([]byte, 16<<20+1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		built, err := flow.BuildRequestFlow(req, flow.ProtoHTTPS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Request = built.Request
+	})
+	cs := connect(t, s, "")
+	text, res := call(t, cs, "send_request", map[string]any{"fromSession": "upload"})
+	if !res.IsError || !strings.Contains(text, "streamed through without being kept") {
+		t.Fatalf("应拒绝发送并说明原因:\n%s", text)
+	}
+	fs.mu.Lock()
+	sent := len(fs.specs)
+	fs.mu.Unlock()
+	if sent != 0 {
+		t.Fatalf("不应发出请求，实际发了 %d 个", sent)
+	}
+	mustCall(t, cs, "send_request", map[string]any{"fromSession": "upload", "body": "replacement"})
+	if spec := fs.last(t); spec.Body != "replacement" || spec.FromID != "upload" {
+		t.Errorf("给了 body 时应照常发送: %+v", spec)
 	}
 }
 

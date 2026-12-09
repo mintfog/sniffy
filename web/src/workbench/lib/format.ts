@@ -235,6 +235,8 @@ export function toRowFromHttp(s: HttpSession, seq: number): TrafficRow {
     resHeadersB64: s.response?.headersB64,
     reqText: s.request.textBody,
     resText: s.response?.textBody,
+    reqBodyNotKept: s.request.bodyNotKept,
+    reqSize: s.request.size,
   }
 }
 

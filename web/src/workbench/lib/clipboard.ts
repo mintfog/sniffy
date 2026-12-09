@@ -155,6 +155,9 @@ export function buildCurl(row: TrafficRow, shell: CurlShell = 'bash', body?: str
     data.push('--data-raw ' + escapeString(body))
     ignoredHeaders.add('content-length')
     inferredMethod = 'POST'
+  } else if (row.reqBodyNotKept) {
+    // 正文没有保存，命令里给不出 --data；留着原 Content-Length，curl 会按它等一个永远不来的正文。
+    ignoredHeaders.add('content-length')
   }
 
   // WebSocket 行的方法记为 WS，握手本身是 GET。

@@ -59,6 +59,7 @@ export interface PausedFlow {
   streamed: boolean
   /** 透传旁路（媒体 / 206 / 超阈值）：正文边收边发落盘，同样不在内存里。 */
   passthrough: boolean
+  requestPassthrough: boolean
 }
 
 const EMPTY_BODY: PausedBody = { base64: '', text: '', size: 0, binary: false, tooLarge: false }
@@ -173,6 +174,7 @@ export function parsePausedFlow(raw: unknown): PausedFlow | null {
     // 这两个标记由抓包侧在调用 onResponse 前写入，用于判定正文编辑能力。
     streamed: meta.stream !== undefined,
     passthrough: meta.passthrough !== undefined,
+    requestPassthrough: meta.requestPassthrough !== undefined,
   }
 }
 
@@ -188,7 +190,7 @@ function reasonOf(statusText: string, status: number): string {
 
 /** 返回该阶段正文是否可载入编辑器。 */
 export function bodyEditable(p: PausedFlow): boolean {
-  if (p.phase === 'request') return !p.requestBody.binary && !p.requestBody.tooLarge
+  if (p.phase === 'request') return !p.requestPassthrough && !p.requestBody.binary && !p.requestBody.tooLarge
   // 流式与透传响应的正文不可编辑；状态行与响应头仍可编辑。
   if (p.streamed || p.passthrough) return false
   return !p.responseBody.binary && !p.responseBody.tooLarge

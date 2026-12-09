@@ -276,6 +276,12 @@ func (a *App) ResendFlow(id string) bool {
 
 	// 会话存储使用快照副本，runResend 在私有 nf 上处理请求。
 	a.Service.ImportFlowStarted(nf.Clone())
+	if src.BodyStreamed() {
+		nf.State = flow.StateErrored
+		nf.Error = flow.ErrTextBodyNotKept
+		a.finishResend(nf)
+		return true
+	}
 	go a.runResend(nf, true)
 	return true
 }

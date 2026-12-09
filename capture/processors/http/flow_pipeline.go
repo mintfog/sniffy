@@ -8,6 +8,7 @@ package http
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -98,6 +99,10 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 		finishFlow(f) // 先记录:h2 的 writeAbort 可能以 panic(ErrAbortHandler) 中断本流
 		return r.writeAbort(reqDecision)
 	case flow.Mock:
+		// 客户端发完请求体才读响应，与整段缓冲时的时序一致；连接也因此能接着复用。
+		if f.Request.BodyStreamed() {
+			_, _ = io.Copy(io.Discard, request.Body)
+		}
 		f.State = flow.StateMocked
 		f.Timing.DurationMs = time.Since(f.Timing.RequestAt).Milliseconds()
 		if activePipeline != nil {
@@ -115,12 +120,15 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 	// 流式意图(gRPC / Accept: text/event-stream)或大体积意图(Range / Accept 媒体)改用
 	// 无总超时的客户端,避免长流与大文件被 10min 总超时强杀。
 	client := sharedHttpClient
+	budget := client.Timeout
+	// 边读边发的请求体在 client.Do 里才从客户端读完，大文件上传可能远超总超时，同样改用无总超时的客户端。
+	streamedUpload := f.Request.BodyStreamed()
 	var cancelUpstream context.CancelFunc
 	var readDeadline time.Time
-	if streamingIntent(request) || largeBodyIntent(request) {
-		if client.Timeout > 0 {
+	if streamingIntent(request) || largeBodyIntent(request) || streamedUpload {
+		if budget > 0 && !streamedUpload {
 			// 豁免掉的那个总超时,普通响应上还要补回来(见下);从发出请求起算,等响应头的时间也计入。
-			readDeadline = time.Now().Add(client.Timeout)
+			readDeadline = time.Now().Add(budget)
 		}
 		client = sharedStreamClient
 		var uctx context.Context
@@ -154,6 +162,10 @@ func runFlowPipeline(server types.Server, request *http.Request, protocol string
 		return r.writeBadGateway()
 	}
 	defer resp.Body.Close()
+	// 上传耗时不计入响应的读取预算，从拿到响应头起算。
+	if streamedUpload && budget > 0 {
+		readDeadline = time.Now().Add(budget)
+	}
 
 	// 流式响应(SSE / gRPC 服务端流 / NDJSON 等):改走增量中继,不缓冲 body。
 	if kind := detectResponseStream(resp); kind != "" {

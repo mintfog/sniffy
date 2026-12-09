@@ -26,7 +26,7 @@ import type { TrafficRow, Tone } from '../lib/types'
 import { cx, EmptyState, LoadingSpinner } from '../ui/primitives'
 import { Button, KVTable } from '../ui/controls'
 import { ResizeHandle } from '../ui/ResizeHandle'
-import { BodyViewer, RawCode, UrlHighlight } from './BodyViewer'
+import { BodyNotKept, BodyViewer, RawCode, UrlHighlight } from './BodyViewer'
 import { useSessionBodies } from '../data/sessionBodies'
 import { openRulesWindow } from '../lib/windows'
 
@@ -276,13 +276,28 @@ export function RequestPane({ row, onClose, showClose = true }: { row: TrafficRo
             <KVTable rows={headers.rows} alt={headers.alt} colLabels={[t('detail.common.nameCol'), t('detail.common.valueCol')]} emptyText={t('detail.req.headers.empty')} />
           </div>
         )}
-        {tab === 'body' && <BodyViewer body={body} kind={reqKind} rowId={row.id} source="request" loading={loading} />}
+        {tab === 'body' &&
+          (row.reqBodyNotKept ? (
+            <BodyNotKept size={row.reqSize ?? 0} />
+          ) : (
+            <BodyViewer body={body} kind={reqKind} rowId={row.id} source="request" loading={loading} />
+          ))}
         {tab === 'cookies' && (
           <div className="h-full overflow-auto">
             <KVTable rows={cookies} colLabels={['Cookie', t('detail.common.valueCol')]} emptyText={t('detail.req.cookies.empty')} />
           </div>
         )}
-        {tab === 'raw' && <RawCode text={buildRawRequest(row, body)} />}
+        {tab === 'raw' &&
+          (row.reqBodyNotKept ? (
+            <div className="flex h-full min-h-0 flex-col">
+              <BodyNotKept size={row.reqSize ?? 0} banner />
+              <div className="min-h-0 flex-1">
+                <RawCode text={buildRawRequest(row, body)} />
+              </div>
+            </div>
+          ) : (
+            <RawCode text={buildRawRequest(row, body)} />
+          ))}
       </div>
     </div>
   )

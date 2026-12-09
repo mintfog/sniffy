@@ -344,6 +344,8 @@ function notice(p: PausedFlow, t: (k: string, o?: Record<string, unknown>) => st
     // 流式与透传正文保持只读，状态行与响应头仍可编辑并写回 Flow.Response。
     if (p.streamed) return t('breakpoints.edit.streamNotice')
     if (p.passthrough) return t('breakpoints.edit.passthroughNotice')
+  } else if (p.requestPassthrough) {
+    return t('breakpoints.edit.requestPassthroughNotice')
   }
   const body = p.phase === 'request' ? p.requestBody : p.responseBody
   if (body.binary) return t('breakpoints.edit.binaryNotice')

@@ -15,6 +15,8 @@ export interface HttpRequest {
   size: number
   /** 正文能按文本展示（单条会话里 body 有内容）；列表与推送不带 body，靠它判断有没有正文可复制。 */
   textBody?: boolean
+  /** 请求体边收边发、会话里没有保存，只知道 size；与真的没有请求体区分开。 */
+  bodyNotKept?: boolean
   timestamp: string
   clientIP: string
   host: string
