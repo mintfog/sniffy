@@ -27,7 +27,7 @@ func hostIPv4Set(t *testing.T) map[string]bool {
 			continue
 		}
 		ip4 := ipnet.IP.To4()
-		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+		if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || isTunAddr(ip4) {
 			continue
 		}
 		set[ip4.String()] = true
@@ -160,7 +160,10 @@ func TestDefaultRouteIP(t *testing.T) {
 		// 无默认路由的沙箱环境:只要求返回空串而不是脏值,不做进一步断言。
 		return
 	}
-	assertRoutableIPv4(t, def)
+	if ip4 := assertRoutableIPv4(t, def); isTunAddr(ip4) {
+		// 虚拟网卡开启时默认出口就是它,不在候选参照集里。
+		return
+	}
 	if !hostIPv4Set(t)[def] {
 		t.Errorf("defaultRouteIP() = %s, 不属于本机任何网卡地址", def)
 	}
@@ -189,7 +192,7 @@ func TestLANIPsAgainstInterfaceEnumeration(t *testing.T) {
 				continue
 			}
 			ip4 := ipnet.IP.To4()
-			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || isTunAddr(ip4) {
 				continue
 			}
 			s := ip4.String()
@@ -238,10 +241,15 @@ func TestLANIPsAgainstInterfaceEnumeration(t *testing.T) {
 	}
 
 	def := defaultRouteIP()
+	wantPreferred := func(a LANAddr) bool { return def != "" && a.IP == def }
+	if ip4 := net.ParseIP(def).To4(); ip4 != nil && isTunAddr(ip4) {
+		iface := defaultRouteIface()
+		wantPreferred = func(a LANAddr) bool { return iface != "" && a.Interface == iface }
+	}
 	preferred := 0
 	for _, a := range got {
-		if a.Preferred != (def != "" && a.IP == def) {
-			t.Errorf("Preferred(%s) = %v, want %v (默认出口=%q)", a.IP, a.Preferred, def != "" && a.IP == def, def)
+		if a.Preferred != wantPreferred(a) {
+			t.Errorf("Preferred(%s) = %v, want %v (默认出口=%q)", a.IP, a.Preferred, wantPreferred(a), def)
 		}
 		if a.Preferred {
 			preferred++

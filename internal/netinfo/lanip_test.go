@@ -273,6 +273,28 @@ func TestFilterFallback(t *testing.T) {
 	})
 }
 
+// TestTunAddressExcluded 虚拟网卡网段内的地址不进候选,默认出口是它时也不标记任何候选;
+// /30 网段外的 172.29.113.5 仍是候选。
+func TestTunAddressExcluded(t *testing.T) {
+	addrs := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("172.29.113.1"), Mask: net.CIDRMask(30, 32)},
+		&net.IPNet{IP: net.ParseIP("172.29.113.2"), Mask: net.CIDRMask(30, 32)},
+		&net.IPNet{IP: net.ParseIP("192.168.1.10"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.ParseIP("172.29.113.5"), Mask: net.CIDRMask(24, 32)},
+	}
+	out := filterFallback(addrs, "172.29.113.1")
+	var got []string
+	for _, a := range out {
+		got = append(got, a.IP)
+		if a.Preferred {
+			t.Errorf("Preferred(%s) = true, 默认出口是虚拟网卡地址时不应标记任何候选", a.IP)
+		}
+	}
+	if len(got) != 2 || got[0] != "192.168.1.10" || got[1] != "172.29.113.5" {
+		t.Fatalf("候选 = %v, want [192.168.1.10 172.29.113.5]", got)
+	}
+}
+
 // TestPreferredFrom 抽出的纯函数覆盖 PreferredLANIP 真实主机上无法触达的「空列表回退回环」分支。
 func TestPreferredFrom(t *testing.T) {
 	if got := preferredFrom(nil); got != "127.0.0.1" {
