@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
+	"time"
 
 	"golang.org/x/net/http2"
 
@@ -45,10 +47,10 @@ func serveHTTP2(server types.Server, conn net.Conn, originalDst, host string, fi
 			server: server, conn: conn, originalDst: originalDst, host: host, firstRequest: firstRequest,
 			scope: scope, byName: net.ParseIP(hostOnly(host)) == nil,
 		},
-		// 每条 stream 的请求读取上限。h2 分流时清掉了连接级绝对超时(tls.go),这里用
-		// ReadTimeout 给每条流的请求读取(含 BuildRequestFlow 里的 io.ReadAll(req.Body))设界,
+		// h2 分流时清掉了连接级绝对超时(tls.go),这里用 ReadTimeout 给每条流的请求体读取设界,
 		// 防止停滞的流(slowloris / 永不半关的客户端流式请求)无限占用 goroutine 与连接。
-		BaseConfig: &http.Server{ReadTimeout: TLSConnectionTimeout},
+		// 它从收到请求头起算,读取期间由 h2RequestBody 续期。
+		BaseConfig: &http.Server{ReadTimeout: h2StreamReadTimeout},
 	})
 	return nil
 }
@@ -104,12 +106,54 @@ func (h *h2Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// x/net 的 Body 恒非 nil，有无正文只能看 ContentLength：没有正文时为 0，未声明长度时为 -1。
+	if r.ContentLength != 0 {
+		body := &h2RequestBody{ReadCloser: r.Body, w: w, renewed: time.Now()}
+		defer body.handlerDone()
+		r.Body = body
+	}
+
 	resp := &h2Responder{w: w}
 	if err := runFlowPipeline(h.server, r, flow.ProtoHTTPS, h.conn.RemoteAddr(), h.conn.LocalAddr(), resp); err != nil {
 		// 响应头可能已经发出，不能再写错误响应。让 http2 框架只复位当前 stream，
 		// 避免把截断的流当作正常 END_STREAM，也不影响同连接上的其它 stream。
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// h2StreamReadTimeout 是 h2 stream 的读期限，续期方式见 h2RequestBody。
+var h2StreamReadTimeout = TLSConnectionTimeout
+
+// h2RequestBody 读请求体时续期 stream 的读期限。x/net 的读期限是到点关闭请求体的计时器，不续期就是读完整个
+// 请求体的总时限；超出缓冲上限的请求体按上游速度边读边发，慢速的大文件上传会被掐断。
+// 续期要经 serve goroutine 中转，故隔半个期限才续一次：两次读取间隔（含客户端停发）超过 (T/2, T] 即放弃 stream。
+type h2RequestBody struct {
+	io.ReadCloser
+	w       http.ResponseWriter
+	renewed time.Time
+
+	// 上游提前响应时，转发 goroutine 在 handler 返回后可能还在读请求体；x/net 此时已把 ResponseWriter 的内部状态
+	// 置 nil 并放回池，再续期会在转发 goroutine 里空指针 panic，整个进程退出。
+	mu   sync.Mutex
+	done bool
+}
+
+func (b *h2RequestBody) Read(p []byte) (int, error) {
+	if now := time.Now(); now.Sub(b.renewed) >= h2StreamReadTimeout/2 {
+		b.renewed = now
+		b.mu.Lock()
+		if !b.done {
+			_ = http.NewResponseController(b.w).SetReadDeadline(now.Add(h2StreamReadTimeout))
+		}
+		b.mu.Unlock()
+	}
+	return b.ReadCloser.Read(p)
+}
+
+func (b *h2RequestBody) handlerDone() {
+	b.mu.Lock()
+	b.done = true
+	b.mu.Unlock()
 }
 
 // h2Responder 是 HTTP/2 的 responder:经 stream 的 http.ResponseWriter 写回。

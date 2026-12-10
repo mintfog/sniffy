@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/base64"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -296,5 +298,115 @@ func TestWriteFaithfulHandshakeKeepsExtensions(t *testing.T) {
 	}
 	if strings.Contains(b.String(), "Proxy-Authorization") {
 		t.Fatalf("不应转发代理凭据: %q", b.String())
+	}
+}
+
+// dialThroughProxy 起一个以 handler 为源站的上游与本包代理，返回经代理握手好的 gorilla 客户端。
+func dialThroughProxy(t *testing.T, handler func(*gws.Conn)) *gws.Conn {
+	t.Helper()
+	var upgrader gws.Upgrader
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		handler(c)
+	}))
+	t.Cleanup(up.Close)
+	upAddr := strings.TrimPrefix(up.URL, "http://")
+	proxyAddr, _ := startProxy(t, upAddr, newMockServer())
+
+	dialer := gws.Dialer{
+		NetDial:          func(network, addr string) (net.Conn, error) { return net.Dial("tcp", proxyAddr) },
+		HandshakeTimeout: 5 * time.Second,
+	}
+	ws, _, err := dialer.Dial("ws://"+upAddr+"/", nil)
+	if err != nil {
+		t.Fatalf("握手失败: %v", err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+	return ws
+}
+
+func requireCloseCode(t *testing.T, err error, code int, text string) {
+	t.Helper()
+	var ce *gws.CloseError
+	if !errors.As(err, &ce) || ce.Code != code || ce.Text != text {
+		t.Fatalf("应收到 Close(%d, %q), 实得 %v", code, text, err)
+	}
+}
+
+// TestWSProxyClientInitiatedCloseHandshake 客户端发起关闭时，源站回应的 Close 帧经代理转回客户端。
+func TestWSProxyClientInitiatedCloseHandshake(t *testing.T) {
+	ws := dialThroughProxy(t, func(c *gws.Conn) {
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	})
+
+	msg := gws.FormatCloseMessage(gws.CloseNormalClosure, "bye")
+	if err := ws.WriteControl(gws.CloseMessage, msg, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("发送 Close: %v", err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _, err := ws.ReadMessage()
+	// gorilla 源站默认回应同一关闭码、不带原因文本。
+	requireCloseCode(t, err, gws.CloseNormalClosure, "")
+}
+
+// TestWSProxyServerInitiatedCloseHandshake 源站发起关闭时，客户端回应的 Close 帧经代理转回源站。
+func TestWSProxyServerInitiatedCloseHandshake(t *testing.T) {
+	serverGot := make(chan error, 1)
+	ws := dialThroughProxy(t, func(c *gws.Conn) {
+		msg := gws.FormatCloseMessage(gws.CloseGoingAway, "shutdown")
+		if err := c.WriteControl(gws.CloseMessage, msg, time.Now().Add(5*time.Second)); err != nil {
+			serverGot <- err
+			return
+		}
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, _, err := c.ReadMessage()
+		serverGot <- err
+	})
+
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _, err := ws.ReadMessage()
+	requireCloseCode(t, err, gws.CloseGoingAway, "shutdown")
+	requireCloseCode(t, <-serverGot, gws.CloseGoingAway, "")
+}
+
+// TestWSProxyCloseHandshakeTimeout 源站收到 Close 后不回应时，代理在超时后关闭两端。
+func TestWSProxyCloseHandshakeTimeout(t *testing.T) {
+	upstreamClosed := make(chan struct{})
+	old := closeHandshakeTimeout
+	closeHandshakeTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { closeHandshakeTimeout = old })
+	ws := dialThroughProxy(t, func(c *gws.Conn) {
+		defer close(upstreamClosed)
+		c.SetCloseHandler(func(int, string) error { return nil })
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				break
+			}
+		}
+		_, _ = io.Copy(io.Discard, c.UnderlyingConn())
+	})
+
+	msg := gws.FormatCloseMessage(gws.CloseNormalClosure, "")
+	if err := ws.WriteControl(gws.CloseMessage, msg, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatalf("发送 Close: %v", err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _, err := ws.ReadMessage()
+	var ce *gws.CloseError
+	if !errors.As(err, &ce) || ce.Code != gws.CloseAbnormalClosure {
+		t.Fatalf("应以 %d 结束(没收到 Close 帧), 实得 %v", gws.CloseAbnormalClosure, err)
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("超时后代理应关闭上游连接")
 	}
 }

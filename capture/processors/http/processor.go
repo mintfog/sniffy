@@ -384,9 +384,27 @@ type clientRequestBody struct {
 	eof        atomic.Bool
 	// linger 置位后不再续读期限，让 lingerClose 设的期限同样约束仍在读的转发 goroutine。
 	linger atomic.Bool
+
+	// expect 仅在客户端带了 Expect: 100-continue 时非 nil，构造后不再改动。
+	expect *expectContinue
+}
+
+// expectContinue 记录还没回给客户端的 100 Continue。mu 让补发 100 与写最终响应互斥：
+// 最终响应开写后再补发，客户端会把 100 当成下一个请求的响应。
+type expectContinue struct {
+	pending      atomic.Bool
+	mu           sync.Mutex
+	conn         net.Conn
+	writeTimeout time.Duration
 }
 
 func (b *clientRequestBody) Read(p []byte) (int, error) {
+	if b.expect != nil && b.expect.pending.Load() {
+		if err := b.expect.write(); err != nil {
+			b.readFailed.Store(true)
+			return 0, err
+		}
+	}
 	if b.timeout > 0 && !b.linger.Load() {
 		_ = b.conn.SetReadDeadline(time.Now().Add(b.timeout))
 	}
@@ -404,6 +422,35 @@ func (b *clientRequestBody) unread() bool { return !b.eof.Load() && !b.readFaile
 
 func (b *clientRequestBody) Close() error { return b.rc.Close() }
 
+const continueResponse = "HTTP/1.1 100 Continue\r\n\r\n"
+
+// write 回 100 Continue。推迟到第一次读正文才回：读正文前就应答的请求，客户端不必再发正文。
+func (e *expectContinue) write() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.pending.Swap(false) {
+		return nil
+	}
+	deadline := time.Time{}
+	if e.writeTimeout > 0 {
+		deadline = time.Now().Add(e.writeTimeout)
+	}
+	_ = e.conn.SetWriteDeadline(deadline)
+	_, err := io.WriteString(e.conn, continueResponse)
+	return err
+}
+
+// skipContinue 须在写最终响应之前调用；正在补发的 100 会先写完。
+func (b *clientRequestBody) skipContinue() {
+	e := b.expect
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.pending.Store(false)
+	e.mu.Unlock()
+}
+
 // guardRequestBody 就地把 request.Body 换成 clientRequestBody；无 body 或拿不到连接时
 // 返回 nil。返回值供调用方在处理结束后判断请求体是否读全。
 func (p *Processor) guardRequestBody(server types.Server, request *http.Request) *clientRequestBody {
@@ -412,6 +459,10 @@ func (p *Processor) guardRequestBody(server types.Server, request *http.Request)
 		return nil
 	}
 	b := &clientRequestBody{rc: request.Body, conn: conn, timeout: readTimeoutOf(server)}
+	if request.ProtoAtLeast(1, 1) && headerHasToken(request.Header, "Expect", "100-continue") {
+		b.expect = &expectContinue{conn: conn, writeTimeout: writeTimeoutOf(server)}
+		b.expect.pending.Store(true)
+	}
 	request.Body = b
 	return b
 }
@@ -673,8 +724,13 @@ func (p *Processor) forwardDirect(server types.Server, request *http.Request, cl
 		return p.writeAbort(server, flow.AbortDecision(http.StatusLoopDetected, selfRequestReason))
 	}
 	resp, err := client.Do(request)
+	// 标准库 Transport 在另一个 goroutine 里写请求体，上游提前应答时那边可能才开始读正文。
+	if b, ok := request.Body.(*clientRequestBody); ok {
+		b.skipContinue()
+	}
 	if err != nil {
 		server.LogError("请求失败: %v", err)
+		p.armWriteDeadline(server)
 		writer := p.conn.GetWriter()
 		_, _ = writer.WriteString(BadGatewayResponse)
 		return writer.Flush()

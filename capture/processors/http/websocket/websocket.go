@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -96,12 +97,18 @@ func (p *Processor) armClientWriteDeadline(server types.Server) {
 	_ = p.conn.GetConn().SetWriteDeadline(deadline)
 }
 
-// proxyFrames 帧级双向代理。任一方向结束(对端关闭/出错/收到 Close 帧)即关闭两端,
-// 唤醒另一方向阻塞中的读,既不泄漏 goroutine,也不因空闲读超时误杀长连接。
+// closeHandshakeTimeout 是一侧的 Close 帧转发出去后,等另一侧回应 Close 的最长时间。
+var closeHandshakeTimeout = 5 * time.Second
+
+// proxyFrames 帧级双向代理。某方向转发完 Close 帧后,另一方向继续中继,让对端回应的
+// Close 帧转回发起方,直到另一方向也结束或 closeHandshakeTimeout 到期;其余结束原因
+// (对端关闭/出错)立即关闭两端。关闭连接会唤醒另一方向阻塞中的读,故不设空闲读超时也不泄漏 goroutine。
 func (p *Processor) proxyFrames(server types.Server, clientConn net.Conn, clientBr *bufio.Reader, upstream net.Conn, upstreamBr *bufio.Reader) {
 	// 清除连接上残留的绝对超时(wss 在 TLS 握手后曾被设超时;WebSocket 长连接需置零)。
 	clearRawDeadline(clientConn)
 	clearRawDeadline(upstream)
+	// 转发 goroutine 在最后一次读写连接之后才用到这个值;那时再读包级变量,会与测试随后的改写构成数据竞争。
+	timeout := closeHandshakeTimeout
 
 	var once sync.Once
 	closeBoth := func() {
@@ -111,34 +118,48 @@ func (p *Processor) proxyFrames(server types.Server, clientConn net.Conn, client
 		})
 	}
 
+	var (
+		finished   atomic.Int32
+		closeTimer *time.Timer
+	)
+	pump := func(src *bufio.Reader, dst io.Writer, maskOut bool, direction string) {
+		sentClose := p.pumpFrames(server, src, dst, maskOut, direction)
+		if finished.Add(1) == 2 || !sentClose {
+			closeBoth()
+			return
+		}
+		closeTimer = time.AfterFunc(timeout, closeBoth)
+	}
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 	// 客户端 → 上游:客户端帧带掩码;作为客户端发往上游须(重新)加掩。
 	go func() {
 		defer wg.Done()
-		defer closeBoth()
-		p.pumpFrames(server, clientBr, upstream, true, flow.WSClientToServer)
+		pump(clientBr, upstream, true, flow.WSClientToServer)
 	}()
 	// 上游 → 客户端:上游(服务端)帧无掩码;发往客户端不加掩。
 	go func() {
 		defer wg.Done()
-		defer closeBoth()
-		p.pumpFrames(server, upstreamBr, clientConn, false, flow.WSServerToClient)
+		pump(upstreamBr, clientConn, false, flow.WSServerToClient)
 	}()
 	wg.Wait()
+	if closeTimer != nil {
+		closeTimer.Stop()
+	}
 	server.LogInfo("WebSocket连接正常关闭")
 }
 
 // pumpFrames 从 src 逐帧读出:数据帧经插件拦截/记录(可被改写或丢弃),控制帧原样转发;
-// 再按 maskOut 角色写到 dst。收到 Close 帧时转发后结束本方向。
-func (p *Processor) pumpFrames(server types.Server, src *bufio.Reader, dst io.Writer, maskOut bool, direction string) {
+// 再按 maskOut 角色写到 dst。收到 Close 帧时转发后结束本方向,返回 true。
+func (p *Processor) pumpFrames(server types.Server, src *bufio.Reader, dst io.Writer, maskOut bool, direction string) (sentClose bool) {
 	for {
 		fr, err := readFrame(src)
 		if err != nil {
 			if err != io.EOF {
 				server.LogDebug("WebSocket %s 读帧结束: %v", direction, err)
 			}
-			return
+			return false
 		}
 		if fr.isData() {
 			data, drop := p.handleFrameData(fr.payload, direction, server)
@@ -149,10 +170,10 @@ func (p *Processor) pumpFrames(server types.Server, src *bufio.Reader, dst io.Wr
 		}
 		if err := writeFrame(dst, fr, maskOut); err != nil {
 			server.LogDebug("WebSocket %s 写帧失败: %v", direction, err)
-			return
+			return false
 		}
 		if fr.opcode == opClose {
-			return // 关闭帧已转发,本方向结束
+			return true
 		}
 	}
 }
