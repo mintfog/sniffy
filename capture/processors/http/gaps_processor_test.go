@@ -382,6 +382,43 @@ func TestHandleHttpProtocolRoutesWebSocket(t *testing.T) {
 	}
 }
 
+// TestHandleHttpProtocolWebSocketConnectionTokens Connection 里只要含 upgrade 这个 token 就按 WebSocket
+// 握手原样转给源站;当成普通请求的话,Connection/Upgrade 作为逐跳头被剥掉,源站拒绝升级。
+func TestHandleHttpProtocolWebSocketConnectionTokens(t *testing.T) {
+	for _, tt := range []struct{ name, connection string }{
+		{"Node 内置 WebSocket", "Connection: upgrade\r\n"},
+		{"旧版 Firefox", "Connection: keep-alive, Upgrade\r\n"},
+		{"分成两行", "Connection: keep-alive\r\nConnection: Upgrade\r\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			preserveHTTPGlobals(t)
+			addr, gotHead := startHeadRecordingUpstream(t,
+				"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			server := newMockServer()
+			raw := newMockConn("GET http://" + addr + "/ws HTTP/1.1\r\nHost: " + addr + "\r\n" +
+				"Upgrade: websocket\r\n" + tt.connection +
+				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+			conn := newMockConnection(raw, server)
+			p := New(conn).(*Processor)
+			if err := p.handleHttpProtocol(server, conn.GetReader(), conn.GetWriter()); err != nil {
+				t.Fatalf("handleHttpProtocol: %v", err)
+			}
+
+			select {
+			case head := <-gotHead:
+				if !strings.Contains(head, "Upgrade: websocket\r\n"+tt.connection) {
+					t.Fatalf("源站收到的握手缺了升级头:\n%s", head)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("上游未在超时内收到握手")
+			}
+			if !strings.HasPrefix(raw.WrittenData(), "HTTP/1.1 101 ") {
+				t.Fatalf("客户端应收到 101,实得 %q", raw.WrittenData())
+			}
+		})
+	}
+}
+
 // TestPeekHeaderLFOnlyAndMalformedLine 仅用 LF 的实现要能解析,不带冒号的行直接丢掉
 // (否则会拼出一个空名头污染保真回放)。
 func TestPeekHeaderLFOnlyAndMalformedLine(t *testing.T) {

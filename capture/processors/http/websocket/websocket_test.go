@@ -209,10 +209,34 @@ func TestIsWebSocketRequest(t *testing.T) {
 			expected: false,
 		},
 		{
-			name: "Case sensitive test",
+			name: "Upgrade 不区分大小写",
 			headers: map[string]string{
-				"Upgrade":    "WebSocket", // 大小写不同
+				"Upgrade":    "WebSocket",
 				"Connection": "Upgrade",
+			},
+			expected: true,
+		},
+		{
+			name: "Connection 小写(Node 内置 WebSocket)",
+			headers: map[string]string{
+				"Upgrade":    "websocket",
+				"Connection": "upgrade",
+			},
+			expected: true,
+		},
+		{
+			name: "Connection 含多个 token(旧版 Firefox)",
+			headers: map[string]string{
+				"Upgrade":    "websocket",
+				"Connection": "keep-alive, Upgrade",
+			},
+			expected: true,
+		},
+		{
+			name: "upgrade 只是另一个 token 的一部分",
+			headers: map[string]string{
+				"Upgrade":    "websocket",
+				"Connection": "keep-alive, upgraded",
 			},
 			expected: false,
 		},

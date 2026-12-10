@@ -11,10 +11,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/mintfog/sniffy/capture/types"
 	"github.com/mintfog/sniffy/internal/flow"
@@ -260,7 +263,9 @@ func (p *Processor) resolveProcessAsync() {
 	}()
 }
 
-// IsWebSocketRequest 检查请求是否为WebSocket升级请求
+// IsWebSocketRequest 检查请求是否为 WebSocket 升级请求:Upgrade 为 websocket,Connection 含 upgrade 这个
+// token(如 Node 的 "upgrade"、旧版 Firefox 的 "keep-alive, Upgrade"),都不区分大小写(RFC 6455 4.2.1)。
 func IsWebSocketRequest(request *http.Request) bool {
-	return request.Header.Get("Upgrade") == "websocket" && request.Header.Get("Connection") == "Upgrade"
+	return strings.EqualFold(request.Header.Get("Upgrade"), "websocket") &&
+		httpguts.HeaderValuesContainsToken(request.Header["Connection"], "upgrade")
 }
