@@ -28,7 +28,7 @@ type dialContextFunc func(context.Context, string, string) (net.Conn, error)
 
 var upstreamDialContext atomic.Pointer[dialContextFunc]
 
-// SetDialContext 注入上游连接检查；nil 恢复默认拨号。
+// SetDialContext 注入连接源站 address(host:port)的方式，是否经上游代理由它决定；nil 恢复直连。
 func SetDialContext(dial func(context.Context, string, string) (net.Conn, error)) {
 	if dial == nil {
 		upstreamDialContext.Store(nil)

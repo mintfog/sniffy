@@ -98,6 +98,7 @@ func SetOutboundTLSPolicy(p *outboundtls.Policy) {
 func init() {
 	sharedHttpClient = newDefaultUpstreamClient()
 	sharedStreamClient = StreamClientFrom(sharedHttpClient)
+	websocket.SetDialContext(dialWebSocketOrigin)
 }
 
 func newDefaultUpstreamClient() *http.Client {

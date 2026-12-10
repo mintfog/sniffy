@@ -18,7 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mintfog/sniffy/capture/processors/http/websocket"
 	"github.com/mintfog/sniffy/capture/types"
 )
 
@@ -39,7 +38,6 @@ func SetDialContext(dial func(context.Context, string, string) (net.Conn, error)
 		fn := dialContextFunc(dial)
 		tunnelDialContext.Store(&fn)
 	}
-	websocket.SetDialContext(dial)
 }
 
 // SetUpstreamProxy 下发直通隧道使用的上游代理(nil 表示直连)。
@@ -142,19 +140,29 @@ func relayHalf(dst net.Conn, src io.Reader, srcConn net.Conn, idle time.Duration
 // transparent 表示连接经虚拟网卡而来,上游在本机时直连(见 UpstreamProxy.For)。直连失败返回
 // *TunnelDialError。
 func dialTunnelTarget(host string, transparent bool) (net.Conn, error) {
+	return dialTarget(context.Background(), host, tunnelUpstream.Load().For(transparent))
+}
+
+// dialWebSocketOrigin 为解密后的 WebSocket 连接源站 address(host:port),上游代理的选用与其余出站一致。
+func dialWebSocketOrigin(ctx context.Context, _, address string) (net.Conn, error) {
+	return dialTarget(ctx, address, tunnelUpstream.Load().For(types.IsTransparent(ctx)))
+}
+
+// dialTarget 建立到 host(host:port)的连接:up 为 nil 时直连,否则经上游代理 up CONNECT。直连
+// 失败返回 *TunnelDialError。
+func dialTarget(ctx context.Context, host string, up *url.URL) (net.Conn, error) {
 	dial := (&net.Dialer{Timeout: TLSHandshakeTimeout}).DialContext
 	if fn := tunnelDialContext.Load(); fn != nil {
 		dial = *fn
 	}
-	up := tunnelUpstream.Load().For(transparent)
 	if up == nil {
-		conn, err := dial(context.Background(), "tcp", host)
+		conn, err := dial(ctx, "tcp", host)
 		if err != nil {
 			return nil, &TunnelDialError{Host: host, Err: err}
 		}
 		return conn, nil
 	}
-	praw, err := dial(context.Background(), "tcp", proxyDialAddr(up))
+	praw, err := dial(types.WithoutDialPin(ctx), "tcp", proxyDialAddr(up))
 	if err != nil {
 		return nil, fmt.Errorf("连接上游代理 %s: %w", up.Host, err)
 	}
