@@ -59,7 +59,7 @@ func shownPlugin(info plugin.Info) pluginWriteOutput {
 	}
 }
 
-const pluginWriteNote = "URL patterns match the whole URL: * alone matches any URL, a leading or trailing * matches a suffix or prefix, *text* matches a substring. " +
+const pluginWriteNote = "URL patterns match the whole URL, scheme and path included; * matches any characters and can appear anywhere, e.g. *.example.com/* or https://api.example.com/*/users. " +
 	"test_plugin tries source on a captured session first; get_reference with topic plugin_api describes the API."
 
 var savePluginTool = &sdk.Tool{

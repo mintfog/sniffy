@@ -163,7 +163,7 @@ The body is a **patch**; send only what changes.
 curl -X PUT "$SNIFFY_API/api/plugins/add-header/manifest" \
   -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"priority": 10, "whitelist": ["*.example.com"]}'
+  -d '{"priority": 10, "whitelist": ["*.example.com/*"]}'
 ```
 
 Returns 200 with `data` omitted — re-run `GET /api/plugins` to see the updated manifest.

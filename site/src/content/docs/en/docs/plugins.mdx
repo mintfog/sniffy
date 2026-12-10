@@ -279,7 +279,7 @@ Each plugin is a folder in the user plugins directory containing a `plugin.json`
 | `settings`       | Exposed to the script as the read-only `settings` object    |
 | `settingsSchema` | Defines the settings form for `settings` |
 
-Matching is blacklist first: a blacklist match skips the plugin; an empty whitelist matches everything, otherwise one of its patterns must match. Patterns use `*` against the URL.
+Matching is blacklist first: a blacklist match skips the plugin; an empty whitelist matches everything, otherwise one of its patterns must match. A pattern is compared with the full URL, including the scheme, path, and query string, from start to end. `*` can appear anywhere and matches any characters, `/` included; a pattern without `*` must equal the URL exactly. A host-only pattern such as `*.example.com` therefore matches no request; write `*.example.com/*` to cover the subdomains. Likewise, `https://api.example.com/*/users` does not match `https://api.example.com/v1/users?page=2`.
 
 Each `settingsSchema` entry can carry `key`, `label`, `type` (`string` / `text` / `number` / `boolean` / `enum`), `description`, `default`, `placeholder`, and — for `enum` — `options`.
 

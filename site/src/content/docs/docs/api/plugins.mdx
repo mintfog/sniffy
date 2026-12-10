@@ -163,7 +163,7 @@ jq -n --rawfile src plugin.js '{source: $src}' \
 curl -X PUT "$SNIFFY_API/api/plugins/add-header/manifest" \
   -H "Authorization: Bearer $SNIFFY_API_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"priority": 10, "whitelist": ["*.example.com"]}'
+  -d '{"priority": 10, "whitelist": ["*.example.com/*"]}'
 ```
 
 成功返回 200，`data` 缺省——要拿更新后的清单请重新 `GET /api/plugins`。

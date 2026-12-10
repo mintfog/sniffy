@@ -442,19 +442,30 @@ func copyValueJSON(v any, path string, seen map[uintptr]bool, depth int, dropped
 	return nil, false
 }
 
-// matchPattern 支持 *、prefix*、*suffix、精确匹配。
+// matchPattern 按整串匹配 URL，* 可出现在任意位置并匹配任意字符序列；空模式匹配全部。
+// 首段贴住开头、末段贴住结尾，中段依次取最靠左的出现位置。
+// 每请求每插件都会调用，逐段切分而不分配内存。
 func matchPattern(pattern, s string) bool {
-	if pattern == "*" || pattern == "" {
+	if pattern == "" {
 		return true
 	}
-	if strings.HasPrefix(pattern, "*") && strings.HasSuffix(pattern, "*") && len(pattern) > 1 {
-		return strings.Contains(s, strings.Trim(pattern, "*"))
+	head, rest, hasStar := strings.Cut(pattern, "*")
+	if !hasStar {
+		return pattern == s
 	}
-	if strings.HasSuffix(pattern, "*") {
-		return strings.HasPrefix(s, strings.TrimSuffix(pattern, "*"))
+	if !strings.HasPrefix(s, head) {
+		return false
 	}
-	if strings.HasPrefix(pattern, "*") {
-		return strings.HasSuffix(s, strings.TrimPrefix(pattern, "*"))
+	s = s[len(head):]
+	for {
+		seg, more, isMiddle := strings.Cut(rest, "*")
+		if !isMiddle {
+			return strings.HasSuffix(s, seg)
+		}
+		i := strings.Index(s, seg)
+		if i < 0 {
+			return false
+		}
+		s, rest = s[i+len(seg):], more
 	}
-	return pattern == s
 }

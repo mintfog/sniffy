@@ -279,7 +279,7 @@ function onRequest(f) {
 | `settings`       | 以只读的 `settings` 对象暴露给脚本                         |
 | `settingsSchema` | 定义 `settings` 的配置表单                                 |
 
-匹配顺序是先黑后白：命中黑名单直接跳过；白名单为空则匹配全部，否则必须命中其中之一。模式用 `*` 通配 URL。
+匹配顺序是先黑后白：命中黑名单直接跳过；白名单为空则匹配全部，否则必须命中其中之一。模式与完整 URL（含协议、路径与查询串）从头到尾比较，`*` 可写在任意位置，匹配包括 `/` 在内的任意字符；不带 `*` 时要求与 URL 完全相同。因此只写主机的 `*.example.com` 匹配不到请求，限定子域名要写 `*.example.com/*`；`https://api.example.com/*/users` 也不匹配带查询串的 `https://api.example.com/v1/users?page=2`。
 
 `settingsSchema` 的每一项可以有 `key`、`label`、`type`（`string` / `text` / `number` / `boolean` / `enum`）、`description`、`default`、`placeholder`，`enum` 另有 `options`。
 

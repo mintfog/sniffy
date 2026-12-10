@@ -72,7 +72,7 @@ func hookHasLog(p *Plugin, level, needle string) bool {
 	return false
 }
 
-// 验证插件 URL 匹配模式：星号仅在首尾表示通配，中间位置按字面比较。
+// 验证插件 URL 匹配模式：整串匹配，* 在任意位置都匹配任意字符序列。
 func TestHookMatchPatternForms(t *testing.T) {
 	const target = "https://api.example.com/v1/users"
 	cases := []struct {
@@ -82,16 +82,24 @@ func TestHookMatchPatternForms(t *testing.T) {
 	}{
 		{"单星全放行", "*", true},
 		{"空串全放行", "", true},
-		{"双星去星后为空串,Contains 恒真", "**", true},
+		{"连续星号全放行", "**", true},
 		{"前缀命中", "https://api.*", true},
 		{"前缀不命中", "https://cdn.*", false},
 		{"后缀命中", "*/users", true},
 		{"后缀不命中", "*/orders", false},
-		{"前后带星走 Contains 命中", "*example.com*", true},
-		{"前后带星走 Contains 不命中", "*example.org*", false},
+		{"前后带星匹配子串", "*example.com*", true},
+		{"前后带星子串不存在", "*example.org*", false},
 		{"精确命中", target, true},
 		{"精确比较不做前缀放宽", "https://api.example.com/v1", false},
-		{"中间星号不作通配", "https://api*users", false},
+		{"中间星号通配", "https://api*users", true},
+		{"子域名与路径通配", "https://*.example.com/*", true},
+		{"子域名通配不命中其他域", "https://*.example.org/*", false},
+		{"省略协议的子域名通配", "*.example.com/*", true},
+		{"不带路径的主机模式不命中带路径的 URL", "*.example.com", false},
+		{"路径中段通配", "https://api.example.com/*/users", true},
+		{"多处通配按顺序命中", "*api*v1*users", true},
+		{"多处通配顺序不符", "*users*api*", false},
+		{"末段与中段不可重叠", "*users*users", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
