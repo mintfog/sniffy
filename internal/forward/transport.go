@@ -319,7 +319,7 @@ func (t *Transport) fallback(req *http.Request, body []byte) (*http.Response, er
 func (t *Transport) acquire(ctx context.Context, u *url.URL, proxyURL *url.URL) (*persistConn, bool, bool, error) {
 	key := connKey(u, proxyURL)
 	if originalDst, ok := pinnedOriginalDst(ctx, u); ok && proxyURL == nil {
-		// 透明连接的请求连的是应用的原始目标：同一域名、不同原始目标的连接不能互相复用。
+		// 标注了拨号目标的请求连的是客户端解析出的地址：同一域名、不同目标的连接不能互相复用。
 		key += "\x00" + originalDst
 	}
 	for pc := t.getIdle(key); pc != nil; pc = t.getIdle(key) {

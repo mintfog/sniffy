@@ -95,9 +95,6 @@ type Logger interface {
 	Warn(msg string, args ...interface{})
 }
 
-// ProcessorFactory 处理器工厂函数类型
-type ProcessorFactory func(conn Connection) ProtocolProcessor
-
 // PacketHandler 数据包处理接口
 type PacketHandler interface {
 	// HandleConnection 处理TCP连接

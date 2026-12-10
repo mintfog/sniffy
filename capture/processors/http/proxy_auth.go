@@ -47,10 +47,6 @@ func checkProxyAuthorization(r *http.Request) bool {
 	if c == nil || !c.enabled {
 		return true
 	}
-	// 凭据不全时一律拒绝:否则任何人都能用空密码猜中(`Basic dXNlcjo=`)。
-	if c.username == "" || c.password == "" {
-		return false
-	}
 	raw := strings.TrimSpace(r.Header.Get(proxyAuthorizationHeader))
 	if len(raw) < len("Basic ") || !strings.EqualFold(raw[:len("Basic ")], "Basic ") {
 		return false
@@ -59,13 +55,19 @@ func checkProxyAuthorization(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	parts := strings.SplitN(string(decoded), ":", 2)
-	if len(parts) != 2 {
+	username, password, ok := strings.Cut(string(decoded), ":")
+	return ok && c.matches(username, password)
+}
+
+// matches 报告客户端出示的用户名与密码是否与监听端要求的一致。HTTP 代理与 SOCKS5 共用。
+func (c *proxyAuthConfig) matches(username, password string) bool {
+	// 凭据不全时一律拒绝:否则任何人都能用空密码猜中(`Basic dXNlcjo=`)。
+	if c.username == "" || c.password == "" {
 		return false
 	}
 	// 两侧都先算完再合并:用 && 短路会因「是否继续比较密码」而泄漏用户名是否命中。
-	userOK := constantTimeEqualString(parts[0], c.username)
-	passOK := constantTimeEqualString(parts[1], c.password)
+	userOK := constantTimeEqualString(username, c.username)
+	passOK := constantTimeEqualString(password, c.password)
 	return userOK && passOK
 }
 

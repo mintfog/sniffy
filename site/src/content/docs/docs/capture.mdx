@@ -17,7 +17,6 @@ Sniffy 通过代理捕获流量。使用前，需要将目标客户端的代理�
 | `CONNECT`                   | 按解密范围决定 MITM 解密还是直通隧道             |
 | HTTP Upgrade 到 WebSocket   | 记录握手与之后的每一帧                           |
 | SOCKS5 握手                 | 按 SOCKS5 代理处理                               |
-| 其他 TCP                    | 原样转发，只记录连接层信息                       |
 
 ## 系统代理
 
@@ -80,6 +79,8 @@ curl --proxy http://127.0.0.1:8080 \
 
 SOCKS5 适合那些只支持 SOCKS 不支持 HTTP 代理的程序。经 SOCKS5 进来的 HTTP / HTTPS 流量与 HTTP 代理走同一套处理，解密范围、规则、插件一样生效。
 
+其他 TCP 流量（如 SSH、数据库连接）原样转发，不会记录。握手时不声明应用层协议（ALPN）的 HTTPS 客户端（如 Java 的 HttpsURLConnection）只在 443 端口上解密，其他端口的这类连接原样转发。只支持 TCP 连接，UDP 不经 SOCKS5 转发。
+
 ## 抓另一台机器或手机
 
 Sniffy 默认监听 `0.0.0.0`，局域网内的其他设备可以直接连过来。把对方的代理服务器填成运行 Sniffy 的机器的内网地址，端口填 `8080`。
@@ -107,7 +108,7 @@ Sniffy 默认监听 `0.0.0.0`，局域网内的其他设备可以直接连过来
 
 ## 代理认证
 
-代理监听地址对局域网开放时，可在「设置 - 代理与网络 - Sniffy 代理认证」中启用账号密码，限制代理访问。客户端需提供 Basic 凭据，否则会收到 `407 Proxy Authentication Required`。
+代理监听地址对局域网开放时，可在「设置 - 代理与网络 - Sniffy 代理认证」中启用账号密码，限制代理访问。HTTP 代理客户端需提供 Basic 凭据，否则会收到 `407 Proxy Authentication Required`；SOCKS5 客户端需使用同一组账号密码认证，否则连接会被拒绝。
 
 账号与密码都是必填。密码保存在配置区的 `config.json`（权限 `0600`），对外接口只以 `proxyPasswordSet` 布尔值暴露，不会回传明文。
 

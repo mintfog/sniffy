@@ -29,13 +29,13 @@ import (
 // 每个 h2 stream 即一条独立 Flow,多个 stream 共享同一连接、由 ServeConn 并发驱动;
 // 管道以 RWMutex 快照实现且 Flow 互不共享,故并发安全。ServeConn 阻塞到连接结束才返回。
 //
-// originalDst 非空表示这是透明连接，值为应用要连的原始目标，host 是握手时所用的 host:port，
+// originalDst 非空表示这是透明连接，值为应用要连的原始目标；dialPin 见 Processor.dialPin；host 是握手时所用的 host:port，
 // firstRequest 是从这条连接的读方向解析出的首个请求（见 peekedTLSConn）。
 //
 // scope 是连接的抓取范围快照：这条连接按握手主机判定在范围内。握手主机是域名时，其上 :authority 在范围外的
 // 请求（连接合并）回 421，客户端会为它另开连接、按新的 SNI 判定；握手主机是 IP 时（经 HTTPDNS 连 IP），:authority
 // 本就与之不同，请求沿用连接的判定，回 421 只会让客户端连回同一个 IP、再次被拒。
-func serveHTTP2(server types.Server, conn net.Conn, originalDst, host string, firstRequest *h2FirstRequest, scope *capturescope.Scope) error {
+func serveHTTP2(server types.Server, conn net.Conn, originalDst, dialPin, host string, firstRequest *h2FirstRequest, scope *capturescope.Scope) error {
 	srv := &http2.Server{
 		// h2 是长连接:整连接空闲到点回收以防 goroutine / 连接泄漏(活跃 stream 会刷新该计时)。
 		IdleTimeout: TLSConnectionTimeout,
@@ -44,7 +44,7 @@ func serveHTTP2(server types.Server, conn net.Conn, originalDst, host string, fi
 	}
 	srv.ServeConn(conn, &http2.ServeConnOpts{
 		Handler: &h2Handler{
-			server: server, conn: conn, originalDst: originalDst, host: host, firstRequest: firstRequest,
+			server: server, conn: conn, originalDst: originalDst, dialPin: dialPin, host: host, firstRequest: firstRequest,
 			scope: scope, byName: net.ParseIP(hostOnly(host)) == nil,
 		},
 		// h2 分流时清掉了连接级绝对超时(tls.go),这里用 ReadTimeout 给每条流的请求体读取设界,
@@ -60,6 +60,7 @@ type h2Handler struct {
 	server       types.Server
 	conn         net.Conn
 	originalDst  string
+	dialPin      string
 	host         string
 	firstRequest *h2FirstRequest
 	scope        *capturescope.Scope
@@ -94,6 +95,8 @@ func (h *h2Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		r = withOriginalDst(r, true, h.originalDst)
+	} else if h.dialPin != "" {
+		r = withDialPin(r, true, h.dialPin)
 	}
 
 	// iOS 证书魔法域名:与 HTTP/1.x 路径一致地直接返回 .mobileconfig。

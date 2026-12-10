@@ -13,18 +13,31 @@ import (
 type originalDstKey struct{}
 
 type originalDst struct {
-	authority string
-	addr      string
+	authority   string
+	addr        string
+	transparent bool
 }
 
 // WithOriginalDst 标注 ctx 所属的请求来自透明连接：应用把 authority（host:port）解析成了
 // addr（ip:port）并直接连它，没有经过代理握手。
 func WithOriginalDst(ctx context.Context, authority, addr string) context.Context {
+	return context.WithValue(ctx, originalDstKey{}, originalDst{authority: authority, addr: addr, transparent: true})
+}
+
+// WithDialPin 标注 ctx 所属的请求在代理握手里指定了目标 addr（ip:port）：客户端自己把 authority
+// 解析成了它。出站拨号与透明连接一样连 addr，其余按代理连接处理。
+func WithDialPin(ctx context.Context, authority, addr string) context.Context {
 	return context.WithValue(ctx, originalDstKey{}, originalDst{authority: authority, addr: addr})
 }
 
 // IsTransparent 报告 ctx 所属的请求是否来自透明连接。
 func IsTransparent(ctx context.Context) bool {
+	dst, ok := ctx.Value(originalDstKey{}).(originalDst)
+	return ok && dst.transparent
+}
+
+// HasDialPin 报告 ctx 是否经 WithOriginalDst 或 WithDialPin 标注过拨号目标。
+func HasDialPin(ctx context.Context) bool {
 	_, ok := ctx.Value(originalDstKey{}).(originalDst)
 	return ok
 }
@@ -40,7 +53,7 @@ func PinnedDialAddr(ctx context.Context, address string) string {
 	return dst.addr
 }
 
-// WithoutDialPin 返回的 ctx 仍标注请求来自透明连接，但拨任何地址都按原样拨。用于经上游代理
+// WithoutDialPin 返回的 ctx 仍保留是否来自透明连接的标注，但拨任何地址都按原样拨。用于经上游代理
 // 发出的请求：这一跳连的是代理，代理地址与请求的 authority 字面相同时也不能换成原始地址，
 // 否则应用把 Host 写成代理地址，就能让带着代理凭据的请求发到它自己连的那个地址。
 func WithoutDialPin(ctx context.Context) context.Context {
@@ -48,5 +61,5 @@ func WithoutDialPin(ctx context.Context) context.Context {
 	if !ok || dst.authority == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, originalDstKey{}, originalDst{addr: dst.addr})
+	return context.WithValue(ctx, originalDstKey{}, originalDst{addr: dst.addr, transparent: dst.transparent})
 }

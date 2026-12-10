@@ -12,7 +12,6 @@ Sniffy identifies the protocol automatically, so one listening port handles all 
 | `CONNECT`                    | Decrypts (MITM) or tunnels, per the decryption scope  |
 | An HTTP Upgrade to WebSocket | Records the handshake and every frame after it        |
 | A SOCKS5 handshake           | Acts as a SOCKS5 proxy                                |
-| Anything else over TCP       | Forwards as-is, recording only connection-level details |
 
 ## System proxy
 
@@ -72,6 +71,8 @@ Set the client's SOCKS5 proxy to `127.0.0.1:8080`. SOCKS5 and HTTP proxy connect
 
 SOCKS5 is useful for programs that speak SOCKS but not HTTP proxying. HTTP / HTTPS traffic arriving over SOCKS5 goes through the same pipeline, so decryption scope, rules, and plugins all apply.
 
+Other TCP traffic, such as SSH or database connections, is forwarded as-is and not recorded. HTTPS clients that do not announce an application protocol (ALPN) in the handshake, such as Java's HttpsURLConnection, are decrypted only on port 443; on other ports these connections are forwarded as-is. Only TCP connections are supported; UDP is not relayed over SOCKS5.
+
 ## Capturing another machine or a phone
 
 Sniffy listens on `0.0.0.0` by default, so other devices on your network can reach it. Set their proxy server to the LAN address of the machine running Sniffy, with port `8080`.
@@ -99,7 +100,7 @@ Notes:
 
 ## Proxy authentication
 
-When the proxy is accessible on your LAN, enable username and password authentication under Settings - Proxy & Network - Sniffy Proxy Authentication to restrict access. Clients must provide Basic credentials or receive `407 Proxy Authentication Required`.
+When the proxy is accessible on your LAN, enable username and password authentication under Settings - Proxy & Network - Sniffy Proxy Authentication to restrict access. HTTP proxy clients must provide Basic credentials or receive `407 Proxy Authentication Required`; SOCKS5 clients must authenticate with the same username and password, or the connection is refused.
 
 Both username and password are required. The password is stored in `config.json` in the configuration directory (mode `0600`). The API never returns it in plaintext and only reports whether it is set, through the `proxyPasswordSet` boolean.
 

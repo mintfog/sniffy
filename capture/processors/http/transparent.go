@@ -361,11 +361,25 @@ func (c *peekOnlyConn) Write(b []byte) (int, error) { return len(b), nil }
 
 // withOriginalDst 给透明连接上读到的请求标上原始目标：出站拨号据此连应用原本连的地址，
 // 自转发与入口页的判定据此跳过。
-//
-// HTTP/1.0 请求可以不带 Host，此时出站 URL 的主机用原始目标补上。
 func withOriginalDst(request *http.Request, isHTTPS bool, originalDst string) *http.Request {
+	ctx := types.WithOriginalDst(request.Context(), pinnedAuthority(request, isHTTPS, originalDst), originalDst)
+	if isHTTPS {
+		ctx = outboundtls.WithCertificateRequestProbe(ctx)
+	}
+	return request.WithContext(ctx)
+}
+
+// withDialPin 给 SOCKS5 连接上读到的请求标上客户端指定的目标 IP（addr 为 ip:port）：出站拨号连客户端自己
+// 解析出的这个地址（可能来自它的 hosts、HTTPDNS），不在本机重新解析 Host。
+func withDialPin(request *http.Request, isHTTPS bool, addr string) *http.Request {
+	return request.WithContext(types.WithDialPin(request.Context(), pinnedAuthority(request, isHTTPS, addr), addr))
+}
+
+// pinnedAuthority 返回请求原本要连的 host:port，出站拨的正是它时才换成 addr。HTTP/1.0 请求可以不带
+// Host，此时出站 URL 的主机用 addr 补上。
+func pinnedAuthority(request *http.Request, isHTTPS bool, addr string) string {
 	if request.URL.Host == "" && request.Host == "" {
-		request.URL.Host = originalDst
+		request.URL.Host = addr
 	}
 	target := url.URL{Host: cmp.Or(request.URL.Host, request.Host)}
 	port := target.Port()
@@ -375,12 +389,7 @@ func withOriginalDst(request *http.Request, isHTTPS bool, originalDst string) *h
 			port = "443"
 		}
 	}
-	authority := net.JoinHostPort(target.Hostname(), port)
-	ctx := types.WithOriginalDst(request.Context(), authority, originalDst)
-	if isHTTPS {
-		ctx = outboundtls.WithCertificateRequestProbe(ctx)
-	}
-	return request.WithContext(ctx)
+	return net.JoinHostPort(target.Hostname(), port)
 }
 
 // RelayTransparent 把不抓取的透明连接原样转发到原始目标，不解密、不过插件、不记录，阻塞到连接结束。

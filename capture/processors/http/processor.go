@@ -173,6 +173,8 @@ type Processor struct {
 	proxyTunnel bool
 	// originalDst 非空表示这是透明连接，值为应用要连的原始目标（ip:port）。
 	originalDst string
+	// dialPin 非空表示这是 SOCKS5 客户端按 IP 指定了目标的连接，值为该目标（ip:port），见 withDialPin。
+	dialPin string
 
 	// closeAfterResponse 表示当前请求处理完后不能继续复用客户端连接。它覆盖无法从
 	// request.Close 推导出的关闭场景:代理自己生成的无响应体阻断、请求体读到一半失败
@@ -251,6 +253,8 @@ func (p *Processor) handleHttpProtocol(server types.Server, reader *bufio.Reader
 		request = stripProxyAuthorization(request)
 		if p.originalDst != "" {
 			request = withOriginalDst(request, p.isHttps, p.originalDst)
+		} else if p.dialPin != "" {
+			request = withDialPin(request, p.isHttps, p.dialPin)
 		}
 		p.request = request
 		p.closeAfterResponse = false

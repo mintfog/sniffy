@@ -135,19 +135,6 @@ type testAddr string
 func (a testAddr) Network() string { return "test" }
 func (a testAddr) String() string  { return string(a) }
 
-type stubProcessor struct {
-	protocol string
-	err      error
-	called   bool
-}
-
-func (p *stubProcessor) Process() error {
-	p.called = true
-	return p.err
-}
-
-func (p *stubProcessor) GetProtocolName() string { return p.protocol }
-
 type stubPacketHandler struct {
 	errors []string
 }
@@ -173,5 +160,4 @@ type errorWriteConn struct {
 func (c *errorWriteConn) Write([]byte) (int, error) { return 1, c.err }
 
 var _ net.Conn = (*memoryConn)(nil)
-var _ types.ProtocolProcessor = (*stubProcessor)(nil)
 var _ PacketHandler = (*stubPacketHandler)(nil)

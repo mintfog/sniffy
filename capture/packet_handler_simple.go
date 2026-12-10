@@ -12,23 +12,20 @@ import (
 	"net"
 	"time"
 
-	"github.com/mintfog/sniffy/capture/processors"
 	httpproc "github.com/mintfog/sniffy/capture/processors/http"
 	"github.com/mintfog/sniffy/capture/types"
 )
 
 // SimplePacketHandler 新的简化数据包处理器
 type SimplePacketHandler struct {
-	config   types.Config
-	logger   types.Logger
-	registry *processors.Registry
+	config types.Config
+	logger types.Logger
 }
 
 // NewDefaultPacketHandler 创建新的简化数据包处理器
 func NewDefaultPacketHandler(config types.Config) *SimplePacketHandler {
 	return &SimplePacketHandler{
-		config:   config,
-		registry: processors.NewRegistry(),
+		config: config,
 	}
 }
 
@@ -85,19 +82,23 @@ func (h *SimplePacketHandler) HandleConnection(conn net.Conn, info *types.Connec
 	// 每连接日志属于热路径,降为 Debug,避免高并发时日志写入拖慢连接处理。
 	h.LogDebug("处理新连接: %s -> %s", info.RemoteAddr, info.LocalAddr)
 
-	// 尝试检测协议类型
-	protocol := h.registry.DetectProtocol(connection.GetReader(), h)
-	h.LogDebug("检测到协议: %s", protocol)
-
-	// 获取处理器并处理连接
-	processor := h.registry.GetProcessor(protocol, connection)
-	if processor == nil {
-		h.LogError("无法获取协议处理器: %s", protocol)
+	// 同一端口兼作 HTTP 代理与 SOCKS5 代理，按首字节分流：SOCKS5 的是版本号 5，HTTP 的是方法名的首字母。
+	// 两者都不是的连接直接关闭，不必等到读超时。
+	first, err := connection.GetReader().Peek(1)
+	if err != nil {
+		h.LogDebug("连接 %s 未发出数据: %v", info.RemoteAddr, err)
 		return
 	}
-
-	// 处理协议
-	if err := processor.Process(); err != nil {
+	switch c := first[0]; {
+	case c == httpproc.SOCKS5Version:
+		err = httpproc.ServeSOCKS5(connection)
+	case 'A' <= c && c <= 'Z':
+		err = httpproc.New(connection).Process()
+	default:
+		h.LogDebug("连接 %s 不是 HTTP 或 SOCKS5 代理请求，首字节 0x%02x", info.RemoteAddr, c)
+		return
+	}
+	if err != nil {
 		h.LogError("协议处理失败: %v", err)
 	}
 }

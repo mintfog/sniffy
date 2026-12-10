@@ -55,40 +55,31 @@ func TestSimplePacketHandlerDataPreview(t *testing.T) {
 	}
 }
 
-func TestSimplePacketHandlerProcessesDetectedProtocol(t *testing.T) {
-	h := NewDefaultPacketHandler(defaultTestConfig())
-	logger := &recordingLogger{}
-	h.SetLogger(logger)
-
-	wantErr := errors.New("processor failed")
-	processor := &stubProcessor{protocol: "HTTP", err: wantErr}
-	h.registry.Register("HTTP", func(types.Connection) types.ProtocolProcessor { return processor })
-	conn := newMemoryConn([]byte("GET / HTTP/1.1\r\n\r\n"))
-	h.HandleConnection(conn, &types.ConnectionInfo{LocalAddr: conn.LocalAddr(), RemoteAddr: conn.RemoteAddr()})
-
-	if !processor.called {
-		t.Fatal("detected protocol processor was not called")
-	}
-	if !conn.isClosed() {
-		t.Fatal("connection was not closed after processing")
-	}
-	if !logger.contains(wantErr.Error()) {
-		t.Fatal("processor error was not logged")
-	}
-}
-
-func TestSimplePacketHandlerHandlesNilProcessor(t *testing.T) {
-	h := NewDefaultPacketHandler(defaultTestConfig())
-	logger := &recordingLogger{}
-	h.SetLogger(logger)
-	h.registry.Register("HTTP", func(types.Connection) types.ProtocolProcessor { return nil })
-
-	h.HandleConnection(newMemoryConn([]byte("GET / HTTP/1.1\r\n\r\n")), &types.ConnectionInfo{
-		LocalAddr:  testAddr("local"),
-		RemoteAddr: testAddr("remote"),
-	})
-	if !logger.contains("无法获取协议处理器: HTTP") {
-		t.Fatal("nil processor was not reported")
+// TestSimplePacketHandlerDispatch：首字节为 5 的连接按 SOCKS5 握手，大写字母开头的交给 HTTP 处理，其余直接关闭。
+func TestSimplePacketHandlerDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		wantPrefix  string // 写回内容的开头，空表示什么都不写回
+	}{
+		{"SOCKS5", "\x05\x01\x00", "\x05\x00"},
+		{"HTTP", "MKCOL http://cert.sniffy/ HTTP/1.1\r\nHost: cert.sniffy\r\n\r\n", "HTTP/1.1 "},
+		{"其他", "\x16\x03\x01", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewDefaultPacketHandler(defaultTestConfig())
+			h.SetLogger(&recordingLogger{})
+			conn := newMemoryConn([]byte(tc.input))
+			h.HandleConnection(conn, &types.ConnectionInfo{LocalAddr: conn.LocalAddr(), RemoteAddr: conn.RemoteAddr()})
+			switch got := conn.output(); {
+			case tc.wantPrefix == "" && got != "":
+				t.Fatalf("不该写回任何内容，写回了 %q", got)
+			case !strings.HasPrefix(got, tc.wantPrefix):
+				t.Fatalf("写回 %q，期望以 %q 开头", got, tc.wantPrefix)
+			}
+			if !conn.isClosed() {
+				t.Fatal("处理结束后连接没有关闭")
+			}
+		})
 	}
 }
 

@@ -58,7 +58,7 @@ func h2UploadClient(t *testing.T) (*http2.ClientConn, string) {
 		if tlsConn.Handshake() != nil {
 			return
 		}
-		_ = serveHTTP2(newMockServer(), tlsConn, "", "", nil, nil)
+		_ = serveHTTP2(newMockServer(), tlsConn, "", "", "", nil, nil)
 	}()
 
 	clientTLS, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
