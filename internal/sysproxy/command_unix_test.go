@@ -24,11 +24,22 @@ type commandStep struct {
 	exitCode       int
 }
 
+// isolateBackup 让本测试的备份文件落在临时目录，不碰真实配置区，返回其路径。
+func isolateBackup(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "system-proxy.json")
+	prev := systemBackup
+	systemBackup = backupStore{path: func() (string, error) { return path, nil }}
+	t.Cleanup(func() { systemBackup = prev })
+	return path
+}
+
 // PATH 仅包含替身目录，避免测试触及真实桌面设置；脚本只使用 POSIX shell 内建命令。
 // 调用错误另存文件，确保 PointsTo 等返回布尔值的入口也能暴露参数不匹配。
 func mockCommand(t *testing.T, name string, steps []commandStep) {
 	t.Helper()
 
+	isolateBackup(t)
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
 	failure := filepath.Join(dir, "failure")

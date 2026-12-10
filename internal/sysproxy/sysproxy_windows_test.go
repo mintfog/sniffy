@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -25,12 +26,13 @@ type registryCall struct {
 }
 
 type fakeProxyKey struct {
-	calls   *[]registryCall
-	failAt  string
-	err     error
-	enabled uint64
-	server  string
-	pac     string
+	calls    *[]registryCall
+	failAt   string
+	err      error
+	enabled  uint64
+	server   string
+	override string
+	pac      string
 	// marked 为真时注册表里有 autoDetectMark;flags 是 WinINet 连接标志。
 	marked bool
 	flags  uint32
@@ -61,8 +63,11 @@ func (k *fakeProxyKey) GetIntegerValue(name string) (uint64, uint32, error) {
 }
 
 func (k *fakeProxyKey) GetStringValue(name string) (string, uint32, error) {
-	if name == "AutoConfigURL" {
+	switch name {
+	case "AutoConfigURL":
 		return k.pac, registry.SZ, k.record("get", name, nil)
+	case "ProxyOverride":
+		return k.override, registry.SZ, k.record("get", name, nil)
 	}
 	return k.server, registry.SZ, k.record("get", name, nil)
 }
@@ -75,8 +80,25 @@ func (k *fakeProxyKey) Close() error {
 	return k.record("close", "", nil)
 }
 
-func fakeWindowsProxy(key *fakeProxyKey, openErr error) windowsProxy {
+// tempBackup 返回备份文件在本测试临时目录里的 backupStore。
+func tempBackup(t *testing.T) backupStore {
+	path := filepath.Join(t.TempDir(), "system-proxy.json")
+	return backupStore{path: func() (string, error) { return path, nil }}
+}
+
+// winTakeOverReads 是 set、setPAC 写入前的读取：判断是否本程序设过的代理(未启用固定代理、没用本程序的 PAC)，
+// 再记下原有的设置。
+var winTakeOverReads = []registryCall{
+	{"get", "AutoConfigURL", nil},
+	{"integer", "ProxyEnable", nil},
+	{"integer", "ProxyEnable", nil},
+	{"get", "ProxyServer", nil},
+	{"get", "ProxyOverride", nil},
+}
+
+func fakeWindowsProxy(t *testing.T, key *fakeProxyKey, openErr error) windowsProxy {
 	return windowsProxy{
+		backup: tempBackup(t),
 		open: func(access uint32) (proxyKey, error) {
 			*key.calls = append(*key.calls, registryCall{"open", "", access})
 			if openErr != nil {
@@ -131,7 +153,7 @@ func TestWindowsProxyWrites(t *testing.T) {
 					if fail >= 0 {
 						key.failAt = tt.writes[fail].op + ":" + tt.writes[fail].name
 					}
-					proxy := fakeWindowsProxy(key, openErr)
+					proxy := fakeWindowsProxy(t, key, openErr)
 
 					var err error
 					if tt.clear {
@@ -141,6 +163,9 @@ func TestWindowsProxyWrites(t *testing.T) {
 					}
 
 					want := []registryCall{{"open", "", uint32(registry.SET_VALUE | registry.QUERY_VALUE)}}
+					if !tt.clear && fail != -1 {
+						want = append(want, winTakeOverReads...)
+					}
 					switch {
 					case fail == -2:
 						require.NoError(t, err)
@@ -199,7 +224,7 @@ func TestWindowsProxyPointsTo(t *testing.T) {
 			if tt.openError {
 				openErr = failure
 			}
-			proxy := fakeWindowsProxy(key, openErr)
+			proxy := fakeWindowsProxy(t, key, openErr)
 			assert.Equal(t, tt.want, proxy.pointsTo("localhost", 8080))
 			want := []registryCall{{"open", "", uint32(registry.QUERY_VALUE)}}
 			if !tt.openError {
@@ -243,7 +268,7 @@ func TestWindowsProxyPAC(t *testing.T) {
 			for _, clear := range []bool{false, true} {
 				var calls []registryCall
 				key := &fakeProxyKey{calls: &calls, pac: tt.pac}
-				proxy := fakeWindowsProxy(key, nil)
+				proxy := fakeWindowsProxy(t, key, nil)
 				want := tt.set
 				if clear {
 					want = tt.clear
@@ -266,32 +291,39 @@ func TestWindowsProxyPAC(t *testing.T) {
 		})
 	}
 
-	for _, tt := range []struct{ name, current, want string }{
-		{"未设置", "", own},
-		{"用户的 PAC", corp, ownWithCorp},
-		{"本程序的 PAC 沿用记下的", withUserPAC(PACURL("127.0.0.1", 8080, "v0"), corp), ownWithCorp},
+	for _, tt := range []struct {
+		name, current, want string
+		// owned 为真时系统已在用本程序的 PAC，没有备份可沿用，不读原有设置。
+		owned bool
+	}{
+		{"未设置", "", own, false},
+		{"用户的 PAC", corp, ownWithCorp, false},
+		{"本程序的 PAC 沿用记下的", withUserPAC(PACURL("127.0.0.1", 8080, "v0"), corp), ownWithCorp, true},
 	} {
 		t.Run("SetPAC/"+tt.name, func(t *testing.T) {
 			t.Parallel()
 			var calls []registryCall
 			key := &fakeProxyKey{calls: &calls, pac: tt.current}
-			require.NoError(t, fakeWindowsProxy(key, nil).setPAC(own))
-			assert.Equal(t, []registryCall{
-				{"open", "", uint32(registry.SET_VALUE | registry.QUERY_VALUE)},
+			require.NoError(t, fakeWindowsProxy(t, key, nil).setPAC(own))
+			reads := winTakeOverReads
+			if tt.owned {
+				reads = reads[:2]
+			}
+			assert.Equal(t, slices.Concat([]registryCall{{"open", "", uint32(registry.SET_VALUE | registry.QUERY_VALUE)}}, reads, []registryCall{
 				{"get", "AutoConfigURL", nil},
 				{"string", "AutoConfigURL", tt.want},
 				{"dword", "ProxyEnable", uint32(0)},
 				{"refresh", "", nil},
 				{"flags", "", nil},
 				{"close", "", nil},
-			}, calls)
+			}), calls)
 		})
 	}
 
 	var calls []registryCall
 	key := &fakeProxyKey{calls: &calls, pac: ownWithCorp}
-	assert.True(t, fakeWindowsProxy(key, nil).pointsTo("127.0.0.1", 8080))
-	assert.False(t, fakeWindowsProxy(key, nil).pointsTo("127.0.0.1", 8081))
+	assert.True(t, fakeWindowsProxy(t, key, nil).pointsTo("127.0.0.1", 8080))
+	assert.False(t, fakeWindowsProxy(t, key, nil).pointsTo("127.0.0.1", 8081))
 }
 
 // 设置时「自动检测设置」开着就留记号再关掉，清除时按记号恢复；先留记号，关掉之后才崩溃也能恢复。
@@ -327,7 +359,7 @@ func TestWindowsAutoDetect(t *testing.T) {
 			t.Parallel()
 			var calls []registryCall
 			key := &fakeProxyKey{calls: &calls, flags: tt.flags, marked: tt.marked, failAt: tt.failAt, err: failure}
-			proxy := fakeWindowsProxy(key, nil)
+			proxy := fakeWindowsProxy(t, key, nil)
 			var err error
 			if tt.clear {
 				err = proxy.clear()
@@ -365,6 +397,7 @@ func TestWindowsProxyRegistryLifecycle(t *testing.T) {
 		refresh:      func() { refreshes++ },
 		connFlags:    func() (uint32, error) { return 0x3, nil },
 		setConnFlags: func(uint32) error { return errors.New("自动检测本来就关着，不应改写连接标志") },
+		backup:       tempBackup(t),
 	}
 	assert.False(t, proxy.pointsTo("127.0.0.1", 8080))
 	for _, address := range []struct {
@@ -386,13 +419,11 @@ func TestWindowsProxyRegistryLifecycle(t *testing.T) {
 		assert.Equal(t, "localhost;127.0.0.1;<local>", bypass)
 		require.NoError(t, proxy.clear())
 		assert.False(t, proxy.pointsTo(address.host, address.port))
-		enabled, kind, err := key.GetIntegerValue("ProxyEnable")
-		require.NoError(t, err)
-		assert.Equal(t, uint32(registry.DWORD), kind)
-		assert.Zero(t, enabled)
-		retained, _, err := key.GetStringValue("ProxyServer")
-		require.NoError(t, err)
-		assert.Equal(t, server, retained)
+		// 设置前这几个值都不存在，撤销时删掉。
+		for _, name := range []string{"ProxyEnable", "ProxyServer", "ProxyOverride"} {
+			_, _, err := key.GetStringValue(name)
+			assert.ErrorIs(t, err, registry.ErrNotExist, name)
+		}
 	}
 	require.NoError(t, proxy.clear())
 	assert.Equal(t, 5, refreshes)
@@ -401,4 +432,92 @@ func TestWindowsProxyRegistryLifecycle(t *testing.T) {
 	require.NoError(t, key.SetDWordValue("ProxyEnable", 1))
 	require.NoError(t, key.SetDWordValue("ProxyServer", 8080))
 	assert.False(t, proxy.pointsTo("proxy.example", 65535))
+}
+
+// 关闭系统代理时还原用户原有的设置，场景同 Linux 的 TestClearRestoresManualProxy，在临时注册表项上运行。
+func TestClearRestoresManualProxy(t *testing.T) {
+	t.Parallel()
+	const corpPAC = "http://wpad.corp/proxy.pac"
+	manual := map[string]any{"ProxyEnable": uint64(1), "ProxyServer": "corp-proxy.example:3128", "ProxyOverride": "*.corp.example;<local>"}
+	userChange := map[string]any{"ProxyServer": "other-proxy.example:8888"}
+	for _, tt := range []struct {
+		name    string
+		initial map[string]any
+		steps   []string
+	}{
+		{"固定代理", manual, []string{"set 8080", "clear"}},
+		{"原来停用着固定代理", map[string]any{"ProxyEnable": uint64(0), "ProxyServer": "old-proxy.example:3128", "ProxyOverride": "<local>"}, []string{"set 8080", "clear"}},
+		{"原来用着 PAC", map[string]any{"ProxyEnable": uint64(1), "ProxyServer": "corp-proxy.example:3128", "AutoConfigURL": corpPAC}, []string{"set 8080", "clear"}},
+		{"固定代理改用 PAC", manual, []string{"pac", "clear"}},
+		{"接管期间换端口、切换 PAC", manual, []string{"set 8080", "set 8081", "pac", "set 8082", "clear"}},
+		{"崩溃后下次运行撤销", manual, []string{"set 8080", "restart", "clear"}},
+		{"接管期间用户自己改了", manual, []string{"set 8080", "user", "clear"}},
+		{"用户改过之后再次接管", manual, []string{"set 8080", "user", "set 8080", "clear"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := `Software\SniffySysproxyTest-` + rand.Text()
+			key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				assert.NoError(t, key.Close())
+				assert.NoError(t, registry.DeleteKey(registry.CURRENT_USER, path))
+			})
+			write := func(values map[string]any) {
+				for name, value := range values {
+					if v, ok := value.(uint64); ok {
+						require.NoError(t, key.SetDWordValue(name, uint32(v)))
+					} else {
+						require.NoError(t, key.SetStringValue(name, value.(string)))
+					}
+				}
+			}
+			snapshot := func() map[string]any {
+				values := map[string]any{}
+				if v, _, err := key.GetIntegerValue("ProxyEnable"); err == nil {
+					values["ProxyEnable"] = v
+				}
+				for _, name := range []string{"ProxyServer", "ProxyOverride", "AutoConfigURL"} {
+					if v, _, err := key.GetStringValue(name); err == nil {
+						values[name] = v
+					}
+				}
+				return values
+			}
+			write(tt.initial)
+			want := snapshot()
+			backup := tempBackup(t)
+			backupPath, _ := backup.path()
+			proxy := windowsProxy{
+				open: func(access uint32) (proxyKey, error) {
+					return registry.OpenKey(registry.CURRENT_USER, path, access)
+				},
+				refresh:      func() {},
+				connFlags:    func() (uint32, error) { return 0x3, nil },
+				setConnFlags: func(uint32) error { return errors.New("自动检测本来就关着，不应改写连接标志") },
+				backup:       backup,
+			}
+			for _, step := range tt.steps {
+				switch step {
+				case "set 8080", "set 8081", "set 8082":
+					var port int
+					fmt.Sscanf(step, "set %d", &port)
+					require.NoError(t, proxy.set("127.0.0.1", port))
+					assert.True(t, proxy.pointsTo("127.0.0.1", port), step)
+				case "pac":
+					require.NoError(t, proxy.setPAC(PACURL("127.0.0.1", 8080, "v1")))
+					assert.True(t, proxy.pointsTo("127.0.0.1", 8080), step)
+				case "restart":
+					assert.FileExists(t, backupPath, "崩溃后备份应仍在配置区")
+				case "user":
+					write(userChange)
+					want = snapshot()
+				case "clear":
+					require.NoError(t, proxy.clear())
+				}
+			}
+			assert.Equal(t, want, snapshot())
+			assert.NoFileExists(t, backupPath)
+		})
+	}
 }

@@ -8,7 +8,9 @@
 package sysproxy
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -45,6 +47,7 @@ type windowsProxy struct {
 	// connFlags/setConnFlags 读写局域网连接的 WinINet 标志,见 suspendAutoDetect。
 	connFlags    func() (uint32, error)
 	setConnFlags func(uint32) error
+	backup       backupStore
 }
 
 var systemProxy = windowsProxy{
@@ -54,10 +57,19 @@ var systemProxy = windowsProxy{
 	refresh:      refresh,
 	connFlags:    connFlags,
 	setConnFlags: setConnFlags,
+	backup:       systemBackup,
 }
 
-// Set 写入 ProxyServer/ProxyOverride 并启用代理,接管系统在用的 PAC(见 takeOverPAC),通知 WinINet 立即重读,
-// 再关掉「自动检测设置」(见 suspendAutoDetect)。
+// winSaved 是接管前的固定代理设置,撤销规则见 restoreWinManual。Missing 是当时不存在的值;其余读不出的值为 nil。
+type winSaved struct {
+	Enable   *uint32  `json:"enable,omitempty"`
+	Server   *string  `json:"server,omitempty"`
+	Override *string  `json:"override,omitempty"`
+	Missing  []string `json:"missing,omitempty"`
+}
+
+// Set 记下原有的固定代理设置(见 keepBackup),写入 ProxyServer/ProxyOverride 并启用代理,接管系统在用的 PAC
+// (见 takeOverPAC),通知 WinINet 立即重读,再关掉「自动检测设置」(见 suspendAutoDetect)。
 func Set(host string, port int) error { return systemProxy.set(host, port) }
 
 func (p windowsProxy) set(host string, port int) error {
@@ -66,7 +78,11 @@ func (p windowsProxy) set(host string, port int) error {
 		return fmt.Errorf("打开注册表失败: %w", err)
 	}
 	defer k.Close()
-	if err := k.SetStringValue("ProxyServer", fmt.Sprintf("%s:%d", host, port)); err != nil {
+	server := fmt.Sprintf("%s:%d", host, port)
+	if err := p.keepManual(k, server); err != nil {
+		return err
+	}
+	if err := k.SetStringValue("ProxyServer", server); err != nil {
 		return err
 	}
 	if err := k.SetStringValue("ProxyOverride", proxyOverride); err != nil {
@@ -83,7 +99,7 @@ func (p windowsProxy) set(host string, port int) error {
 }
 
 // SetPAC 写入 AutoConfigURL 并关掉固定代理(ProxyEnable=0),通知 WinINet 立即重读,再关掉「自动检测设置」。
-// 用户原有的 AutoConfigURL 记进写入的地址,撤销时还原。
+// 原有的固定代理设置与 AutoConfigURL 先记下来,撤销时还原。
 func SetPAC(pacURL string) error { return systemProxy.setPAC(pacURL) }
 
 func (p windowsProxy) setPAC(pacURL string) error {
@@ -92,6 +108,9 @@ func (p windowsProxy) setPAC(pacURL string) error {
 		return fmt.Errorf("打开注册表失败: %w", err)
 	}
 	defer k.Close()
+	if err := p.keepManual(k, ""); err != nil {
+		return err
+	}
 	// 读不到即未设置:AutoConfigURL 存在就是启用。
 	current, _, _ := k.GetStringValue("AutoConfigURL")
 	if err := k.SetStringValue("AutoConfigURL", withUserPAC(pacURL, current)); err != nil {
@@ -104,7 +123,8 @@ func (p windowsProxy) setPAC(pacURL string) error {
 	return p.suspendAutoDetect(k)
 }
 
-// Clear 关闭代理(ProxyEnable=0)、撤销本程序设过的 PAC,通知 WinINet 立即重读,再恢复本程序关掉的「自动检测设置」。
+// Clear 写回接管前的固定代理设置(用户在接管期间自己改过的不动,没有备份时关闭代理)、撤销本程序设过的 PAC,
+// 通知 WinINet 立即重读,再恢复本程序关掉的「自动检测设置」。
 func Clear() error { return systemProxy.clear() }
 
 func (p windowsProxy) clear() error {
@@ -113,14 +133,95 @@ func (p windowsProxy) clear() error {
 		return fmt.Errorf("打开注册表失败: %w", err)
 	}
 	defer k.Close()
-	if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
+	b, found := loadBackup[winSaved](p.backup)
+	switch {
+	case !found:
+		err = k.SetDWordValue("ProxyEnable", 0)
+	case winOwner(k)(b.Proxy):
+		err = restoreWinManual(k, b.Saved)
+	}
+	if err != nil {
 		return err
 	}
 	if err := removeOwnPAC(k); err != nil {
 		return err
 	}
 	p.refresh()
-	return p.resumeAutoDetect(k)
+	if err := p.resumeAutoDetect(k); err != nil {
+		return err
+	}
+	return p.backup.drop()
+}
+
+// keepManual 记下 k 里原有的固定代理设置,见 keepBackup。
+func (p windowsProxy) keepManual(k proxyKey, target string) error {
+	return keepBackup(p.backup, target, winOwner(k), func() (winSaved, error) { return readWinManual(k), nil })
+}
+
+// winOwner 读 k 里的当前设置,返回据此判断系统代理是否是本程序的 owner。
+func winOwner(k proxyKey) owner {
+	pac, _, _ := k.GetStringValue("AutoConfigURL")
+	var server string
+	if enabled, _, err := k.GetIntegerValue("ProxyEnable"); err == nil && enabled == 1 {
+		server, _, _ = k.GetStringValue("ProxyServer")
+	}
+	return func(target string) bool {
+		return isOwnPAC(pac) || (target != "" && server == target)
+	}
+}
+
+func readWinManual(k proxyKey) winSaved {
+	var saved winSaved
+	missing := func(name string, err error) {
+		if errors.Is(err, registry.ErrNotExist) {
+			saved.Missing = append(saved.Missing, name)
+		}
+	}
+	if v, _, err := k.GetIntegerValue("ProxyEnable"); err == nil {
+		enable := uint32(v)
+		saved.Enable = &enable
+	} else {
+		missing("ProxyEnable", err)
+	}
+	if v, _, err := k.GetStringValue("ProxyServer"); err == nil {
+		saved.Server = &v
+	} else {
+		missing("ProxyServer", err)
+	}
+	if v, _, err := k.GetStringValue("ProxyOverride"); err == nil {
+		saved.Override = &v
+	} else {
+		missing("ProxyOverride", err)
+	}
+	return saved
+}
+
+// restoreWinManual 写回 saved 里的固定代理设置,原来不存在的值删掉。读不出的地址与排除列表保留本程序写入的,
+// 读不出的开关写成关闭。
+func restoreWinManual(k proxyKey, saved winSaved) error {
+	if saved.Server != nil {
+		if err := k.SetStringValue("ProxyServer", *saved.Server); err != nil {
+			return err
+		}
+	}
+	if saved.Override != nil {
+		if err := k.SetStringValue("ProxyOverride", *saved.Override); err != nil {
+			return err
+		}
+	}
+	for _, name := range saved.Missing {
+		if err := k.DeleteValue(name); err != nil && !errors.Is(err, registry.ErrNotExist) {
+			return err
+		}
+	}
+	if slices.Contains(saved.Missing, "ProxyEnable") {
+		return nil
+	}
+	var enable uint32
+	if saved.Enable != nil {
+		enable = *saved.Enable
+	}
+	return k.SetDWordValue("ProxyEnable", enable)
 }
 
 // suspendAutoDetect 关掉「自动检测设置」并留下记号,撤销时恢复。WinINet 先做自动检测(WPAD),检测到的配置优先于

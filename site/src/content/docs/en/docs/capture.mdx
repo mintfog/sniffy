@@ -30,9 +30,9 @@ Platform support:
 - **Windows**: Updates the system WinINet proxy settings.
 - **Linux**: Supports GNOME. For other desktop environments, configure the proxy manually or use environment variables.
 
-If the system already uses a PAC file (such as one set by your company network), Sniffy takes it over while the system proxy is on, and the original PAC file doesn't apply during that time. On Windows, "Automatically detect settings" is also turned off during that time. For sites that can only be reached through your company proxy, such as intranet sites, set the company proxy as the [upstream proxy](#upstream-proxy).
+If the system already uses a manual proxy or a PAC file (such as one set by your company network), Sniffy takes it over while the system proxy is on, and the original settings don't apply during that time. On Windows, "Automatically detect settings" is also turned off during that time. For sites that can only be reached through your company proxy, such as intranet sites, set the company proxy as the [upstream proxy](#upstream-proxy).
 
-Turning it off restores the original PAC file and "Automatically detect settings", or the "no proxy" setting if no proxy was configured before. To have it enabled on every launch, turn on Settings - Proxy & Network - Auto-enable at Startup.
+Turning it off or quitting Sniffy restores the original manual proxy, PAC file, and "Automatically detect settings", or the "no proxy" setting if no proxy was configured before. Proxy settings you change yourself in system settings while it's on are left as they are. To have it enabled on every launch, turn on Settings - Proxy & Network - Auto-enable at Startup.
 
 :::caution
 While the system proxy is enabled, applications that use it connect through Sniffy. Disable it after debugging; if the settings remain after Sniffy exits, those applications may lose network access.

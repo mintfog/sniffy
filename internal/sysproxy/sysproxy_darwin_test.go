@@ -8,9 +8,15 @@
 package sysproxy
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -47,6 +53,34 @@ func darwinWriteSteps(clear bool) []commandStep {
 
 var darwinServices = []string{"Wi-Fi", "办公网络's $(name); USB"}
 
+// darwinTakeOverReads 是 Set、SetPAC 写入前对一个服务的读取：先看是否本程序设的(pac 是 -getautoproxyurl 的
+// 输出)，不是的话记下它原有的设置。
+func darwinTakeOverReads(svc, pac string, record bool) []commandStep {
+	steps := []commandStep{
+		{args: []string{"-getwebproxy", svc}, stdout: "Enabled: No\nServer: \nPort: 0\n"},
+		{args: []string{"-getautoproxyurl", svc}, stdout: pac},
+	}
+	if record {
+		steps = append(steps,
+			commandStep{args: []string{"-getwebproxy", svc}, stdout: "Enabled: No\nServer: \nPort: 0\n"},
+			commandStep{args: []string{"-getsecurewebproxy", svc}, stdout: "Enabled: No\nServer: \nPort: 0\n"},
+			commandStep{args: []string{"-getproxybypassdomains", svc}, stdout: "There aren't any bypass domains set on " + svc + ".\n"},
+		)
+	}
+	return steps
+}
+
+// darwinNoPAC 是没有启用自动代理的服务的 -getautoproxyurl 输出。
+const darwinNoPAC = "URL: (null)\nEnabled: No\n"
+
+// withTakeOver 在 Set 的写入步骤前插入写入前的读取(列举网络服务之后)。
+func withTakeOver(steps []commandStep) []commandStep {
+	return slices.Concat(steps[:1],
+		darwinTakeOverReads(darwinServices[0], darwinNoPAC, true),
+		darwinTakeOverReads(darwinServices[1], darwinNoPAC, true),
+		steps[1:])
+}
+
 // darwinPACReads 是 Set、Clear 末尾逐个服务读自动代理设置的步骤；读到的不是本程序的 PAC，不再停用。
 func darwinPACReads() []commandStep {
 	var steps []commandStep
@@ -65,8 +99,14 @@ func TestProxyWrites(t *testing.T) {
 				}
 				return Set("::1", 3128)
 			}
+			reads := func(steps []commandStep) []commandStep {
+				if clear {
+					return steps
+				}
+				return withTakeOver(steps)
+			}
 			t.Run("全部成功", func(t *testing.T) {
-				mockCommand(t, "networksetup", append(darwinWriteSteps(clear), darwinPACReads()...))
+				mockCommand(t, "networksetup", append(reads(darwinWriteSteps(clear)), darwinPACReads()...))
 				require.NoError(t, invoke())
 			})
 			for i := 1; i < len(darwinWriteSteps(clear)); i++ {
@@ -75,7 +115,7 @@ func TestProxyWrites(t *testing.T) {
 					steps[i].exitCode = 5
 					steps[i].stdout = "写入详情"
 					steps[i].stderr = "权限不足"
-					mockCommand(t, "networksetup", append(steps, darwinPACReads()...))
+					mockCommand(t, "networksetup", append(reads(steps), darwinPACReads()...))
 					err := invoke()
 					var exitErr *exec.ExitError
 					require.ErrorAs(t, err, &exitErr)
@@ -91,7 +131,7 @@ func TestProxyWrites(t *testing.T) {
 					steps[i].exitCode = i
 					steps[i].stderr = fmt.Sprintf("失败%d", i)
 				}
-				mockCommand(t, "networksetup", append(steps, darwinPACReads()...))
+				mockCommand(t, "networksetup", append(reads(steps), darwinPACReads()...))
 				err := invoke()
 				require.Error(t, err)
 				joined, ok := err.(interface{ Unwrap() []error })
@@ -134,13 +174,20 @@ func TestDarwinPAC(t *testing.T) {
 	})
 
 	t.Run("Set 接管在用的 PAC，只剩本程序的就停用", func(t *testing.T) {
+		corpOn, ownOn := "URL: "+corp+"\nEnabled: Yes\n", "URL: "+own+"\nEnabled: Yes\n"
 		reads := []commandStep{
-			{args: []string{"-getautoproxyurl", darwinServices[0]}, stdout: "URL: " + corp + "\nEnabled: Yes\n"},
+			{args: []string{"-getautoproxyurl", darwinServices[0]}, stdout: corpOn},
 			{args: []string{"-setautoproxyurl", darwinServices[0], withUserPAC(PACURL("::1", 3128, ""), corp)}},
-			{args: []string{"-getautoproxyurl", darwinServices[1]}, stdout: "URL: " + own + "\nEnabled: Yes\n"},
+			{args: []string{"-getautoproxyurl", darwinServices[1]}, stdout: ownOn},
 			{args: []string{"-setautoproxystate", darwinServices[1], "off"}},
 		}
-		mockCommand(t, "networksetup", append(darwinWriteSteps(false), reads...))
+		// 用着本程序 PAC 的服务已是本程序设的，没有备份可沿用，不记。
+		writes := darwinWriteSteps(false)
+		steps := slices.Concat(writes[:1],
+			darwinTakeOverReads(darwinServices[0], corpOn, true),
+			darwinTakeOverReads(darwinServices[1], ownOn, false),
+			writes[1:], reads)
+		mockCommand(t, "networksetup", steps)
 		require.NoError(t, Set("::1", 3128))
 	})
 	t.Run("SetPAC 记下在用的用户 PAC", func(t *testing.T) {
@@ -149,7 +196,9 @@ func TestDarwinPAC(t *testing.T) {
 			darwinServices[1]: "URL: " + corp + "\nEnabled: No\n",
 		}
 		want := map[string]string{darwinServices[0]: ownWithCorp, darwinServices[1]: own}
-		steps := []commandStep{darwinListStep()}
+		steps := slices.Concat([]commandStep{darwinListStep()},
+			darwinTakeOverReads(darwinServices[0], current[darwinServices[0]], true),
+			darwinTakeOverReads(darwinServices[1], current[darwinServices[1]], true))
 		for _, svc := range darwinServices {
 			steps = append(steps,
 				commandStep{args: []string{"-getautoproxyurl", svc}, stdout: current[svc]},
@@ -253,6 +302,147 @@ func TestPointsTo(t *testing.T) {
 			}
 			mockCommand(t, "networksetup", steps)
 			assert.Equal(t, tt.want, PointsTo("::1", 3128))
+		})
+	}
+}
+
+// darwinService 是 statefulNetworksetup 里一个网络服务的代理设置。
+type darwinService struct {
+	web, secure macProxy
+	bypass      []string
+	pac         string
+	pacOn       bool
+}
+
+// statefulNetworksetup 是记住写入值的 networksetup 替身，按 networksetup 的输出格式答复读取。PATH 只含替身
+// 目录，脚本只用 shell 内建命令；返回读取某个服务当前设置的函数。
+func statefulNetworksetup(t *testing.T, initial map[string]darwinService) func(svc string) darwinService {
+	t.Helper()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	require.NoError(t, os.Mkdir(state, 0o700))
+	put := func(svc, key, value string) {
+		require.NoError(t, os.WriteFile(filepath.Join(state, svc+"."+key), []byte(value+"\n"), 0o600))
+	}
+	onOff := map[bool]string{true: "Yes", false: "No"}
+	for _, svc := range darwinServices {
+		s := initial[svc]
+		for kind, p := range map[string]macProxy{"web": s.web, "sec": s.secure} {
+			put(svc, kind+".on", onOff[p.Enabled])
+			put(svc, kind+".server", p.Server)
+			put(svc, kind+".port", cmp.Or(p.Port, "0"))
+		}
+		put(svc, "bypass", strings.Join(s.bypass, "\n"))
+		put(svc, "pac", s.pac)
+		put(svc, "pac.on", onOff[s.pacOn])
+	}
+	script := `#!/bin/sh
+d="` + state + `"
+get() { v=; [ -f "$d/$1" ] && IFS= read -r v < "$d/$1"; printf '%s' "$v"; }
+put() { printf '%s\n' "$2" > "$d/$1"; }
+svc=$2
+case "$1" in
+-listallnetworkservices) printf '%s\n' 'An asterisk (*) denotes that a network service is disabled.' 'Wi-Fi' '*Bluetooth PAN' "办公网络's \$(name); USB" ;;
+-getwebproxy|-getsecurewebproxy) k=web; [ "$1" = -getsecurewebproxy ] && k=sec
+  printf 'Enabled: %s\nServer: %s\nPort: %s\nAuthenticated Proxy Enabled: 0\n' "$(get "$svc.$k.on")" "$(get "$svc.$k.server")" "$(get "$svc.$k.port")" ;;
+-setwebproxy|-setsecurewebproxy) k=web; [ "$1" = -setsecurewebproxy ] && k=sec
+  put "$svc.$k.server" "$3"; put "$svc.$k.port" "$4"; put "$svc.$k.on" Yes ;;
+-setwebproxystate|-setsecurewebproxystate) k=web; [ "$1" = -setsecurewebproxystate ] && k=sec
+  if [ "$3" = on ]; then put "$svc.$k.on" Yes; else put "$svc.$k.on" No; fi ;;
+-getproxybypassdomains) n=0
+  while IFS= read -r l; do [ -n "$l" ] && { printf '%s\n' "$l"; n=1; }; done < "$d/$svc.bypass"
+  [ "$n" = 1 ] || printf "There aren't any bypass domains set on %s.\n" "$svc" ;;
+-setproxybypassdomains) f="$d/$svc.bypass"; shift 2; : > "$f"
+  [ "$1" = Empty ] || for x; do printf '%s\n' "$x" >> "$f"; done ;;
+-getautoproxyurl) u=$(get "$svc.pac"); printf 'URL: %s\nEnabled: %s\n' "${u:-(null)}" "$(get "$svc.pac.on")" ;;
+-setautoproxyurl) put "$svc.pac" "$3"; put "$svc.pac.on" Yes ;;
+-setautoproxystate) if [ "$3" = on ]; then put "$svc.pac.on" Yes; else put "$svc.pac.on" No; fi ;;
+*) exit 2 ;;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "networksetup"), []byte(script), 0o700))
+	t.Setenv("PATH", dir)
+	return func(svc string) darwinService {
+		web, ok := webProxy(svc, "-getwebproxy")
+		require.True(t, ok)
+		secure, ok := webProxy(svc, "-getsecurewebproxy")
+		require.True(t, ok)
+		out, err := exec.Command("networksetup", "-getproxybypassdomains", svc).Output()
+		require.NoError(t, err)
+		pac, pacOn, ok := autoProxyURL(svc)
+		require.True(t, ok)
+		if pac == "(null)" {
+			pac = ""
+		}
+		return darwinService{web: web, secure: secure, bypass: parseBypassDomains(string(out)), pac: pac, pacOn: pacOn}
+	}
+}
+
+// 关闭系统代理时还原各网络服务原有的设置，场景同 Linux 的 TestClearRestoresManualProxy；用户只改了其中一个服务
+// 时，其余服务照样还原。原来没有地址的代理、停用的自动代理只关掉，留下的地址不比较。
+func TestClearRestoresManualProxy(t *testing.T) {
+	const corpPAC = "http://wpad.corp/proxy.pac"
+	corp := darwinService{
+		web:    macProxy{Enabled: true, Server: "corp-proxy.example", Port: "3128"},
+		secure: macProxy{Enabled: true, Server: "corp-proxy.example", Port: "3129"},
+		bypass: []string{"*.corp.example", "10.0.0.0/8"},
+	}
+	manual := map[string]darwinService{darwinServices[0]: corp}
+	for _, tt := range []struct {
+		name    string
+		initial map[string]darwinService
+		steps   []string
+	}{
+		{"固定代理", manual, []string{"set 8080", "clear"}},
+		{"原来停用着固定代理", map[string]darwinService{darwinServices[0]: {
+			web:    macProxy{Server: "old-proxy.example", Port: "3128"},
+			bypass: []string{"printer.local"},
+		}}, []string{"set 8080", "clear"}},
+		{"原来用着 PAC", map[string]darwinService{
+			darwinServices[0]: {pac: corpPAC, pacOn: true},
+			darwinServices[1]: corp,
+		}, []string{"set 8080", "clear"}},
+		{"固定代理改用 PAC", manual, []string{"pac", "clear"}},
+		{"接管期间换端口、切换 PAC", manual, []string{"set 8080", "set 8081", "pac", "set 8082", "clear"}},
+		{"崩溃后下次运行撤销", manual, []string{"set 8080", "restart", "clear"}},
+		{"接管期间用户自己改了", manual, []string{"set 8080", "user", "clear"}},
+		{"用户改过之后再次接管", manual, []string{"set 8080", "user", "set 8080", "clear"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			backupPath := isolateBackup(t)
+			read := statefulNetworksetup(t, tt.initial)
+			want := maps.Clone(tt.initial)
+			for _, step := range tt.steps {
+				switch step {
+				case "set 8080", "set 8081", "set 8082":
+					port, _ := strconv.Atoi(strings.TrimPrefix(step, "set "))
+					require.NoError(t, Set("127.0.0.1", port))
+					assert.True(t, PointsTo("127.0.0.1", port), step)
+				case "pac":
+					require.NoError(t, SetPAC(PACURL("127.0.0.1", 8080, "v1")))
+					assert.True(t, PointsTo("127.0.0.1", 8080), step)
+				case "restart":
+					assert.FileExists(t, backupPath, "崩溃后备份应仍在配置区")
+				case "user":
+					require.NoError(t, run("-setwebproxy", darwinServices[0], "other-proxy.example", "8888"))
+					want[darwinServices[0]] = read(darwinServices[0])
+				case "clear":
+					require.NoError(t, Clear())
+				}
+			}
+			for _, svc := range darwinServices {
+				got, w := read(svc), want[svc]
+				if !w.pacOn {
+					got.pac, w.pac = "", ""
+				}
+				for _, p := range []struct{ got, want *macProxy }{{&got.web, &w.web}, {&got.secure, &w.secure}} {
+					if p.want.Server == "" {
+						*p.got, *p.want = macProxy{Enabled: p.got.Enabled}, macProxy{Enabled: p.want.Enabled}
+					}
+				}
+				assert.Equal(t, w, got, svc)
+			}
+			assert.NoFileExists(t, backupPath)
 		})
 	}
 }
