@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mintfog/sniffy/internal/flow"
 )
@@ -1248,6 +1250,103 @@ func TestConvertHeadersNilVersusEmpty(t *testing.T) {
 		}
 		if !f.Modified {
 			t.Fatal("删光所有头必须置 Modified")
+		}
+	})
+}
+
+// 验证大正文不占钩子预算：默认 100ms 下，只改头的钩子在 16 MiB 正文上照常生效，正文原样保留。
+func TestConvertLargeBodyWithinHookBudget(t *testing.T) {
+	src := `function onRequest(f){ f.headers['Authorization'] = 'Bearer t'; }
+	function onResponse(f){ f.response.headers['X-Seen'] = '1'; }`
+	p := mustPlugin(t, Config{ID: "conv-large", Source: src})
+	reqBody := make([]byte, 16<<20)
+	for i := range reqBody {
+		reqBody[i] = byte(0x80 + i%64) // 非法 UTF-8，走 bodyB64
+	}
+	respBody := []byte(strings.Repeat("中文正文", (16<<20)/12))
+	f := newReqFlow()
+	f.Request.Body = reqBody
+	f.Response = &flow.Response{Status: 200, Header: map[string][]string{"Content-Type": {"text/plain; charset=utf-8"}}, Body: respBody}
+
+	p.OnRequest(context.Background(), f)
+	p.OnResponse(context.Background(), f)
+	if got := f.Request.Header["Authorization"]; len(got) != 1 || got[0] != "Bearer t" {
+		t.Fatalf("Authorization = %v，日志: %+v", got, p.Logs())
+	}
+	if got := f.Response.Header["X-Seen"]; len(got) != 1 {
+		t.Fatalf("X-Seen = %v，日志: %+v", got, p.Logs())
+	}
+	if !bytes.Equal(f.Request.Body, reqBody) || !bytes.Equal(f.Response.Body, respBody) {
+		t.Fatal("没改动的正文必须原样保留")
+	}
+}
+
+// 验证没回传的正文按钩子结束时所在的对象判断：换掉整个 response 对象时，新对象没带的正文按清空处理。
+func TestConvertReplacedResponseObject(t *testing.T) {
+	body := strings.Repeat("原正文", vmPayloadMin)
+	cases := []struct {
+		name, src, wantBody string
+	}{
+		{"新对象不带正文", "function onResponse(f){ f.response = {status: 201, headers: f.response.headers}; }", ""},
+		{"复制原对象", "function onResponse(f){ f.response = Object.assign({}, f.response, {status: 201}); }", body},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := mustPlugin(t, Config{ID: "conv-resp-obj", Source: c.src})
+			f := newReqFlow()
+			f.Response = &flow.Response{Status: 200, Header: map[string][]string{}, Body: []byte(body)}
+			p.OnResponse(context.Background(), f)
+			if f.Response.Status != 201 || string(f.Response.Body) != c.wantBody {
+				t.Fatalf("响应 = %d，正文 %d 字节, 期望 201，%d 字节", f.Response.Status, len(f.Response.Body), len(c.wantBody))
+			}
+			if string(f.Request.Body) != "hello" {
+				t.Fatalf("请求体 = %q, 期望保持原值", f.Request.Body)
+			}
+		})
+	}
+}
+
+// 验证脚本留到之后调用的对象保留正文：钩子没改动的正文不回传，但不能从脚本手里的对象上拿走。
+func TestConvertRetainedObjectsKeepPayload(t *testing.T) {
+	big := strings.Repeat("cached body ", vmPayloadMin)
+	t.Run("缓存响应再 mock", func(t *testing.T) {
+		src := `var cache = {};
+		function onResponse(f){ cache[f.url] = f.response; }
+		function onRequest(f){ var c = cache[f.url]; if (c) mock({status: c.status, headers: c.headers, body: c.body}); }`
+		p := mustPlugin(t, Config{ID: "conv-cache", Source: src})
+		f := newReqFlow()
+		f.Response = &flow.Response{Status: 200, Header: map[string][]string{"Content-Type": {"text/plain"}}, Body: []byte(big)}
+		p.OnResponse(context.Background(), f)
+
+		next := newReqFlow()
+		if d := p.OnRequest(context.Background(), next); d.Kind != flow.Mock || string(next.Response.Body) != big {
+			t.Fatalf("mock = %v，正文 %d 字节，期望 %d 字节", d.Kind, len(next.Response.Body), len(big))
+		}
+	})
+	t.Run("序列化时超时", func(t *testing.T) {
+		src := `var pending = {};
+		function onRequest(f){ pending[f.id] = f; f.process = {toJSON: function(){ while (true) {} }}; }
+		function onResponse(f){ f.response.headers['X-Len'] = String(pending[f.id].body.length); }`
+		p := mustPlugin(t, Config{ID: "conv-interrupt", Source: src, Timeout: 50 * time.Millisecond})
+		f := newReqFlow()
+		f.Request.Body = []byte(big)
+		p.OnRequest(context.Background(), f)
+		f.Response = &flow.Response{Status: 200, Header: map[string][]string{"Content-Type": {"text/plain"}}}
+		p.OnResponse(context.Background(), f)
+		if got := f.Response.Header["X-Len"]; len(got) != 1 || got[0] != strconv.Itoa(len(big)) {
+			t.Fatalf("X-Len = %v，期望 %d，日志: %+v", got, len(big), p.Logs())
+		}
+	})
+	t.Run("上一条 WS 消息", func(t *testing.T) {
+		src := `var last;
+		function onWebSocketMessage(m){ if (last) { m.data = String(last.data.length); } last = m; }`
+		p := mustPlugin(t, Config{ID: "conv-ws-last", Source: src})
+		first := &flow.WSMessage{Direction: "client->server", Type: "text", Data: []byte(big)}
+		p.OnWebSocketMessage(context.Background(), first)
+		second := &flow.WSMessage{Direction: "client->server", Type: "text", Data: []byte("x")}
+		p.OnWebSocketMessage(context.Background(), second)
+		if want := strconv.Itoa(len(big)); string(second.Data) != want {
+			t.Fatalf("第二条消息 = %q，期望 %q", second.Data, want)
 		}
 	})
 }

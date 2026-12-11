@@ -180,8 +180,8 @@ func (p *Plugin) OnResponse(ctx context.Context, f *flow.Flow) flow.Decision {
 func (p *Plugin) runHTTP(phase string, f *flow.Flow, ph flow.Phase) flow.Decision {
 	// 保存送入 VM 的视图，回程值以此作为字段改动比较基准。
 	sent := requestToJS(f)
-	in, _ := json.Marshal(&sent)
-	out := p.dispatch(phase, in)
+	in, payloads := encodeIn(&sent)
+	out := p.dispatch(phase, in, payloads)
 	if out.invoked {
 		f.Executions = append(f.Executions, flow.Execution{Kind: "plugin", ID: p.cfg.ID, Name: p.cfg.Name, Phase: ph})
 	}
@@ -197,18 +197,19 @@ func (p *Plugin) OnWebSocketMessage(ctx context.Context, m *flow.WSMessage) flow
 		return flow.ContinueDecision()
 	}
 	text, b64 := payloadToJS(m.Data)
-	in, _ := json.Marshal(jsFlow{
+	sent := jsFlow{
 		Direction: m.Direction,
 		Type:      m.Type,
 		Data:      text,
 		DataB64:   b64,
 		URL:       m.URL,
-	})
-	out := p.dispatch("ws", in)
+	}
+	in, payloads := encodeIn(&sent)
+	out := p.dispatch("ws", in, payloads)
 	if out.data == nil {
 		return flow.ContinueDecision()
 	}
-	res, dropped, ok := parseOut(out.data, p.appendLog)
+	res, dropped, ok := parseOut(out.data, &sent, p.appendLog)
 	if !ok {
 		return flow.ContinueDecision()
 	}
@@ -222,19 +223,20 @@ func (p *Plugin) OnStreamMessage(ctx context.Context, m *flow.StreamMessage) flo
 		return flow.ContinueDecision()
 	}
 	text, b64 := payloadToJS(m.Data)
-	in, _ := json.Marshal(jsFlow{
+	sent := jsFlow{
 		Direction: m.Direction,
 		Kind:      m.Kind,
 		EventType: m.EventType,
 		Data:      text,
 		DataB64:   b64,
 		URL:       m.URL,
-	})
-	out := p.dispatch("stream", in)
+	}
+	in, payloads := encodeIn(&sent)
+	out := p.dispatch("stream", in, payloads)
 	if out.data == nil {
 		return flow.ContinueDecision()
 	}
-	res, dropped, ok := parseOut(out.data, p.appendLog)
+	res, dropped, ok := parseOut(out.data, &sent, p.appendLog)
 	if !ok {
 		return flow.ContinueDecision()
 	}

@@ -61,6 +61,67 @@ type jsDecision struct {
 type jsOut struct {
 	Flow     jsFlow     `json:"flow"`
 	Decision jsDecision `json:"decision"`
+	Kept     []string   `json:"kept"` // 钩子没改动、未随结果回传的载荷字段
+}
+
+// vmPayload 是绕过 JSON 往返的一个载荷字段：Go 侧把值作为字符串直接交给 VM，
+// 钩子没改动的不随结果序列化回来，回程按 sent 里的原值处理。没改动的大正文因此不占钩子预算。
+type vmPayload struct{ name, value string }
+
+// vmPayloadMin 是载荷绕过 JSON 往返的最小字节数。旁路有固定开销，约 1 KiB 以下经 JSON 往返更省。
+const vmPayloadMin = 1 << 10
+
+// payloadNames 是绕过 JSON 往返的载荷字段，名称是 driverSrc 里相对 flow 的路径。
+var payloadNames = [...]string{"body", "bodyB64", "data", "dataB64", "response.body", "response.bodyB64"}
+
+func payloadField(v *jsFlow, name string) *string {
+	switch name {
+	case "body":
+		return &v.Body
+	case "bodyB64":
+		return &v.BodyB64
+	case "data":
+		return &v.Data
+	case "dataB64":
+		return &v.DataB64
+	}
+	if v.Response == nil {
+		return nil
+	}
+	switch name {
+	case "response.body":
+		return &v.Response.Body
+	case "response.bodyB64":
+		return &v.Response.BodyB64
+	}
+	return nil
+}
+
+// encodeIn 序列化送入 VM 的 flow 视图，达到 vmPayloadMin 的载荷不进 JSON，单独返回。
+func encodeIn(sent *jsFlow) ([]byte, []vmPayload) {
+	wire := *sent
+	if sent.Response != nil {
+		r := *sent.Response
+		wire.Response = &r
+	}
+	var payloads []vmPayload
+	for _, name := range payloadNames {
+		if f := payloadField(&wire, name); f != nil && len(*f) >= vmPayloadMin {
+			payloads = append(payloads, vmPayload{name, *f})
+			*f = ""
+		}
+	}
+	in, _ := json.Marshal(&wire)
+	return in, payloads
+}
+
+// restoreKept 把钩子没改动的载荷填回 sent 里的原值，之后的写回与经 JSON 回传时一致。
+func restoreKept(res *jsOut, sent *jsFlow) {
+	for _, name := range res.Kept {
+		if dst, src := payloadField(&res.Flow, name), payloadField(sent, name); dst != nil && src != nil {
+			*dst = *src
+		}
+	}
 }
 
 // ---- 转换 ----
@@ -124,9 +185,11 @@ var (
 )
 
 // parseOut 先按字段类型严格解码；类型不匹配时清理对应字段并记录，其余字段继续生效。
-func parseOut(out []byte, logf func(level, msg string)) (jsOut, dropSet, bool) {
+// 未回传的载荷按 sent 里的原值补齐。
+func parseOut(out []byte, sent *jsFlow, logf func(level, msg string)) (jsOut, dropSet, bool) {
 	var res jsOut
 	if json.Unmarshal(out, &res) == nil {
+		restoreKept(&res, sent)
 		return res, nil, true
 	}
 	var doc map[string]any
@@ -169,6 +232,7 @@ func parseOut(out []byte, logf func(level, msg string)) (jsOut, dropSet, bool) {
 	if json.Unmarshal(b, &clean) != nil {
 		return jsOut{}, nil, false
 	}
+	restoreKept(&clean, sent)
 	return clean, dropped, true
 }
 
@@ -264,7 +328,7 @@ func requestToJS(f *flow.Flow) jsFlow {
 // applyHTTP 将 VM 返回的 flow 增量应用回 Go flow.Flow，并以 sent 作为改动比较基准。
 // 头部保留未改键的原始多值与顺序，响应结构按字段增量更新。
 func applyHTTP(f *flow.Flow, sent *jsFlow, out []byte, phase flow.Phase, logf func(level, msg string)) flow.Decision {
-	res, dropped, ok := parseOut(out, logf)
+	res, dropped, ok := parseOut(out, sent, logf)
 	if !ok {
 		return flow.ContinueDecision()
 	}

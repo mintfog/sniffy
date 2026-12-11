@@ -27,9 +27,10 @@ import (
 )
 
 type job struct {
-	phase string
-	in    []byte
-	reply chan hookResult
+	phase    string
+	in       []byte
+	payloads []vmPayload
+	reply    chan hookResult
 }
 
 type hookResult struct {
@@ -40,7 +41,7 @@ type hookResult struct {
 // hostSetup 声明桥接全局与插件 API；mock/setBreakpoint 按钩子阶段处理。
 const hostSetup = `
 var flow; var __decision;
-var __IN__; var __PHASE__;
+var __IN__; var __PAYLOADS__; var __PHASE__;
 var __STOP = {__stop:true};
 function __fmt(a){
   if (a === null) return 'null';
@@ -140,6 +141,14 @@ var jwt = {
 const driverSrc = `
 (function(){
   flow = JSON.parse(__IN__);
+  var payloads = __PAYLOADS__, i, p, h;
+  // 达到 vmPayloadMin 的载荷以 [所在子对象, 字段, 值, 字段路径] 交入，不经 JSON 往返。
+  if (payloads) {
+    for (i = 0; i < payloads.length; i++) {
+      p = payloads[i]; h = p[0] ? flow[p[0]] : flow;
+      if (h !== null && typeof h === 'object') { h[p[1]] = p[2]; }
+    }
+  }
   // 二进制载荷同时提供空文本字段，脚本可统一读取文本属性。
   if (flow.bodyB64 !== undefined && flow.body === undefined) { flow.body = ''; }
   if (flow.dataB64 !== undefined && flow.data === undefined) { flow.data = ''; }
@@ -151,7 +160,28 @@ const driverSrc = `
     else if (__PHASE__ === 'ws') { if (typeof onWebSocketMessage === 'function') { __markInvoked(); onWebSocketMessage(flow); } }
     else if (__PHASE__ === 'stream') { if (typeof onStreamMessage === 'function') { __markInvoked(); onStreamMessage(flow); } }
   } catch (e) { if (e !== __STOP) { __log('error', 'plugin error: ' + e); } }
-  return JSON.stringify({flow: flow, decision: __decision});
+  var out = {flow: flow, decision: __decision}, skipFlow = null, skipResponse = null;
+  // 钩子没改动的载荷不随结果回传，记入 kept。按钩子结束时 flow 上的对象判断：脚本可能整体换掉 response。
+  if (payloads && flow !== null && typeof flow === 'object') {
+    for (i = 0; i < payloads.length; i++) {
+      p = payloads[i]; h = p[0] ? flow[p[0]] : flow;
+      if (h !== null && typeof h === 'object' && h[p[1]] === p[2]) {
+        if (p[0]) { (skipResponse || (skipResponse = {}))[p[1]] = true; } else { (skipFlow || (skipFlow = {}))[p[1]] = true; }
+        (out.kept || (out.kept = [])).push(p[3]);
+      }
+    }
+  }
+  // 在浅拷贝上去掉这些字段：脚本可能把 flow 或 response 留到之后的调用，不能改动它们。
+  if (out.kept) {
+    var omit = function(o, skip) {
+      var c = {}, keys = Object.keys(o);
+      for (var n = 0; n < keys.length; n++) { if (!skip || !skip[keys[n]]) { c[keys[n]] = o[keys[n]]; } }
+      return c;
+    };
+    out.flow = omit(flow, skipFlow);
+    if (skipResponse) { out.flow.response = omit(flow.response, skipResponse); }
+  }
+  return JSON.stringify(out);
 })();
 `
 
@@ -496,7 +526,7 @@ func (p *Plugin) loop() {
 		case <-p.quit:
 			return
 		case j := <-p.mailbox:
-			j.reply <- p.run(j.phase, j.in)
+			j.reply <- p.run(j)
 		}
 	}
 }
@@ -527,7 +557,7 @@ func (p *Plugin) timeoutInterrupt(gen uint64) {
 }
 
 // run 在 VM 中执行一次钩子(仅由 loop goroutine 调用)。
-func (p *Plugin) run(phase string, in []byte) (result hookResult) {
+func (p *Plugin) run(j *job) (result hookResult) {
 	p.invoked = false
 	gen := p.beginRun()
 	timer := time.AfterFunc(p.timeout, func() { p.timeoutInterrupt(gen) })
@@ -541,11 +571,27 @@ func (p *Plugin) run(phase string, in []byte) (result hookResult) {
 		}
 	}()
 
-	if err := p.vm.Set("__IN__", string(in)); err != nil {
+	if err := p.vm.Set("__IN__", string(j.in)); err != nil {
 		p.appendLog("error", "runtime error: "+err.Error())
 		return result
 	}
-	if err := p.vm.Set("__PHASE__", phase); err != nil {
+	var payloads any // 没有载荷时为 null，不为空数组分配
+	if len(j.payloads) > 0 {
+		items := make([]any, len(j.payloads))
+		for i, pl := range j.payloads {
+			host, key, nested := strings.Cut(pl.name, ".")
+			if !nested {
+				host, key = "", pl.name
+			}
+			items[i] = p.vm.NewArray(host, key, pl.value, pl.name)
+		}
+		payloads = p.vm.NewArray(items...)
+	}
+	if err := p.vm.Set("__PAYLOADS__", payloads); err != nil {
+		p.appendLog("error", "runtime error: "+err.Error())
+		return result
+	}
+	if err := p.vm.Set("__PHASE__", j.phase); err != nil {
 		p.appendLog("error", "runtime error: "+err.Error())
 		return result
 	}
@@ -568,10 +614,10 @@ func (p *Plugin) run(phase string, in []byte) (result hookResult) {
 }
 
 // dispatch 把一个调用投递到邮箱并等待结果(带保护)。
-func (p *Plugin) dispatch(phase string, in []byte) hookResult {
+func (p *Plugin) dispatch(phase string, in []byte, payloads []vmPayload) hookResult {
 	reply := make(chan hookResult, 1)
 	select {
-	case p.mailbox <- &job{phase: phase, in: in, reply: reply}:
+	case p.mailbox <- &job{phase: phase, in: in, payloads: payloads, reply: reply}:
 	case <-time.After(p.timeout * 3):
 		return hookResult{} // 插件繁忙,失败开放
 	case <-p.quit:
