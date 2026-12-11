@@ -126,7 +126,7 @@ func TestComposeSSERecordsCommentsAndControlBlocks(t *testing.T) {
 	app.Pipeline.RegisterCore(hook)
 	f := flow.New(flow.ProtoHTTP)
 	f.Request = &flow.Request{Method: "POST", URL: "http://example.test/events"}
-	rec := newComposeStreamRecorder(app.Service, f, flow.StreamSSE)
+	rec := newComposeStreamRecorder(app.Service.ImportStreamSession, f, flow.StreamSSE)
 	body := io.MultiReader(
 		strings.NewReader(": pi"),
 		strings.NewReader("ng\n\nretry: 3000\n\nid: 7\n\nevent: ping\n\nevent: empty\ndata:\n\n"),
@@ -552,6 +552,119 @@ func TestStopStreamEndsFlowAsCompleted(t *testing.T) {
 	}
 	if app.StopStream(id) {
 		t.Fatal("已结束的流不该再被 StopStream 命中")
+	}
+}
+
+// resendSSE 以 url 为蓝本重发，等到第一条消息记录下来后返回新会话的 ID。
+func resendSSE(t *testing.T, app *App, events <-chan core.Event, url string, emit func(string)) string {
+	t.Helper()
+	orig := flow.New(flow.ProtoHTTP)
+	orig.Request = &flow.Request{Method: "GET", URL: url, Header: map[string][]string{"Accept": {"text/event-stream"}}}
+	app.Service.ImportFlowCompleted(orig)
+	if !app.ResendFlow(orig.ID) {
+		t.Fatal("ResendFlow 未找到蓝本")
+	}
+	var id string
+	for id == "" {
+		select {
+		case ev := <-events:
+			if d, ok := ev.Payload.(service.HTTPSessionEvent); ok && ev.Type == core.EventFlowStarted && d.ID != orig.ID {
+				id = d.ID
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("等待重发的会话超时")
+		}
+	}
+	emit("data: one\n\n")
+	ss := waitStreamSession(t, app, events, id, "第 1 条消息", func(d service.StreamSessionDTOType) bool {
+		return d.MessageCount >= 1
+	})
+	if ss.Status != "open" || !ss.Outbound {
+		t.Fatalf("流未结束时应为 open 且标为 Sniffy 发出: %+v", ss)
+	}
+	return id
+}
+
+// 重发事件流与构造器走同一条路径：消息逐条记录，标为 Sniffy 发出，进行中可以停止；暂停录制不影响重发。
+func TestResendFlowStreamsSSEAndStops(t *testing.T) {
+	app := newComposeApp(t)
+	url, emit, _ := sseServer(t, 200, "text/event-stream")
+	events, unsubscribe := app.Engine.Bus().Subscribe()
+	t.Cleanup(unsubscribe)
+
+	app.Service.StopRecording()
+	id := resendSSE(t, app, events, url, emit)
+	if !app.StopStream(id) {
+		t.Fatal("StopStream 未命中重发的流")
+	}
+	if f := waitFlowSettled(t, events, id); f.Status != string(flow.StateCompleted) {
+		t.Fatalf("终态 = %q,期望 %q", f.Status, flow.StateCompleted)
+	}
+}
+
+// 重发的流不占构造器的流名额，关闭构造器窗口也不停止它。
+func TestResendStreamIndependentOfComposer(t *testing.T) {
+	app := newComposeApp(t)
+	t.Cleanup(app.StopAllStreams)
+	for i := range maxComposeStreams {
+		id := string(rune('a' + i))
+		app.outStreams.add(id, func() {}, false)
+		if err := app.outStreams.reserveStream(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url, emit, _ := sseServer(t, 200, "text/event-stream")
+	events, unsubscribe := app.Engine.Bus().Subscribe()
+	t.Cleanup(unsubscribe)
+
+	id := resendSSE(t, app, events, url, emit)
+	app.StopAllStreams()
+	if !app.StopStream(id) {
+		t.Fatal("关闭构造器后重发的流应仍在进行")
+	}
+	waitFlowSettled(t, events, id)
+}
+
+// 删除、清空或淘汰会话时停止进行中的重发，它与抓到的请求一样不再写回，完成时照常计入统计。
+func TestRemovingSessionStopsResend(t *testing.T) {
+	// requests 是重发收尾后的请求总数：蓝本、重发，淘汰时再加一条挤掉它们的会话。
+	// 淘汰不经 App，由之后到达的消息写回时停止。
+	for _, tc := range []struct {
+		name     string
+		remove   func(app *App, id string, emit func(string))
+		requests int64
+	}{
+		{"delete", func(app *App, id string, _ func(string)) { app.DeleteSession(id) }, 2},
+		{"clear", func(app *App, _ string, _ func(string)) { app.ClearSessions() }, 2},
+		{"evict", func(app *App, _ string, emit func(string)) {
+			app.Service.UpdateConfig(map[string]any{"maxFlows": float64(1)})
+			app.Service.ImportFlowCompleted(flow.New(flow.ProtoHTTP))
+			emit("data: two\n\n")
+		}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newComposeApp(t)
+			url, emit, _ := sseServer(t, 200, "text/event-stream")
+			events, unsubscribe := app.Engine.Bus().Subscribe()
+			t.Cleanup(unsubscribe)
+
+			id := resendSSE(t, app, events, url, emit)
+			tc.remove(app, id, emit)
+			deadline := time.Now().Add(5 * time.Second)
+			for app.Service.Statistics().TotalRequests < tc.requests {
+				if time.Now().After(deadline) {
+					t.Fatal("等待重发收尾超时")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if _, ok := app.Service.RawFlow(id); ok {
+				t.Fatal("移除后的重发不应写回")
+			}
+			// 淘汰只挤掉 HTTP 会话，流会话另有容量，留下的须已关闭。
+			if ss, ok := app.Service.StreamSession(id); ok && (tc.name != "evict" || ss.Status != "closed") {
+				t.Fatalf("移除后的重发留下了流会话: %+v", ss)
+			}
+		})
 	}
 }
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { useAppStore } from '@/store'
-import { resetWails } from '@/test/wails'
+import { bridgeName, resetWails, wails } from '@/test/wails'
 import type { StreamSession } from '@/types'
 import type { TrafficRow } from '../lib/types'
 import { StreamDetailPanel } from './StreamDetailPanel'
@@ -118,4 +118,18 @@ test('响应头到达后实时更新摘要', () => {
   rerender(<StreamDetailPanel row={row} onClose={() => {}} />)
   expect(screen.getByText('200')).toBeInTheDocument()
   expect(screen.getByText('HTTP/2.0')).toBeInTheDocument()
+})
+
+test('只有 Sniffy 发出、仍在进行的流可以停止', () => {
+  const { rerender } = render(<StreamDetailPanel row={row} onClose={() => {}} />)
+  expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
+
+  useAppStore.setState({ streamSessions: [{ ...session, outbound: true }] })
+  rerender(<StreamDetailPanel row={row} onClose={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: '停止' }))
+  expect(wails.call).toHaveBeenCalledWith(bridgeName('StopStream'), 'events')
+
+  useAppStore.setState({ streamSessions: [{ ...session, outbound: true, status: 'closed' }] })
+  rerender(<StreamDetailPanel row={row} onClose={() => {}} />)
+  expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
 })

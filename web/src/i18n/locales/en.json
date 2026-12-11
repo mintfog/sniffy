@@ -635,7 +635,8 @@
     },
     "stream": {
       "messages": "Messages",
-      "request": "Request"
+      "request": "Request",
+      "stop": "Stop"
     },
     "ws": {
       "binary": "Binary",

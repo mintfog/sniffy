@@ -218,8 +218,8 @@ func (b *Bridge) SearchSessionBodies(q service.BodySearch) ([]string, error) {
 	return b.app.Service.SearchSessionBodies(q)
 }
 
-func (b *Bridge) DeleteSession(id string) { b.app.Service.DeleteSession(id) }
-func (b *Bridge) ClearSessions()          { b.app.Service.ClearSessions() }
+func (b *Bridge) DeleteSession(id string) { b.app.DeleteSession(id) }
+func (b *Bridge) ClearSessions()          { b.app.ClearSessions() }
 
 // WSSessionPage 是分页 WebSocket 会话返回。
 type WSSessionPage struct {
@@ -353,7 +353,7 @@ func (b *Bridge) ComposeSeed(id string) *service.ComposeSeedDTO {
 
 // ---- 构造器:出站流与 WebSocket ----
 
-// StopStream 主动结束一条构造器发起的 SSE 流,返回是否命中进行中的流。
+// StopStream 主动结束一条构造器或重发发起的请求,返回是否命中进行中的请求。
 func (b *Bridge) StopStream(id string) bool { return b.app.StopStream(id) }
 
 // OpenWebSocket 按 spec 建立一条出站 WebSocket 并记为一条 WSSession,返回会话 ID。

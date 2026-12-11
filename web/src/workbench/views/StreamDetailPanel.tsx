@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { X } from 'lucide-react'
+import { Square, X } from 'lucide-react'
+import { Bridge } from '@/lib/bridge'
 import { useAppStore } from '@/store'
 import { usePrefs } from '../prefs'
 import { formatSize, statusTone } from '../lib/format'
 import type { TrafficRow } from '../lib/types'
+import { Button } from '../ui/controls'
 import { ProcessAvatar } from '../ui/primitives'
 import { UrlHighlight } from './BodyViewer'
 import { RequestPane, TabRow } from './DetailPanel'
@@ -41,6 +43,11 @@ export function StreamDetailPanel({ row, onClose }: { row: TrafficRow; onClose: 
             <span className="tabular-nums">{formatSize(session?.totalSize)}</span>
           </div>
         </div>
+        {open && session?.outbound && (
+          <Button size="sm" icon={<Square className="h-3.5 w-3.5" />} onClick={() => void Bridge.stopStream(row.id).catch(() => {})}>
+            {t('detail.stream.stop')}
+          </Button>
+        )}
         <Pill tone="info">{streamKindLabel[session?.kind ?? 'chunk'] || 'Stream'}</Pill>
         <Pill tone={open ? 'info' : 'neutral'}>{open ? t('detail.ws.statusOpen') : t('detail.ws.statusClosed')}</Pill>
         <ActionIcon title={t('detail.req.close')} onClick={onClose}>

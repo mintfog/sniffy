@@ -137,126 +137,114 @@ func TestComposeBodyReplacementRules(t *testing.T) {
 }
 
 func TestComposePipelineTerminalStates(t *testing.T) {
-	for _, sse := range []bool{false, true} {
-		name := "HTTP"
-		if sse {
-			name = "SSE"
-		}
-		t.Run(name, func(t *testing.T) {
-			for _, tt := range []struct {
-				name, url                string
-				request, response        flow.Decision
-				transportErr             error
-				truncated                bool
-				wantState                flow.FlowState
-				wantError, wantBody      string
-				wantStatus               int
-				wantCalls, wantResponses int
-			}{
-				{
-					name: "请求阻断", request: flow.AbortDecision(403, "request-denied"),
-					wantState: flow.StateBlocked, wantError: "request-denied",
+	for _, tt := range []struct {
+		name, url                string
+		request, response        flow.Decision
+		transportErr             error
+		truncated                bool
+		wantState                flow.FlowState
+		wantError, wantBody      string
+		wantStatus               int
+		wantCalls, wantResponses int
+	}{
+		{
+			name: "请求阻断", request: flow.AbortDecision(403, "request-denied"),
+			wantState: flow.StateBlocked, wantError: "request-denied",
+		},
+		{
+			name: "请求模拟", request: flow.MockDecision("mock"),
+			wantState: flow.StateMocked, wantStatus: 201, wantBody: "mock-body", wantResponses: 1,
+		},
+		{
+			name: "请求格式错误", url: "http://%invalid",
+			wantState: flow.StateErrored, wantError: "invalid",
+		},
+		{
+			name: "上游连接失败", transportErr: errors.New("dial-sentinel"),
+			wantState: flow.StateErrored, wantError: "dial-sentinel", wantCalls: 1,
+		},
+		{
+			name: "响应读取失败", truncated: true,
+			wantState: flow.StateErrored, wantError: "不完整", wantCalls: 1, wantResponses: 1,
+		},
+		{
+			name: "响应阻断", response: flow.AbortDecision(403, "response-denied"),
+			wantState: flow.StateBlocked, wantError: "response-denied", wantCalls: 1, wantResponses: 1,
+		},
+		{
+			name: "响应放行", wantState: flow.StateCompleted,
+			wantStatus: 200, wantBody: "upstream-body", wantCalls: 1, wantResponses: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := newComposeApp(t)
+			calls, responses := 0, 0
+			a.Pipeline.Register(&composeDecisionHook{
+				request: func(f *flow.Flow) flow.Decision {
+					if tt.request.Kind == flow.Mock {
+						f.Response = &flow.Response{Status: 201, Body: []byte("mock-body")}
+					}
+					return tt.request
 				},
-				{
-					name: "请求模拟", request: flow.MockDecision("mock"),
-					wantState: flow.StateMocked, wantStatus: 201, wantBody: "mock-body", wantResponses: 1,
+				response: func(*flow.Flow) flow.Decision {
+					responses++
+					return tt.response
 				},
-				{
-					name: "请求格式错误", url: "http://%invalid",
-					wantState: flow.StateErrored, wantError: "invalid",
-				},
-				{
-					name: "上游连接失败", transportErr: errors.New("dial-sentinel"),
-					wantState: flow.StateErrored, wantError: "dial-sentinel", wantCalls: 1,
-				},
-				{
-					name: "响应读取失败", truncated: true,
-					wantState: flow.StateErrored, wantError: "不完整", wantCalls: 1, wantResponses: 1,
-				},
-				{
-					name: "响应阻断", response: flow.AbortDecision(403, "response-denied"),
-					wantState: flow.StateBlocked, wantError: "response-denied", wantCalls: 1, wantResponses: 1,
-				},
-				{
-					name: "响应放行", wantState: flow.StateCompleted,
-					wantStatus: 200, wantBody: "upstream-body", wantCalls: 1, wantResponses: 1,
-				},
-			} {
-				t.Run(tt.name, func(t *testing.T) {
-					a := newComposeApp(t)
-					calls, responses := 0, 0
-					a.Pipeline.Register(&composeDecisionHook{
-						request: func(f *flow.Flow) flow.Decision {
-							if tt.request.Kind == flow.Mock {
-								f.Response = &flow.Response{Status: 201, Body: []byte("mock-body")}
-							}
-							return tt.request
-						},
-						response: func(*flow.Flow) flow.Decision {
-							responses++
-							return tt.response
-						},
-					})
-					transport := composeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-						calls++
-						if tt.transportErr != nil {
-							return nil, tt.transportErr
-						}
-						var body io.Reader = strings.NewReader("upstream-body")
-						if tt.truncated {
-							body = io.MultiReader(strings.NewReader("partial"), composeFailingReader{})
-						}
-						return &http.Response{
-							StatusCode: 200,
-							Status:     "200 OK",
-							Header:     http.Header{"Content-Type": {"text/plain"}},
-							Body:       io.NopCloser(body),
-							Request:    r,
-						}, nil
-					})
-					a.Engine.UpstreamClient().Transport = transport
-					a.Engine.StreamUpstreamClient().Transport = transport
-					f := flow.New("http")
-					f.Request = &flow.Request{Method: "GET", URL: "http://example.test/path"}
-					if tt.url != "" {
-						f.Request.URL = tt.url
-					}
-					if sse {
-						ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-						defer cancel()
-						a.runComposeRequest(ctx, cancel, f, true)
-					} else {
-						a.runResend(f, true)
-					}
-					if calls != tt.wantCalls || responses != tt.wantResponses {
-						t.Fatalf("上游调用=%d，响应钩子=%d，期望 %d/%d", calls, responses, tt.wantCalls, tt.wantResponses)
-					}
-					stored, ok := a.Service.RawFlow(f.ID)
-					if !ok {
-						t.Fatal("终态未提交到服务层")
-					}
-					if stored.State != tt.wantState {
-						t.Fatalf("终态 = %q，期望 %q", stored.State, tt.wantState)
-					}
-					if tt.wantError == "" {
-						if stored.Error != "" {
-							t.Fatalf("成功请求带有错误: %q", stored.Error)
-						}
-					} else if !strings.Contains(stored.Error, tt.wantError) {
-						t.Fatalf("错误 = %q，期望包含 %q", stored.Error, tt.wantError)
-					}
-					if stored.Timing.CompletedAt.IsZero() {
-						t.Fatal("终态缺少完成时间")
-					}
-					if tt.wantStatus != 0 {
-						if stored.Response == nil {
-							t.Fatal("响应未提交到服务层")
-						}
-						if stored.Response.Status != tt.wantStatus || string(stored.Response.Body) != tt.wantBody {
-							t.Fatalf("响应 = %d %q，期望 %d %q", stored.Response.Status, stored.Response.Body, tt.wantStatus, tt.wantBody)
-						}
-					}
-				})
+			})
+			transport := composeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if tt.transportErr != nil {
+					return nil, tt.transportErr
+				}
+				var body io.Reader = strings.NewReader("upstream-body")
+				if tt.truncated {
+					body = io.MultiReader(strings.NewReader("partial"), composeFailingReader{})
+				}
+				return &http.Response{
+					StatusCode: 200,
+					Status:     "200 OK",
+					Header:     http.Header{"Content-Type": {"text/plain"}},
+					Body:       io.NopCloser(body),
+					Request:    r,
+				}, nil
+			})
+			a.Engine.UpstreamClient().Transport = transport
+			a.Engine.StreamUpstreamClient().Transport = transport
+			f := flow.New("http")
+			f.Request = &flow.Request{Method: "GET", URL: "http://example.test/path"}
+			if tt.url != "" {
+				f.Request.URL = tt.url
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			a.runComposeRequest(ctx, cancel, f, true, composeSink(a.Service))
+			if calls != tt.wantCalls || responses != tt.wantResponses {
+				t.Fatalf("上游调用=%d，响应钩子=%d，期望 %d/%d", calls, responses, tt.wantCalls, tt.wantResponses)
+			}
+			stored, ok := a.Service.RawFlow(f.ID)
+			if !ok {
+				t.Fatal("终态未提交到服务层")
+			}
+			if stored.State != tt.wantState {
+				t.Fatalf("终态 = %q，期望 %q", stored.State, tt.wantState)
+			}
+			if tt.wantError == "" {
+				if stored.Error != "" {
+					t.Fatalf("成功请求带有错误: %q", stored.Error)
+				}
+			} else if !strings.Contains(stored.Error, tt.wantError) {
+				t.Fatalf("错误 = %q，期望包含 %q", stored.Error, tt.wantError)
+			}
+			if stored.Timing.CompletedAt.IsZero() {
+				t.Fatal("终态缺少完成时间")
+			}
+			if tt.wantStatus != 0 {
+				if stored.Response == nil {
+					t.Fatal("响应未提交到服务层")
+				}
+				if stored.Response.Status != tt.wantStatus || string(stored.Response.Body) != tt.wantBody {
+					t.Fatalf("响应 = %d %q，期望 %d %q", stored.Response.Status, stored.Response.Body, tt.wantStatus, tt.wantBody)
+				}
 			}
 		})
 	}

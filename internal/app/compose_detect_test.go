@@ -174,7 +174,7 @@ func TestDetectedSSEHonorsStreamLimit(t *testing.T) {
 	for i := range maxComposeStreams {
 		id := string(rune('a' + i))
 		_, cancel := context.WithCancel(t.Context())
-		app.outStreams.add(id, cancel)
+		app.outStreams.add(id, cancel, false)
 		if err := app.outStreams.reserveStream(id); err != nil {
 			t.Fatal(err)
 		}
@@ -221,6 +221,27 @@ func TestComposeHTTPResponseHonorsTimeout(t *testing.T) {
 	got := waitFlowSettled(t, events, id)
 	if got.Status != "error" || !strings.Contains(got.Error, "超时") {
 		t.Fatalf("普通响应超时状态 = %+v", got)
+	}
+}
+
+// 等响应头时总超时到期，错误保留请求方法与地址。
+func TestComposeHeaderTimeoutKeepsURL(t *testing.T) {
+	app := newComposeApp(t)
+	app.Engine.UpstreamClient().Timeout = 150 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	events, unsubscribe := app.Engine.Bus().Subscribe()
+	t.Cleanup(unsubscribe)
+
+	id, err := app.SendRequest(flow.RequestSpec{URL: srv.URL + "/slow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitFlowSettled(t, events, id)
+	if got.Status != "error" || !strings.Contains(got.Error, srv.URL+"/slow") || !strings.Contains(got.Error, "deadline exceeded") {
+		t.Fatalf("响应头超时状态 = %+v", got)
 	}
 }
 

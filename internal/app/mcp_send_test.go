@@ -266,7 +266,7 @@ func TestSendRequestClosesOpenStream(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		h.app.outStreams.mu.Lock()
-		_, held := h.app.outStreams.streams[id]
+		_, held := h.app.outStreams.items[id]
 		h.app.outStreams.mu.Unlock()
 		raw, _ := h.app.Service.RawFlow(id)
 		if !held && raw != nil && raw.State == flow.StateCompleted {

@@ -635,7 +635,8 @@
     },
     "stream": {
       "messages": "消息",
-      "request": "请求"
+      "request": "请求",
+      "stop": "停止"
     },
     "ws": {
       "binary": "二进制",

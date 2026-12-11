@@ -172,6 +172,8 @@ export interface StreamSession {
   messageCount: number
   totalSize: number
   messages: StreamMessage[]
+  /** 流由 Sniffy 自己发出（构造器、重发），进行中可用 Bridge.stopStream 停止。 */
+  outbound?: boolean
   // 进程信息
   processName?: string
   processId?: number

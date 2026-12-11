@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/mintfog/sniffy/ca"
 	"github.com/mintfog/sniffy/internal/flow"
@@ -168,7 +167,7 @@ func (a *App) SendRequest(spec flow.RequestSpec) (string, error) {
 	}
 	// 在异步发送前登记，保证返回 ID 后即可取消等待响应头的请求。
 	ctx, cancel := context.WithCancel(base)
-	a.outStreams.add(nf.ID, cancel)
+	a.outStreams.add(nf.ID, cancel, false)
 	switch spec.Kind {
 	case flow.SpecKindSSE:
 		nf.Tags = append(nf.Tags, "sse")
@@ -181,8 +180,9 @@ func (a *App) SendRequest(spec flow.RequestSpec) (string, error) {
 	case flow.SpecKindGraphQL:
 		nf.Tags = append(nf.Tags, "graphql")
 	}
-	a.Service.ImportFlowStarted(nf.Clone())
-	go a.runComposeRequest(ctx, cancel, nf, spec.ViaPipeline)
+	sink := composeSink(a.Service)
+	sink.started(nf.Clone())
+	go a.runComposeRequest(ctx, cancel, nf, spec.ViaPipeline, sink)
 	return nf.ID, nil
 }
 
@@ -274,89 +274,20 @@ func (a *App) ResendFlow(id string) bool {
 	}
 	nf.Metadata["resentFrom"] = id
 
-	// 会话存储使用快照副本，runResend 在私有 nf 上处理请求。
-	a.Service.ImportFlowStarted(nf.Clone())
+	sink := a.resendSink()
 	if src.BodyStreamed() {
+		sink.started(nf.Clone())
 		nf.State = flow.StateErrored
 		nf.Error = flow.ErrTextBodyNotKept
-		a.finishResend(nf)
+		sink.finish(nf)
 		return true
 	}
-	go a.runResend(nf, true)
+	// 与构造器走同一条发送路径：事件流逐条记录，进行中可用 StopStream 停止。
+	ctx, cancel := context.WithCancel(context.Background())
+	a.outStreams.add(nf.ID, cancel, true)
+	sink.started(nf.Clone())
+	go a.runComposeRequest(ctx, cancel, nf, true, sink)
 	return true
-}
-
-// runResend 在后台执行一次重发往返，按 viaPipeline 选择是否经过请求与响应管道。
-func (a *App) runResend(nf *flow.Flow, viaPipeline bool) {
-	ctx := context.Background()
-
-	if viaPipeline {
-		switch d := a.Pipeline.OnRequest(ctx, nf); d.Kind {
-		case flow.Abort:
-			nf.State = flow.StateBlocked
-			nf.Error = d.Reason
-			a.finishResend(nf)
-			return
-		case flow.Mock:
-			nf.State = flow.StateMocked
-			nf.Timing.ResponseAt = time.Now()
-			a.Pipeline.OnResponse(ctx, nf)
-			a.finishResend(nf)
-			return
-		}
-	}
-
-	req, err := http.NewRequest(nf.Request.Method, nf.Request.URL, bytes.NewReader(nf.Request.Body))
-	if err != nil {
-		nf.State = flow.StateErrored
-		nf.Error = err.Error()
-		a.finishResend(nf)
-		return
-	}
-	req = flow.ApplyRequestToHTTP(nf, req)
-
-	nf.State = flow.StateAwaitingResponse
-	resp, err := a.Engine.UpstreamClient().Do(req)
-	if err != nil {
-		nf.State = flow.StateErrored
-		nf.Error = err.Error()
-		a.finishResend(nf)
-		return
-	}
-	defer resp.Body.Close()
-
-	nf.Timing.ResponseAt = time.Now()
-	// 读取中断或响应体超限均记录为 errored，Flow.Body 表示不完整内容。
-	capResponseBody(resp, maxComposeResponseBytes)
-	readErr := flow.CaptureResponseToFlowLimit(nf, resp, maxComposeResponseBytes)
-	switch msg, limited := composeSizeLimitError(readErr); {
-	case readErr == nil:
-		nf.State = flow.StateCompleted
-	case limited:
-		nf.State = flow.StateErrored
-		nf.Error = msg
-	default:
-		nf.State = flow.StateErrored
-		nf.Error = flow.ErrTextResponseIncomplete + readErr.Error()
-	}
-	// 响应阶段管道。
-	if viaPipeline {
-		if d2 := a.Pipeline.OnResponse(ctx, nf); d2.Kind == flow.Abort {
-			nf.State = flow.StateBlocked
-			if d2.Reason != "" {
-				nf.Error = d2.Reason
-			}
-		}
-	}
-	a.finishResend(nf)
-}
-
-func (a *App) finishResend(nf *flow.Flow) {
-	if nf.Timing.CompletedAt.IsZero() {
-		nf.Timing.CompletedAt = time.Now()
-	}
-	nf.Timing.DurationMs = time.Since(nf.Timing.RequestAt).Milliseconds()
-	a.Service.ImportFlowCompleted(nf.Clone())
 }
 
 // RegenerateCA 重新生成根 CA(覆盖磁盘),刷新 service 的证书导出,返回新证书 PEM。

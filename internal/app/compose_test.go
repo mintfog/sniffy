@@ -392,7 +392,7 @@ func TestSendRequestDefaultsToHTTPS(t *testing.T) {
 	}
 }
 
-// 钩子跑在 runResend 的后台 goroutine 上,断言在测试 goroutine 上,故计数器必须原子化。
+// 钩子跑在重发的后台 goroutine 上,断言在测试 goroutine 上,故计数器必须原子化。
 type recordingHook struct {
 	requests  atomic.Int64
 	responses atomic.Int64
@@ -411,8 +411,8 @@ func (h *recordingHook) OnResponse(context.Context, *flow.Flow) flow.Decision {
 	return flow.ContinueDecision()
 }
 
-// waitFlowCompleted 等到 id 对应的 flow 收尾(finishResend 经 ImportFlowCompleted 广播
-// flow_completed)。订阅必须早于 SendRequest:总线对慢订阅者丢消息,不补发历史事件。
+// waitFlowCompleted 等到 id 对应的 flow 收尾(广播 flow_completed)。
+// 订阅必须早于 SendRequest:总线对慢订阅者丢消息,不补发历史事件。
 func waitFlowCompleted(t *testing.T, ch <-chan core.Event, id string) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)

@@ -63,4 +63,6 @@ type StreamSession struct {
 	TotalSize    int64           `json:"totalSize"`
 	Messages     []StreamMessage `json:"messages"`
 	Process      *ProcessInfo    `json:"process,omitempty"`
+	// Outbound 表示流由 Sniffy 自己发出（构造器、重发），进行中可用 StopStream 停止。
+	Outbound bool `json:"outbound,omitempty"`
 }

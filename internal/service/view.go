@@ -449,6 +449,7 @@ type StreamSessionDTOType struct {
 	MessageCount int                `json:"messageCount"`
 	TotalSize    int64              `json:"totalSize"`
 	Messages     []StreamMessageDTO `json:"messages"`
+	Outbound     bool               `json:"outbound,omitempty"`
 
 	ProcessName  string `json:"processName,omitempty"`
 	ProcessID    uint32 `json:"processId,omitempty"`
@@ -487,6 +488,7 @@ func streamSessionMeta(ss *flow.StreamSession) StreamSessionDTOType {
 		MessageCount: ss.MessageCount,
 		TotalSize:    ss.TotalSize,
 		Messages:     []StreamMessageDTO{},
+		Outbound:     ss.Outbound,
 	}
 	if ss.EndTime != nil {
 		dto.EndTime = rfc3339(*ss.EndTime)

@@ -202,6 +202,14 @@ func (s *Service) RecordFlowStarted(f *flow.Flow) {
 	if !s.recording.Load() {
 		return
 	}
+	s.recordFlowStarted(f)
+}
+
+// RecordResentFlowStarted 记录主窗口重发的请求开始。之后与抓到的请求一样经 Record* 更新与完成，
+// 进行中被删除、清空或淘汰后不再写回；重发由用户主动发起，不看录制开关。
+func (s *Service) RecordResentFlowStarted(f *flow.Flow) { s.recordFlowStarted(f) }
+
+func (s *Service) recordFlowStarted(f *flow.Flow) {
 	p := publish(f)
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
@@ -542,6 +550,13 @@ func (s *Service) RecordStreamSession(ss *flow.StreamSession, added *flow.Stream
 	if seq, floor, ok := s.stream.update(ss, func() bool { return s.sessions.has(ss.ID) }); ok {
 		s.emitStream(ss, added, seq, floor)
 	}
+}
+
+// RecordResentStreamSession 同 RecordStreamSession，供主窗口的重发使用，另返回所属 HTTP 会话是否仍在存储里：
+// 为假表示这条重发已被删除、清空或淘汰，调用方据此停止它。
+func (s *Service) RecordResentStreamSession(ss *flow.StreamSession, added *flow.StreamMessage) bool {
+	s.RecordStreamSession(ss, added)
+	return s.sessions.has(ss.ID)
 }
 
 // StreamSessions 返回分页流会话。

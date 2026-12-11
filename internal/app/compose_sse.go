@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -25,7 +26,7 @@ var composeFallbackTimeout = 10 * time.Minute
 
 var errComposeBodyTimeout = errors.New("响应体读取超时")
 
-// SSE 没有读超时和总超时，须限制并发数以约束窗口异常关闭时的资源占用。
+// 构造器的 SSE 没有读超时和总超时，须限制并发数以约束窗口异常关闭时的资源占用。
 const maxComposeStreams = 16
 
 // errComposeStreamAbort 将消息钩子的中止映射为 Flow 的 blocked 状态。
@@ -34,100 +35,168 @@ var errComposeStreamAbort = errors.New("插件中止了流")
 // SSEScanner 的未成块缓冲超限时中止读取，限制内存占用。
 var errComposeSSEOverflow = fmt.Errorf("上游单个 SSE 事件超过 %d 字节(或始终未发送空行),已中止", flow.MaxSSEEventBytes)
 
+// outRequest 是一条进行中的出站请求。
+type outRequest struct {
+	cancel context.CancelFunc
+	// resend 标记主窗口的「重发」：行在主列表里，随时可停可删，故不占构造器的流名额，
+	// 也不随构造器窗口关闭而停止。
+	resend    bool
+	streaming bool // 已进入事件流读取
+}
+
 // composeStreamRegistry 在响应类型确定前就登记取消函数，保证关闭页签能取消等待中的请求。
 type composeStreamRegistry struct {
 	mu      sync.Mutex
-	items   map[string]context.CancelFunc
-	streams map[string]struct{} // 显式 SSE 请求及已按响应头识别的 SSE 共用名额
+	items   map[string]*outRequest
+	streams int // 构造器的显式 SSE 请求及已按响应头识别的 SSE 共用名额
 }
 
-func (r *composeStreamRegistry) add(id string, cancel context.CancelFunc) {
+func (r *composeStreamRegistry) add(id string, cancel context.CancelFunc, resend bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.items == nil {
-		r.items = make(map[string]context.CancelFunc)
+		r.items = make(map[string]*outRequest)
 	}
-	r.items[id] = cancel
+	r.items[id] = &outRequest{cancel: cancel, resend: resend}
 }
 
-// reserveStream 为仍登记的请求预留 SSE 名额，重复调用复用已有名额。
+// reserveStream 把仍登记的请求标记为事件流，构造器请求同时占用名额；重复调用不重复占用。
 func (r *composeStreamRegistry) reserveStream(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.items[id]; !ok {
+	it, ok := r.items[id]
+	if !ok {
 		return context.Canceled
 	}
-	if _, ok := r.streams[id]; ok {
+	if it.streaming {
 		return nil
 	}
-	if len(r.streams) >= maxComposeStreams {
-		return fmt.Errorf("出站流数量已达上限 %d,请先停止一些流", maxComposeStreams)
+	if !it.resend {
+		if r.streams >= maxComposeStreams {
+			return fmt.Errorf("出站流数量已达上限 %d,请先停止一些流", maxComposeStreams)
+		}
+		r.streams++
 	}
-	if r.streams == nil {
-		r.streams = make(map[string]struct{})
-	}
-	r.streams[id] = struct{}{}
+	it.streaming = true
 	return nil
+}
+
+func (r *composeStreamRegistry) dropLocked(id string) (*outRequest, bool) {
+	it, ok := r.items[id]
+	if !ok {
+		return nil, false
+	}
+	delete(r.items, id)
+	if it.streaming && !it.resend {
+		r.streams--
+	}
+	return it, true
 }
 
 func (r *composeStreamRegistry) remove(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.items, id)
-	delete(r.streams, id)
+	r.dropLocked(id)
 }
 
 func (r *composeStreamRegistry) stop(id string) bool {
 	r.mu.Lock()
-	cancel, ok := r.items[id]
-	delete(r.items, id)
-	delete(r.streams, id)
+	it, ok := r.dropLocked(id)
 	r.mu.Unlock()
-	if !ok {
-		return false
+	if ok {
+		it.cancel()
 	}
-	cancel()
-	return true
+	return ok
 }
 
-func (r *composeStreamRegistry) stopAll() {
+// stopWhere 取消并移除 match 命中的请求。
+func (r *composeStreamRegistry) stopWhere(match func(id string, it *outRequest) bool) {
+	var cancels []context.CancelFunc
 	r.mu.Lock()
-	items := r.items
-	r.items = nil
-	r.streams = nil
+	for id, it := range r.items {
+		if match(id, it) {
+			r.dropLocked(id)
+			cancels = append(cancels, it.cancel)
+		}
+	}
 	r.mu.Unlock()
-	for _, cancel := range items {
+	for _, cancel := range cancels {
 		cancel()
 	}
 }
 
-// StopStream 取消构造器请求，返回是否命中登记中的请求；返回时请求可能仍在收尾。
+// StopStream 取消一条构造器请求或重发，返回是否命中登记中的请求；返回时请求可能仍在收尾。
 // 已进入 SSE 读取阶段的请求按 completed 收尾；响应头等待或普通正文读取被中断时记 errored，
 // 普通响应中已读到的正文仍会保留。
 func (a *App) StopStream(id string) bool { return a.outStreams.stop(id) }
 
-// StopAllStreams 取消全部构造器请求，包括尚未收到响应头的请求。
-func (a *App) StopAllStreams() { a.outStreams.stopAll() }
+// StopAllStreams 取消构造器发起的全部请求，包括尚未收到响应头的请求。
+func (a *App) StopAllStreams() {
+	a.outStreams.stopWhere(func(_ string, it *outRequest) bool { return !it.resend })
+}
+
+// DeleteSession 删除一条会话；它若是进行中的重发，一并停止：删除后它不再写回，继续收也没人看。
+func (a *App) DeleteSession(id string) {
+	a.Service.DeleteSession(id)
+	a.outStreams.stopWhere(func(rid string, it *outRequest) bool { return rid == id && it.resend })
+}
+
+// ClearSessions 清空会话，并停止全部进行中的重发。
+func (a *App) ClearSessions() {
+	a.Service.ClearSessions()
+	a.outStreams.stopWhere(func(_ string, it *outRequest) bool { return it.resend })
+}
+
+// sessionSink 是出站请求写回会话列表的入口。
+type sessionSink struct {
+	started   func(*flow.Flow)
+	updated   func(*flow.Flow)
+	completed func(*flow.Flow)
+	stream    func(*flow.StreamSession, *flow.StreamMessage)
+}
+
+// composeSink 用于构造器与 AI 助手的请求：发起方靠推送拿终态，进行中被删除或清空后仍随进展写回。
+func composeSink(svc *service.Service) *sessionSink {
+	return &sessionSink{svc.ImportFlowStarted, svc.ImportFlowUpdated, svc.ImportFlowCompleted, svc.ImportStreamSession}
+}
+
+// resendSink 用于主窗口的重发：与抓到的请求一样，进行中被删除、清空或淘汰后不再写回。
+// 事件流此时既看不到也无处可停，由之后的写回发现并停止。
+func (a *App) resendSink() *sessionSink {
+	svc := a.Service
+	stream := func(ss *flow.StreamSession, added *flow.StreamMessage) {
+		if !svc.RecordResentStreamSession(ss, added) {
+			a.outStreams.stop(ss.ID)
+		}
+	}
+	return &sessionSink{svc.RecordResentFlowStarted, svc.RecordFlowResponseHeaders, svc.RecordFlowCompleted, stream}
+}
+
+// finish 补齐耗时后写回终态。
+func (s *sessionSink) finish(nf *flow.Flow) {
+	if nf.Timing.CompletedAt.IsZero() {
+		nf.Timing.CompletedAt = time.Now()
+	}
+	nf.Timing.DurationMs = time.Since(nf.Timing.RequestAt).Milliseconds()
+	s.completed(nf.Clone())
+}
 
 // composeStreamRecorder 向 service 交付快照，隔离消息列表的追加、裁剪与并发读取。
 type composeStreamRecorder struct {
-	svc     *service.Service
+	emit    func(*flow.StreamSession, *flow.StreamMessage)
 	mu      sync.Mutex
 	session *flow.StreamSession
 	seq     int
 }
 
-func newComposeStreamRecorder(svc *service.Service, f *flow.Flow, kind string) *composeStreamRecorder {
-	if svc == nil {
-		return nil
-	}
+func newComposeStreamRecorder(emit func(*flow.StreamSession, *flow.StreamMessage), f *flow.Flow, kind string) *composeStreamRecorder {
 	url, method := "", ""
 	if f.Request != nil {
 		url = f.Request.URL
 		method = f.Request.Method
 	}
 	r := &composeStreamRecorder{
-		svc: svc,
+		emit: emit,
 		session: &flow.StreamSession{
 			ID:        f.ID,
 			URL:       url,
@@ -136,9 +205,10 @@ func newComposeStreamRecorder(svc *service.Service, f *flow.Flow, kind string) *
 			Status:    "open",
 			StartTime: time.Now(),
 			Messages:  make([]flow.StreamMessage, 0, 16),
+			Outbound:  true,
 		},
 	}
-	svc.ImportStreamSession(r.snapshotLocked(), nil)
+	emit(r.snapshotLocked(), nil)
 	return r
 }
 
@@ -150,7 +220,7 @@ func (r *composeStreamRecorder) setStatus(code int) {
 	r.session.StatusCode = code
 	snap := r.snapshotLocked()
 	r.mu.Unlock()
-	r.svc.ImportStreamSession(snap, nil)
+	r.emit(snap, nil)
 }
 
 func (r *composeStreamRecorder) nextSeq() int {
@@ -190,7 +260,7 @@ func (r *composeStreamRecorder) add(seq int, eventType, sseType string, data []b
 	s.Messages = flow.TrimStreamMessages(append(s.Messages, m))
 	snap := r.snapshotLocked()
 	r.mu.Unlock()
-	r.svc.ImportStreamSession(snap, &m)
+	r.emit(snap, &m)
 }
 
 func (r *composeStreamRecorder) close() {
@@ -203,7 +273,7 @@ func (r *composeStreamRecorder) close() {
 	r.session.Status = "closed"
 	snap := r.snapshotLocked()
 	r.mu.Unlock()
-	r.svc.ImportStreamSession(snap, nil)
+	r.emit(snap, nil)
 }
 
 // snapshotLocked 复制可变元数据和消息列表；并发访问时须持有 mu。
@@ -232,7 +302,7 @@ func checkAgentRequest(ctx context.Context, r *flow.Request) error {
 }
 
 // runComposeRequest 按响应 Content-Type 选择增量事件读取或完整正文读取。
-func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, nf *flow.Flow, viaPipeline bool) {
+func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, nf *flow.Flow, viaPipeline bool, sink *sessionSink) {
 	defer cancel()
 	defer a.outStreams.remove(nf.ID)
 
@@ -241,14 +311,14 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 		case flow.Abort:
 			nf.State = flow.StateBlocked
 			nf.Error = d.Reason
-			a.finishResend(nf)
+			sink.finish(nf)
 			return
 		case flow.Mock:
 			// Mock 提供完整响应体，即使声明 SSE 类型也按一次性响应处理。
 			nf.State = flow.StateMocked
 			nf.Timing.ResponseAt = time.Now()
 			a.Pipeline.OnResponse(ctx, nf)
-			a.finishResend(nf)
+			sink.finish(nf)
 			return
 		}
 	}
@@ -257,14 +327,14 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 	if err := checkAgentRequest(ctx, nf.Request); err != nil {
 		nf.State = flow.StateErrored
 		nf.Error = err.Error()
-		a.finishResend(nf)
+		sink.finish(nf)
 		return
 	}
 	req, err := http.NewRequestWithContext(ctx, nf.Request.Method, nf.Request.URL, bytes.NewReader(nf.Request.Body))
 	if err != nil {
 		nf.State = flow.StateErrored
 		nf.Error = err.Error()
-		a.finishResend(nf)
+		sink.finish(nf)
 		return
 	}
 	req = flow.ApplyRequestToHTTP(nf, req)
@@ -288,11 +358,17 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 	resp, err := a.Engine.StreamUpstreamClient().Do(req)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
-			err = cause
+			// 换上取消原因（如总超时），保留 url.Error 里的方法与地址。
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				ue.Err = cause
+			} else {
+				err = cause
+			}
 		}
 		nf.State = flow.StateErrored
 		nf.Error = err.Error()
-		a.finishResend(nf)
+		sink.finish(nf)
 		return
 	}
 
@@ -304,7 +380,7 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 			}
 			requestTimer = time.AfterFunc(composeFallbackTimeout, func() { cancelRequest(errComposeBodyTimeout) })
 		}
-		a.readComposeHTTPResponse(ctx, nf, resp, viaPipeline)
+		a.readComposeHTTPResponse(ctx, nf, resp, viaPipeline, sink)
 		return
 	}
 
@@ -316,7 +392,7 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 		_ = resp.Body.Close()
 		nf.State = flow.StateErrored
 		nf.Error = err.Error()
-		a.finishResend(nf)
+		sink.finish(nf)
 		return
 	}
 	if nf.Metadata["stream"] != flow.StreamSSE {
@@ -360,14 +436,14 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 				nf.Error = d.Reason
 			}
 			finishBody(false)
-			a.finishResend(nf)
+			sink.finish(nf)
 			return
 		}
 	}
 	// 持续接收期间保持 awaiting_response，供界面区分进行中与已完成。
-	a.Service.ImportFlowUpdated(nf.Clone())
+	sink.updated(nf.Clone())
 
-	rec := newComposeStreamRecorder(a.Service, nf, flow.StreamSSE)
+	rec := newComposeStreamRecorder(sink.stream, nf, flow.StreamSSE)
 	rec.setStatus(resp.StatusCode)
 
 	perr := a.pumpComposeSSE(ctx, rec, nf, bodyReader, viaPipeline)
@@ -386,7 +462,7 @@ func (a *App) runComposeRequest(ctx context.Context, cancel context.CancelFunc, 
 		nf.State = flow.StateErrored
 		nf.Error = perr.Error()
 	}
-	a.finishResend(nf)
+	sink.finish(nf)
 }
 
 // pumpComposeSSE 按完整 SSE 块记录消息；结尾不足一个块的字节丢弃。
@@ -441,7 +517,7 @@ func (a *App) pumpComposeSSE(ctx context.Context, rec *composeStreamRecorder, nf
 	}
 }
 
-func (a *App) readComposeHTTPResponse(ctx context.Context, nf *flow.Flow, resp *http.Response, viaPipeline bool) {
+func (a *App) readComposeHTTPResponse(ctx context.Context, nf *flow.Flow, resp *http.Response, viaPipeline bool, sink *sessionSink) {
 	defer resp.Body.Close()
 
 	nf.Timing.ResponseAt = time.Now()
@@ -473,5 +549,5 @@ func (a *App) readComposeHTTPResponse(ctx context.Context, nf *flow.Flow, resp *
 			}
 		}
 	}
-	a.finishResend(nf)
+	sink.finish(nf)
 }

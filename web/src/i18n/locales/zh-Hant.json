@@ -635,7 +635,8 @@
     },
     "stream": {
       "messages": "訊息",
-      "request": "請求"
+      "request": "請求",
+      "stop": "停止"
     },
     "ws": {
       "binary": "二進位",
