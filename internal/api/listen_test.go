@@ -77,7 +77,7 @@ func getWithToken(t *testing.T, client *http.Client, url, token string) *http.Re
 // TestListenAppliesAuthMiddleware 验证 Listen 装配的 Handler 对读写端点统一执行鉴权。
 func TestListenAppliesAuthMiddleware(t *testing.T) {
 	s, addr := startAPIServer(t, nil)
-	s.svc.RecordFlowCompleted(newFlowFixture("Flow-A"))
+	seedFlow(s.svc, newFlowFixture("Flow-A"))
 	client := &http.Client{Timeout: 3 * time.Second}
 	base := "http://" + addr
 

@@ -22,7 +22,7 @@ import (
 func TestSessionDetailEnvelope(t *testing.T) {
 	t.Parallel()
 	s, mux := newTestServer(t)
-	s.svc.RecordFlowCompleted(newFlowFixture("Flow-A",
+	seedFlow(s.svc, newFlowFixture("Flow-A",
 		withRequest(http.MethodPost, "https://api.example.com/v1/ping", "api.example.com"),
 		withResponse(http.StatusCreated, "application/json", []byte(`{"ok":true}`)),
 	))
@@ -64,7 +64,7 @@ func TestSessionDetailEnvelope(t *testing.T) {
 func TestSessionDeleteEffectAndIdempotence(t *testing.T) {
 	t.Parallel()
 	s, mux := newTestServer(t)
-	s.svc.RecordFlowCompleted(newFlowFixture("del-1"))
+	seedFlow(s.svc, newFlowFixture("del-1"))
 
 	rec := do(t, mux, http.MethodDelete, "/api/sessions/del-1", "")
 	if rec.Code != http.StatusOK {
@@ -107,7 +107,7 @@ func TestSessionIDSeparatorVariantsKeepParent(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s, mux := newTestServer(t)
-			s.svc.RecordFlowCompleted(newFlowFixture("abc"))
+			seedFlow(s.svc, newFlowFixture("abc"))
 
 			rec := do(t, mux, c.method, c.path, "")
 			if rec.Code != http.StatusNotFound {
@@ -126,7 +126,7 @@ func TestSessionIDSeparatorVariantsKeepParent(t *testing.T) {
 	t.Run("编码过的 body 后缀与未编码等价", func(t *testing.T) {
 		t.Parallel()
 		s, mux := newTestServer(t)
-		s.svc.RecordFlowCompleted(newFlowFixture("abc",
+		seedFlow(s.svc, newFlowFixture("abc",
 			withResponse(http.StatusOK, "audio/mpeg", []byte("0123456789"))))
 
 		encoded := do(t, mux, http.MethodGet, "/api/sessions/abc%2Fbody", "")
@@ -146,7 +146,7 @@ func TestSessionListEnvelopeShape(t *testing.T) {
 	t.Parallel()
 	s, mux := newTestServer(t)
 	for _, id := range []string{"Flow-A", "Flow-B", "Flow-C"} {
-		s.svc.RecordFlowCompleted(newFlowFixture(id))
+		seedFlow(s.svc, newFlowFixture(id))
 	}
 
 	rec := do(t, mux, http.MethodGet, "/api/sessions?page=2&pageSize=2", "")
@@ -171,7 +171,7 @@ func TestSessionsClearEmptiesStore(t *testing.T) {
 	t.Parallel()
 	s, mux := newTestServer(t)
 	for _, id := range []string{"Flow-A", "Flow-B"} {
-		s.svc.RecordFlowCompleted(newFlowFixture(id))
+		seedFlow(s.svc, newFlowFixture(id))
 	}
 
 	rec := do(t, mux, http.MethodPost, "/api/sessions/clear", "")
@@ -195,7 +195,7 @@ func TestSessionsClearEmptiesStore(t *testing.T) {
 func TestSessionEmptyIDRejected(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestServer(t)
-	s.svc.RecordFlowCompleted(newFlowFixture("Flow-A"))
+	seedFlow(s.svc, newFlowFixture("Flow-A"))
 	// 直调处理器覆盖 mux cleanPath 之前的空 ID 形态。
 	h := http.HandlerFunc(s.handleSession)
 
@@ -248,6 +248,7 @@ func TestWSAndStreamSessionDetail(t *testing.T) {
 		},
 		MessageCount: 1,
 	}, nil)
+	seedFlow(s.svc, newFlowFixture("st-1"))
 	s.svc.RecordStreamSession(&flow.StreamSession{
 		ID:        "st-1",
 		URL:       "https://api.example.com/events",

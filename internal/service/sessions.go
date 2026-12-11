@@ -109,7 +109,10 @@ type sessionStore struct {
 	cap   int
 	// pending 保存转发 goroutine 为进行中的会话发布的状态；与会话共用生命周期。
 	pending map[string]pendingState
-	// onEvict 在一条会话被淘汰 / 删除 / 清空时调用,用于回收它的响应体落盘副本。
+	// gone 记下被删除、清空或淘汰时还在进行中的会话，完成时凭它计入统计、回收落盘副本，并删掉记录。
+	gone map[string]struct{}
+	// onEvict 在一条会话被淘汰 / 删除 / 清空时调用,用于回收它的响应体落盘副本；
+	// 进行中被移除的在完成时再调一次,见 complete。
 	// 一律在释放锁之后调用(删文件是 IO,不该压在存储锁里)。
 	onEvict func(f *flow.Flow)
 }
@@ -121,6 +124,7 @@ func newSessionStore(capacity int) *sessionStore {
 	return &sessionStore{
 		items:   make(map[string]*flow.Flow),
 		pending: make(map[string]pendingState),
+		gone:    make(map[string]struct{}),
 		cap:     capacity,
 	}
 }
@@ -197,6 +201,36 @@ func (s *sessionStore) putWithPending(f *flow.Flow, p *pendingState) (seq, floor
 	return seq, floor
 }
 
+// complete 用完成的 f 覆盖仍在存储里的同 ID 会话，stored 为真。进行中被删除、清空或淘汰的不写回，
+// removed 为真，它的落盘副本经 onEvict 回收（移除时副本可能还没落盘）；两者都为假表示开始时没有入库。
+func (s *sessionStore) complete(f *flow.Flow) (seq, floor uint64, stored, removed bool) {
+	s.mu.Lock()
+	if seq = s.seq.of(f.ID); seq != 0 {
+		s.items[f.ID] = f
+		delete(s.pending, f.ID)
+		floor = s.seq.floor()
+		s.mu.Unlock()
+		return seq, floor, true, false
+	}
+	_, removed = s.gone[f.ID]
+	delete(s.gone, f.ID)
+	onEvict := s.onEvict
+	s.mu.Unlock()
+	if removed {
+		evictAll(onEvict, []*flow.Flow{f})
+	}
+	return 0, 0, false, removed
+}
+
+// dropLocked 从 items 与 pending 移除会话，还在进行中的记进 gone；调用方负责维护 seq。
+func (s *sessionStore) dropLocked(id string) {
+	if _, inFlight := s.pending[id]; inFlight {
+		s.gone[id] = struct{}{}
+	}
+	delete(s.items, id)
+	delete(s.pending, id)
+}
+
 // setCap 调整容量上限并按需淘汰最旧记录(0 或负数忽略)。
 func (s *sessionStore) setCap(n int) {
 	if n <= 0 {
@@ -230,8 +264,7 @@ func (s *sessionStore) trimLocked() []*flow.Flow {
 		if f, ok := s.items[id]; ok {
 			evicted = append(evicted, f)
 		}
-		delete(s.items, id)
-		delete(s.pending, id)
+		s.dropLocked(id)
 	}
 	return evicted
 }
@@ -247,6 +280,11 @@ func (s *sessionStore) updatePending(p *pendingState) (floor uint64, ok bool) {
 	p.snapshot.Seq = s.seq.of(id)
 	s.pending[id] = *p
 	return s.seq.floor(), true
+}
+
+func (s *sessionStore) has(id string) bool {
+	_, ok := s.get(id)
+	return ok
 }
 
 func (s *sessionStore) get(id string) (*flow.Flow, bool) {
@@ -338,8 +376,7 @@ func (s *sessionStore) delete(id string) {
 	s.mu.Lock()
 	f, ok := s.items[id]
 	if ok {
-		delete(s.items, id)
-		delete(s.pending, id)
+		s.dropLocked(id)
 		s.seq.remove(id)
 	}
 	onEvict := s.onEvict
@@ -352,11 +389,10 @@ func (s *sessionStore) delete(id string) {
 func (s *sessionStore) clear() {
 	s.mu.Lock()
 	evicted := make([]*flow.Flow, 0, len(s.items))
-	for _, f := range s.items {
+	for id, f := range s.items {
 		evicted = append(evicted, f)
+		s.dropLocked(id)
 	}
-	s.items = make(map[string]*flow.Flow)
-	s.pending = make(map[string]pendingState)
 	s.seq.reset()
 	onEvict := s.onEvict
 	s.mu.Unlock()
@@ -371,6 +407,9 @@ type ring[T any] struct {
 	items map[string]T
 	cap   int
 	idOf  func(T) string
+	ended func(T) bool
+	// gone 记下被删除、清空或淘汰时还没结束的会话，它们之后的变化不再写回；结束时的那次变化顺带删掉记录。
+	gone map[string]struct{}
 }
 
 // stored 是存储里的一条会话及其序号。
@@ -384,35 +423,76 @@ type (
 	streamStore = ring[*flow.StreamSession]
 )
 
-func newRing[T any](capacity int, idOf func(T) string) *ring[T] {
+func newRing[T any](capacity int, idOf func(T) string, ended func(T) bool) *ring[T] {
 	if capacity <= 0 {
 		capacity = 2000
 	}
-	return &ring[T]{items: make(map[string]T), cap: capacity, idOf: idOf}
+	return &ring[T]{items: make(map[string]T), cap: capacity, idOf: idOf, ended: ended, gone: make(map[string]struct{})}
 }
 
 func newWSStore(capacity int) *wsStore {
-	return newRing(capacity, func(ws *flow.WSSession) string { return ws.ID })
+	return newRing(capacity, func(ws *flow.WSSession) string { return ws.ID },
+		func(ws *flow.WSSession) bool { return ws.EndTime != nil })
 }
 
 func newStreamStore(capacity int) *streamStore {
-	return newRing(capacity, func(ss *flow.StreamSession) string { return ss.ID })
+	return newRing(capacity, func(ss *flow.StreamSession) string { return ss.ID },
+		func(ss *flow.StreamSession) bool { return ss.EndTime != nil })
 }
 
 // put 存入或覆盖一条会话，返回它的序号与存入后存储的下限（见 sequence）。
 func (s *ring[T]) put(v T) (seq, floor uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.gone, s.idOf(v))
+	return s.putLocked(v), s.seq.floor()
+}
+
+// update 记录抓到的会话的建立与之后的变化；不在存储里的会话只在持锁调用 mayCreate 为真时新建。
+// 被删除、清空或淘汰的会话不再写回，返回 ok=false：移除时还没结束的由 gone 认出，结束那次变化顺带删掉记录；
+// 已结束的不会再新建，不在存储里就是移除后迟到的变化（如进程信息补全）。
+func (s *ring[T]) update(v T, mayCreate func() bool) (seq, floor uint64, ok bool) {
 	id := s.idOf(v)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seq = s.seq.of(id)
+	if _, gone := s.gone[id]; gone {
+		if s.ended(v) {
+			delete(s.gone, id)
+		}
+		return 0, 0, false
+	}
+	if s.seq.of(id) == 0 && (s.ended(v) || !mayCreate()) {
+		return 0, 0, false
+	}
+	return s.putLocked(v), s.seq.floor(), true
+}
+
+func (s *ring[T]) putLocked(v T) uint64 {
+	id := s.idOf(v)
+	seq := s.seq.of(id)
 	if seq == 0 {
 		seq = s.seq.add(id)
 		for s.seq.len() > s.cap {
-			delete(s.items, s.seq.popOldest())
+			s.dropLocked(s.seq.popOldest())
 		}
 	}
 	s.items[id] = v
-	return seq, s.seq.floor()
+	return seq
+}
+
+// dropLocked 从 items 移除会话，还没结束的记进 gone；调用方负责维护 seq。
+func (s *ring[T]) dropLocked(id string) {
+	if v, ok := s.items[id]; ok && !s.ended(v) {
+		s.gone[id] = struct{}{}
+	}
+	delete(s.items, id)
+}
+
+func (s *ring[T]) delete(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropLocked(id)
+	s.seq.remove(id)
 }
 
 func (s *ring[T]) get(id string) (T, bool) {
@@ -458,6 +538,8 @@ func (s *ring[T]) floor() uint64 {
 func (s *ring[T]) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.items = make(map[string]T)
+	for id := range s.items {
+		s.dropLocked(id)
+	}
 	s.seq.reset()
 }

@@ -182,7 +182,7 @@ curl -X DELETE "$SNIFFY_API/api/sessions/9f1c4a7b2e5d08361a4f7c2b9e0d5a83" \
   -H "Authorization: Bearer $SNIFFY_API_TOKEN"
 ```
 
-Returns 200 with `data` omitted. Deleting an unknown id also returns 200 — that's idempotency, not an error.
+The id can also be a WebSocket connection's. Returns 200 with `data` omitted. Deleting an unknown id also returns 200 — that's idempotency, not an error. A session deleted while still in progress doesn't come back as it progresses, and still counts toward statistics when it finishes. Requests and connections sent from the composer, by Resend, or by an AI assistant are the exception: they keep being written back so the sender gets their results.
 
 ---
 
@@ -195,7 +195,7 @@ curl -X POST "$SNIFFY_API/api/sessions/clear" \
   -H "Authorization: Bearer $SNIFFY_API_TOKEN"
 ```
 
-Discards every recorded session. Statistics are not reset — they're cumulative.
+Discards every recorded session; sessions still in progress are handled the same way as when deleted. Statistics are not reset — they're cumulative.
 
 ---
 

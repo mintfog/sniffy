@@ -28,6 +28,7 @@ func mediaService(t *testing.T, id string, data []byte) *service.Service {
 		Header: map[string][]string{"Content-Type": {"video/mp4"}},
 		Body:   data,
 	}
+	svc.RecordFlowStarted(f)
 	svc.RecordFlowCompleted(f)
 	return svc
 }

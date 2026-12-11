@@ -31,7 +31,7 @@ func newExportServer(t *testing.T) (*Server, *http.ServeMux) {
 		{"Flow-C", http.MethodGet, "other.example.com", http.StatusOK, fixtureTime.Add(2 * time.Hour)},
 		{"Flow-Z", http.MethodGet, "zero.example.com", http.StatusOK, time.Time{}},
 	} {
-		s.svc.RecordFlowCompleted(newFlowFixture(f.id,
+		seedFlow(s.svc, newFlowFixture(f.id,
 			withRequest(f.method, "https://"+f.host+"/resource", f.host),
 			withRequestBody("text/plain", []byte("request-"+f.id)),
 			withResponse(f.status, "text/plain", []byte("response-"+f.id)),
@@ -157,7 +157,7 @@ func TestHandleExportHAR(t *testing.T) {
 func TestHandleExportHARSanitize(t *testing.T) {
 	t.Parallel()
 	s, mux := newExportServer(t)
-	s.svc.RecordFlowCompleted(newFlowFixture("Flow-S",
+	seedFlow(s.svc, newFlowFixture("Flow-S",
 		withRequest(http.MethodPost, "https://api.example.com/login?token=abc", "api.example.com"),
 		withRequestHeader("Authorization", "Bearer secret"),
 		withRequestBody("application/json", []byte(`{"password":"p"}`)),

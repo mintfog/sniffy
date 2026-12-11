@@ -48,6 +48,12 @@ func newSpillService(t *testing.T) (*Service, *bodycache.Cache) {
 	return svc, c
 }
 
+// seedFlow 按抓包时的顺序存入 f：完成只更新开始时已入库的会话。
+func seedFlow(svc *Service, f *flow.Flow) {
+	svc.RecordFlowStarted(f)
+	svc.RecordFlowCompleted(f)
+}
+
 // flowOpt 定制 newFlow 造出的 Flow,按传入顺序生效(后者可覆盖前者)。
 type flowOpt func(*flow.Flow)
 

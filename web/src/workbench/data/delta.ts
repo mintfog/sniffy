@@ -34,7 +34,8 @@ export function mergeDelta<S extends { messageCount: number; messages: M[] }, M>
   const next = { ...delta.session }
   if (!prev) {
     next.messages = delta.message ? [delta.message] : []
-    return { session: next, gap: false }
+    // 本地没有、却不是第一条消息：之前的消息没收到（如本地删掉后后端又存入），要整条重拉
+    return { session: next, gap: !!delta.message && delta.session.messageCount > 1 }
   }
 
   // 号回落即陈旧推送，整条丢弃：整条回填（getWSSession）与增量事件是两条独立通路，

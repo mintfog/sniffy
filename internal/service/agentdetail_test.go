@@ -431,6 +431,7 @@ func TestAgentSessionReasonPhrase(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.State = flow.StateCompleted
+	svc.RecordFlowStarted(f)
 	svc.RecordFlowCompleted(f)
 	d, err := svc.AgentSession("live", AgentDetailOptions{})
 	if err != nil || d.Response.StatusText != "Not Found" {

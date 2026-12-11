@@ -62,6 +62,7 @@ func addSSE(svc *service.Service, id string, data ...string) {
 		ss.Messages = append(ss.Messages, flow.StreamMessage{FlowID: id, Direction: flow.WSServerToClient, Kind: flow.StreamSSE, Data: []byte(d), Seq: i, Timestamp: time.Now()})
 	}
 	ss.MessageCount = len(ss.Messages)
+	addFlow(svc, id, ss.URL)
 	svc.RecordStreamSession(ss, nil)
 }
 
@@ -84,7 +85,7 @@ func TestAnalysisToolsOnBothEras(t *testing.T) {
 
 			_, res := call(t, cs, "summarize_traffic", nil)
 			var sum summaryOutput
-			if b, _ := json.Marshal(res.StructuredContent); json.Unmarshal(b, &sum) != nil || len(sum.Groups) != 1 || sum.Groups[0].Path != "/v1/users/{id}" || sum.Groups[0].Count != 2 {
+			if b, _ := json.Marshal(res.StructuredContent); json.Unmarshal(b, &sum) != nil || len(sum.Groups) != 2 || sum.Groups[0].Path != "/v1/users/{id}" || sum.Groups[0].Count != 2 {
 				t.Errorf("summarize_traffic %v", res.StructuredContent)
 			}
 			if out := mustCall(t, cs, "compare_sessions", map[string]any{"a": "f1", "b": "f2"}); !strings.Contains(out, `~ /name: "a" → "b"`) {

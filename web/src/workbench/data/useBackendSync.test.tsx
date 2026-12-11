@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { bridgeName, deferred, resetWails, wails } from '@/test/wails'
 import { useAppStore } from '@/store'
 import type { HttpSession, WebSocketMessage, WebSocketSession } from '@/types'
-import { discardPendingSessions, flushSessions, resetSessionSync } from './sessionBatch'
+import { discardPendingSessions, flushSessions, forgetSession, resetSessionSync } from './sessionBatch'
 import { useBackendSync } from './useBackendSync'
 
 function http(id: string, status: HttpSession['status'] = 'pending', seq = 1): HttpSession {
@@ -134,6 +134,29 @@ test('淘汰后重新入库的 WS 会话接着原有的消息历史', () => {
   const [session] = useAppStore.getState().webSocketSessions
   expect(session.seq).toBe(3)
   expect(session.messages.map((m) => m.id)).toEqual(['m1', 'm2'])
+})
+
+test('本地删掉的会话，删除前发出的推送不写回，后端重新存入的照常出现', () => {
+  renderHook(() => useBackendSync())
+  emit('flow_started', { ...http('a', 'pending', 1), floor: 1 })
+  emit('ws_message', { session: wsSession(1, 1), message: wsMessage('m1'), retained: 10, floor: 1 })
+  act(() => flushSessions())
+
+  emit('flow_completed', { ...http('a', 'completed', 1), floor: 1 })
+  forgetSession('sessions', 'a')
+  forgetSession('webSocketSessions', 'w')
+  act(() => {
+    useAppStore.getState().removeSession('a')
+    useAppStore.getState().removeWebSocketSession('w')
+  })
+  emit('ws_message', { session: wsSession(2, 1), message: wsMessage('m2'), retained: 10, floor: 1 })
+  act(() => flushSessions())
+  expect(httpIds()).toEqual([])
+  expect(useAppStore.getState().webSocketSessions).toEqual([])
+
+  emit('flow_completed', { ...http('a', 'completed', 2), floor: 1 })
+  act(() => flushSessions())
+  expect(httpIds()).toEqual(['a'])
 })
 
 test('丢弃后，清空前到达的推送不再写入', () => {

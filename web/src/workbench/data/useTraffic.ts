@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useAppStore, usePausedFlows, useSessions, useWebSocketSessions } from '@/store'
 import { Bridge } from '@/lib/bridge'
 import type { TrafficRow } from '../lib/types'
+import { forgetSession } from './sessionBatch'
 import { TrafficRows } from './trafficRows'
 
 /**
@@ -23,16 +24,21 @@ export function useTraffic() {
   const removeRows = useCallback(
     (ids: ReadonlySet<string>) => {
       if (ids.size === 0) return
-      const { removeSession, removeWebSocketSession } = useAppStore.getState()
+      const { removeSession, removeWebSocketSession, removeStreamSession } = useAppStore.getState()
       for (const row of rows) {
         if (!ids.has(row.id)) continue
         if (row.kind === 'ws') {
+          forgetSession('webSocketSessions', row.id)
           removeWebSocketSession(row.id)
         } else {
+          // 流会话与所属 HTTP 会话同 ID，后端一并删除
+          forgetSession('sessions', row.id)
+          forgetSession('streamSessions', row.id)
           removeSession(row.id)
-          // 同步删除后端会话(否则下次回填会重新出现)；WS 暂无后端删除接口,仅本地移除。
-          Bridge.deleteSession(row.id).catch(() => {})
+          removeStreamSession(row.id)
         }
+        // 同步删除后端会话，否则下次回填会重新出现
+        Bridge.deleteSession(row.id).catch(() => {})
       }
     },
     [rows],

@@ -105,7 +105,7 @@ func TestNormalizeBizStatusRules(t *testing.T) {
 func TestBizStatusRulesConfigRoundTrip(t *testing.T) {
 	svc := New(nil, nil, t.TempDir(), "")
 	f := bizFlow("api.example.com", `{"code":1}`)
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 	if f.Biz != nil {
 		t.Fatalf("未配置规则时不应提取: %+v", f.Biz)
 	}

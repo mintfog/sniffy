@@ -26,7 +26,7 @@ func TestCreateRuleFromFlowConditionsUseRawPath(t *testing.T) {
 		"dots":    "https://Api.Test/a/../b?x=1",
 		"encoded": "https://Api.Test/a/%2e%2e/b",
 	} {
-		svc.RecordFlowCompleted(newFlow(id, withRequest(http.MethodPost, raw)))
+		seedFlow(svc, newFlow(id, withRequest(http.MethodPost, raw)))
 		rule, err := svc.CreateRuleFromFlow(id, FlowRuleBlock, "n")
 		if err != nil {
 			t.Fatal(err)
@@ -47,7 +47,7 @@ func TestCreateRuleFromFlowConditionsUseRawPath(t *testing.T) {
 
 func TestCreateRuleFromFlowPriorityBeforeExisting(t *testing.T) {
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("f"))
+	seedFlow(svc, newFlow("f"))
 	rule, err := svc.CreateRuleFromFlow("f", FlowRuleDelay, "n")
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestCreateRuleFromFlowPriorityBeforeExisting(t *testing.T) {
 func TestCreateRuleFromFlowMockReplaysHeadersAndBytes(t *testing.T) {
 	svc := newTestService(t)
 	body := append([]byte("\xEF\xBB\xBF"), "名称,值\n"...)
-	svc.RecordFlowCompleted(newFlow("f",
+	seedFlow(svc, newFlow("f",
 		withResponse(http.StatusFound, "text/csv; charset=utf-8", body),
 		withResponseHeader("Set-Cookie", "a=1; Path=/", "b=2; Path=/"),
 		withResponseHeader("Location", "/login"),
@@ -123,7 +123,7 @@ func TestCreateRuleFromFlowMockRejectsUnusableBodies(t *testing.T) {
 		newFlow("binary", withResponse(http.StatusOK, "image/png", []byte{0x89, 'P', 'N', 'G', 0xff})),
 		newFlow("large", withResponse(http.StatusOK, "text/plain", []byte(strings.Repeat("a", maxMockBody+1)))),
 	} {
-		svc.RecordFlowCompleted(f)
+		seedFlow(svc, f)
 	}
 	cases := map[string]error{
 		"streamed":    ErrMockBodyUnavailable,
@@ -150,7 +150,7 @@ func TestCreateRuleFromFlowMockRejectsUnusableBodies(t *testing.T) {
 
 func TestCreateRuleFromFlowEmptyBodyMock(t *testing.T) {
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("f", withResponse(http.StatusNoContent, "", nil)))
+	seedFlow(svc, newFlow("f", withResponse(http.StatusNoContent, "", nil)))
 	rule, err := svc.CreateRuleFromFlow("f", FlowRuleMock, "n")
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestCreateRuleFromFlowMockRejectsShortRead(t *testing.T) {
 		t.Fatal("expected read error")
 	}
 	f.State = flow.StateErrored
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 	if _, err := svc.CreateRuleFromFlow("short", FlowRuleMock, "n"); !errors.Is(err, ErrMockBodyUnavailable) {
 		t.Fatalf("err = %v, want %v", err, ErrMockBodyUnavailable)
 	}
@@ -262,7 +262,7 @@ func TestCreateRuleFromImportedHARRootPath(t *testing.T) {
 // 非 UTF-8 的路径写进 rules.json 会被替换成 U+FFFD，重载后不再命中，必须拒绝。
 func TestCreateRuleFromFlowRejectsNonUTF8Path(t *testing.T) {
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("bin", withRequest(http.MethodGet, "https://a.test/file%FF")))
+	seedFlow(svc, newFlow("bin", withRequest(http.MethodGet, "https://a.test/file%FF")))
 	if f, _ := svc.RawFlow("bin"); f.Request.Path != "/file\xff" {
 		t.Fatalf("path = %q", f.Request.Path)
 	}
@@ -274,7 +274,7 @@ func TestCreateRuleFromFlowRejectsNonUTF8Path(t *testing.T) {
 // 仅大小写不同的同名头合并到规范名下，先原响应的规范写法、后插件追加的值。
 func TestCreateRuleFromFlowMockMergesCaseVariantHeaders(t *testing.T) {
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("f",
+	seedFlow(svc, newFlow("f",
 		withResponse(http.StatusOK, "text/plain", []byte("ok")),
 		withResponseHeader("Set-Cookie", "a=1", "b=2"),
 		withResponseHeader("set-cookie", "c=3"),

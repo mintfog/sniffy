@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/bodycache"
 	"github.com/mintfog/sniffy/internal/core"
 	"github.com/mintfog/sniffy/internal/flow"
 )
@@ -444,7 +445,7 @@ func drainEvents(events <-chan core.Event) []string {
 	return out
 }
 
-// 在途会话被淘汰后完成时重新入库，拿到新序号；先前推送的旧序号低于之后的下限，界面会丢掉它。
+// 推送带序号与存储下限；在途会话被淘汰后，完成时不写回也不推送。
 func TestSessionPushesCarrySeqAndFloor(t *testing.T) {
 	t.Parallel()
 	svc := New(nil, core.NewEventBus(), "", "")
@@ -464,16 +465,15 @@ func TestSessionPushesCarrySeqAndFloor(t *testing.T) {
 		"flow_started a 1 1",
 		"flow_started b 2 2",
 		"flow_updated b 2 2",
-		"flow_completed a 3 3",
-		"flow_completed c 4 4",
+		"flow_completed c 3 3",
 	}
 	if got := drainEvents(events); !slices.Equal(got, want) {
 		t.Fatalf("事件序列 = %q\nwant %q", got, want)
 	}
-	if list, _ := svc.Sessions(1, 10); len(list) != 1 || list[0].ID != "c" || list[0].Seq != 4 {
+	if list, _ := svc.Sessions(1, 10); len(list) != 1 || list[0].ID != "c" || list[0].Seq != 3 {
 		t.Fatalf("列表应带序号: %+v", list)
 	}
-	if dto, ok := svc.Session("c"); !ok || dto.Seq != 4 {
+	if dto, ok := svc.Session("c"); !ok || dto.Seq != 3 {
 		t.Fatalf("单条会话应带序号: %+v", dto)
 	}
 }
@@ -502,6 +502,8 @@ func TestLongLivedSessionPushesCarrySeqAndFloor(t *testing.T) {
 	t.Parallel()
 	svc := New(nil, core.NewEventBus(), "", "")
 	svc.ws.cap, svc.stream.cap = 1, 1
+	svc.RecordFlowStarted(newFlow("s1"))
+	svc.RecordFlowStarted(newFlow("s2"))
 	events, unsubscribe := svc.Bus().Subscribe()
 	defer unsubscribe()
 
@@ -526,5 +528,185 @@ func TestLongLivedSessionPushesCarrySeqAndFloor(t *testing.T) {
 	}
 	if dto, ok := svc.StreamSession("s2"); !ok || dto.Seq != 2 {
 		t.Fatalf("流式会话应带序号: %+v", dto)
+	}
+}
+
+// 进行中被删除、清空或淘汰的抓包会话，完成时不写回也不推送，只计入统计，落盘副本随之回收；
+// 停录期间开始的不计。
+func TestRemovedInFlightFlowStaysGone(t *testing.T) {
+	t.Parallel()
+	svc := New(nil, core.NewEventBus(), "", "")
+	cache, err := bodycache.New(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetBodyCache(cache)
+	svc.UpdateConfig(map[string]any{"maxFlows": float64(3)})
+	deleted, cleared, evicted := newFlow("deleted"), newFlow("cleared"), newFlow("evicted")
+	for _, f := range []*flow.Flow{deleted, cleared, evicted} {
+		svc.RecordFlowStarted(f)
+	}
+	svc.DeleteSession("deleted")
+	svc.ClearSessions()
+	svc.RecordFlowStarted(evicted)
+	for _, id := range []string{"a", "b", "c"} {
+		svc.RecordFlowStarted(newFlow(id))
+	}
+	svc.StopRecording()
+	paused := newFlow("paused")
+	svc.RecordFlowStarted(paused)
+	events, unsubscribe := svc.Bus().Subscribe()
+	defer unsubscribe()
+
+	spilled := spilledFlow(t, cache, "deleted", []byte("落盘"))
+	deleted.Response = spilled.Response
+	for _, f := range []*flow.Flow{deleted, cleared, evicted, paused} {
+		if f.Response == nil {
+			f.Response = &flow.Response{Status: 200}
+		}
+		f.State = flow.StateCompleted
+		svc.RecordFlowResponseHeaders(f)
+		svc.RecordFlowCompleted(f)
+	}
+
+	if got := drainEvents(events); len(got) != 0 {
+		t.Fatalf("移除后的会话不应再推送: %q", got)
+	}
+	if list, _ := svc.Sessions(1, 10); !slices.Equal(sessionIDs(list), []string{"c", "b", "a"}) {
+		t.Fatalf("移除后的会话又回到列表: %q", sessionIDs(list))
+	}
+	if st := svc.Statistics(); st.TotalRequests != 3 {
+		t.Fatalf("移除后完成的请求应计入统计、停录期间开始的不计: %d", st.TotalRequests)
+	}
+	if cache.Total() != 0 {
+		t.Fatalf("移除后完成的请求的落盘副本应回收: %d 字节", cache.Total())
+	}
+	if len(svc.sessions.gone) != 0 {
+		t.Fatalf("完成后应清掉记录: %v", svc.sessions.gone)
+	}
+}
+
+// 构造器发出的会话在进行中被清空或删除后仍随进展写回，页签才收得到终态。
+func TestImportedSessionsWrittenBackAfterRemoval(t *testing.T) {
+	t.Parallel()
+	svc := newTestService(t)
+	f := newFlow("composed")
+	svc.ImportFlowStarted(f)
+	svc.ImportWSSession(&flow.WSSession{ID: "ws", Status: "open"}, nil)
+	svc.ClearSessions()
+
+	f.Response, f.State = &flow.Response{Status: 200}, flow.StateCompleted
+	svc.ImportFlowCompleted(f)
+	end := time.Now()
+	svc.ImportWSSession(&flow.WSSession{ID: "ws", Status: "closed", EndTime: &end}, nil)
+
+	if dto, ok := svc.Session("composed"); !ok || dto.Status != string(flow.StateCompleted) {
+		t.Fatalf("构造器请求应写回终态: %+v ok=%v", dto, ok)
+	}
+	if dto, ok := svc.WSSession("ws"); !ok || dto.EndTime == "" {
+		t.Fatalf("构造器连接应写回关闭: %+v ok=%v", dto, ok)
+	}
+	if len(svc.ws.gone) != 0 {
+		t.Fatalf("写回后应清掉记录: %v", svc.ws.gone)
+	}
+}
+
+// 进行中被删除或清空的 WebSocket 与流会话，之后的消息、关闭与迟到的进程信息都不写回、不推送，
+// 关闭时清掉对它的记录；等响应头时 HTTP 会话就被删除的请求不留流会话。
+func TestRemovedLiveSessionsStayGone(t *testing.T) {
+	t.Parallel()
+	svc := New(nil, core.NewEventBus(), "", "")
+	for _, id := range []string{"w-del", "w-clear"} {
+		svc.RecordWSSession(&flow.WSSession{ID: id, Status: "open"}, nil)
+	}
+	for _, id := range []string{"s-del", "s-clear", "s-early"} {
+		svc.RecordFlowStarted(newFlow(id))
+	}
+	for _, id := range []string{"s-del", "s-clear"} {
+		svc.RecordStreamSession(&flow.StreamSession{ID: id, Status: "open"}, nil)
+	}
+	svc.DeleteSession("w-del")
+	svc.DeleteSession("s-del")
+	svc.DeleteSession("s-early")
+	svc.ClearSessions()
+	events, unsubscribe := svc.Bus().Subscribe()
+	defer unsubscribe()
+
+	end := time.Now()
+	for _, id := range []string{"w-del", "w-clear"} {
+		svc.RecordWSSession(&flow.WSSession{ID: id, Status: "open", MessageCount: 1}, &flow.WSMessage{FlowID: id})
+		closed := &flow.WSSession{ID: id, Status: "closed", EndTime: &end}
+		svc.RecordWSSession(closed, nil)
+		closed.Process = &flow.ProcessInfo{Name: "late"}
+		svc.RecordWSSession(closed, nil)
+	}
+	for _, id := range []string{"s-del", "s-clear", "s-early"} {
+		svc.RecordStreamSession(&flow.StreamSession{ID: id, Status: "open", MessageCount: 1}, &flow.StreamMessage{FlowID: id})
+		svc.RecordStreamSession(&flow.StreamSession{ID: id, Status: "closed", EndTime: &end}, nil)
+	}
+
+	if got := drainEvents(events); len(got) != 0 {
+		t.Fatalf("移除后的会话不应再推送: %q", got)
+	}
+	if _, n := svc.WSSessions(1, 10); n != 0 {
+		t.Fatalf("WebSocket 会话又回到列表: %d 条", n)
+	}
+	if _, n := svc.StreamSessions(1, 10); n != 0 {
+		t.Fatalf("流会话又回到列表: %d 条", n)
+	}
+	if len(svc.ws.gone) != 0 || len(svc.stream.gone) != 0 {
+		t.Fatalf("会话关闭后应清掉记录: ws=%v stream=%v", svc.ws.gone, svc.stream.gone)
+	}
+}
+
+// 停录期间不新建 WebSocket 会话；已在记录的照常更新，清空后在停录期间关闭也清掉记录。
+func TestPausedRecordingKeepsLiveWebSockets(t *testing.T) {
+	t.Parallel()
+	svc := newTestService(t)
+	svc.RecordWSSession(&flow.WSSession{ID: "kept", Status: "open"}, nil)
+	svc.RecordWSSession(&flow.WSSession{ID: "cleared", Status: "open"}, nil)
+	svc.StopRecording()
+	svc.RecordWSSession(&flow.WSSession{ID: "new", Status: "open"}, nil)
+	svc.DeleteSession("cleared")
+
+	end := time.Now()
+	for _, id := range []string{"kept", "cleared"} {
+		svc.RecordWSSession(&flow.WSSession{ID: id, Status: "closed", EndTime: &end}, nil)
+	}
+
+	if dto, ok := svc.WSSession("kept"); !ok || dto.EndTime == "" {
+		t.Fatalf("停录前建立的连接应更新到关闭: %+v ok=%v", dto, ok)
+	}
+	if _, ok := svc.WSSession("new"); ok {
+		t.Fatal("停录期间不应新建会话")
+	}
+	if len(svc.ws.gone) != 0 {
+		t.Fatalf("停录期间关闭也应清掉记录: %v", svc.ws.gone)
+	}
+}
+
+// 被淘汰的进行中会话之后的变化不写回；已结束的被淘汰不留记录。
+func TestRingEvictedLiveSessionStaysGone(t *testing.T) {
+	t.Parallel()
+	s := newWSStore(1)
+	always := func() bool { return true }
+	end := time.Now()
+	s.put(&flow.WSSession{ID: "closed", EndTime: &end})
+	s.put(&flow.WSSession{ID: "live"})
+	if _, _, ok := s.update(&flow.WSSession{ID: "closed", EndTime: &end, Process: &flow.ProcessInfo{Name: "late"}}, always); ok {
+		t.Fatal("已淘汰的已结束会话不应因迟到的变化写回")
+	}
+	s.update(&flow.WSSession{ID: "next"}, always)
+	if _, _, ok := s.update(&flow.WSSession{ID: "live", MessageCount: 1}, always); ok {
+		t.Fatal("已淘汰的进行中会话不应写回")
+	}
+	if _, ok := s.get("next"); !ok || len(s.items) != 1 {
+		t.Fatalf("存储应只剩 next: %v", s.ids())
+	}
+	if _, _, ok := s.update(&flow.WSSession{ID: "live", EndTime: &end}, always); ok {
+		t.Fatal("已淘汰的会话关闭时不应写回")
+	}
+	if len(s.gone) != 0 {
+		t.Fatalf("关闭后应清掉记录，已结束的会话不应留记录: %v", s.gone)
 	}
 }

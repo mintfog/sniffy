@@ -28,7 +28,7 @@ func TestServeMessageBodyFromSpill(t *testing.T) {
 	t.Parallel()
 	svc, c := newSpillService(t)
 	data := []byte("0123456789abcdef")
-	svc.RecordFlowCompleted(spilledFlow(t, c, "flow-play", data))
+	seedFlow(svc, spilledFlow(t, c, "flow-play", data))
 
 	rec := serveBody(svc, "flow-play", "response", "")
 	if rec.Code != http.StatusOK {
@@ -69,9 +69,9 @@ func TestServeMessageBodyRange(t *testing.T) {
 			t.Parallel()
 			svc, c := newSpillService(t)
 			if tt.spilled {
-				svc.RecordFlowCompleted(spilledFlow(t, c, "flow", []byte(data)))
+				seedFlow(svc, spilledFlow(t, c, "flow", []byte(data)))
 			} else {
-				svc.RecordFlowCompleted(newFlow("flow", withResponse(http.StatusOK, tt.mime, []byte(data))))
+				seedFlow(svc, newFlow("flow", withResponse(http.StatusOK, tt.mime, []byte(data))))
 			}
 
 			rec := serveBody(svc, "flow", "response", tt.rangeHdr)
@@ -101,7 +101,7 @@ func TestServeMessageBodyRange(t *testing.T) {
 func TestServeMessageBodyServesRequestSide(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("upload",
+	seedFlow(svc, newFlow("upload",
 		withRequestHeader("Content-Type", "application/octet-stream"),
 		withRequestBody([]byte("payload")),
 		withResponse(http.StatusOK, "text/plain", []byte("ok")),
@@ -127,7 +127,7 @@ func TestServeMessageBodyMissing(t *testing.T) {
 
 	f := spilledFlow(t, c, "flow-dropped", []byte("会消失"))
 	path, _ := f.Response.BodyFile()
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 	_ = os.Remove(path)
 
 	if rec := serveBody(svc, "flow-dropped", "response", ""); rec.Code != http.StatusNotFound {
@@ -144,7 +144,7 @@ func TestServeMessageBodyUnreadableSpill(t *testing.T) {
 	svc, c := newSpillService(t)
 	f := spilledFlow(t, c, "flow-locked", []byte("读不到"))
 	path, _ := f.Response.BodyFile()
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 	if err := os.Chmod(path, 0o000); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestMessageBodyInfoNoBytes(t *testing.T) {
 	t.Parallel()
 	svc, c := newSpillService(t)
 	data := make([]byte, 4096)
-	svc.RecordFlowCompleted(spilledFlow(t, c, "flow-info", data))
+	seedFlow(svc, spilledFlow(t, c, "flow-info", data))
 
 	info, ok := svc.MessageBodyInfo("flow-info", "response")
 	if !ok {

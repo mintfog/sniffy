@@ -81,9 +81,12 @@ func TestRecordingGateDropsCapture(t *testing.T) {
 			count:  func(s *Service) int { _, n := s.WSSessions(1, 10); return n },
 		},
 		{
-			name:   "流式会话",
-			record: func(s *Service) { s.RecordStreamSession(&flow.StreamSession{ID: "st1", Kind: flow.StreamSSE}, nil) },
-			count:  func(s *Service) int { _, n := s.StreamSessions(1, 10); return n },
+			name: "流式会话",
+			record: func(s *Service) {
+				s.RecordFlowStarted(newFlow("st1"))
+				s.RecordStreamSession(&flow.StreamSession{ID: "st1", Kind: flow.StreamSSE}, nil)
+			},
+			count: func(s *Service) int { _, n := s.StreamSessions(1, 10); return n },
 		},
 	}
 	for _, tt := range tests {
@@ -274,7 +277,7 @@ func TestSessionMetadataAndBodyPreviewControl(t *testing.T) {
 		withResponse(http.StatusCreated, "text/plain", []byte("response-body")),
 	)
 	f.Timing.RequestAt = at
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 
 	meta, ok := svc.SessionMetadata("export")
 	if !ok || meta.ID != "export" || meta.Method != http.MethodPost || meta.Host != "api.example.com" ||
@@ -304,7 +307,7 @@ func TestSessionLookupDeleteClear(t *testing.T) {
 	svc.RecordFlowStarted(newFlow("keep"))
 	svc.RecordFlowStarted(newFlow("drop"))
 	svc.RecordWSSession(&flow.WSSession{ID: "ws", URL: "wss://example.com/ws"}, nil)
-	svc.RecordStreamSession(&flow.StreamSession{ID: "stream", URL: "https://example.com/events"}, nil)
+	svc.RecordStreamSession(&flow.StreamSession{ID: "keep", URL: "https://example.com/events"}, nil)
 
 	if _, ok := svc.Session("missing"); ok {
 		t.Error("未知 ID 不应查到会话")
@@ -347,14 +350,14 @@ func TestSessionLookupDeleteClear(t *testing.T) {
 func TestMessageBodyBySource(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("both",
+	seedFlow(svc, newFlow("both",
 		withRequestHeader("Content-Type", "application/json"),
 		withRequestBody([]byte(`{"a":1}`)),
 		withResponse(http.StatusOK, "text/plain", []byte("hello")),
 	))
 	noReq := newFlow("no-req", withResponse(http.StatusOK, "text/plain", []byte("x")))
 	noReq.Request = nil
-	svc.RecordFlowCompleted(noReq)
+	seedFlow(svc, noReq)
 	svc.RecordFlowStarted(newFlow("no-resp"))
 
 	tests := []struct {
@@ -404,7 +407,7 @@ func TestMessageRawBodyReturnsUnencodedBytes(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
 	body := []byte{0x89, 'P', 'N', 'G', 0x00, 0x1a}
-	svc.RecordFlowCompleted(newFlow("raw",
+	seedFlow(svc, newFlow("raw",
 		withRequestBody([]byte("req-bytes")),
 		withResponse(http.StatusOK, "image/png", body),
 	))
@@ -425,7 +428,7 @@ func TestMessageRawBodyReturnsUnencodedBytes(t *testing.T) {
 	// 消息不存在时判定不可用,而不是返回 0 字节内容。
 	noReq := newFlow("no-req", withResponse(http.StatusOK, "text/plain", []byte("x")))
 	noReq.Request = nil
-	svc.RecordFlowCompleted(noReq)
+	seedFlow(svc, noReq)
 	svc.RecordFlowStarted(newFlow("no-resp"))
 	if _, _, ok := svc.MessageRawBody("no-req", "request"); ok {
 		t.Error("无请求的会话不应返回请求原始体")
@@ -442,7 +445,7 @@ func TestMessageRawBodyReadsSpilledCopy(t *testing.T) {
 	data := []byte("落盘的视频字节")
 	f := spilledFlow(t, c, "spilled", data)
 	path, _ := f.Response.BodyFile()
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 
 	got, mime, ok := svc.MessageRawBody("spilled", "response")
 	if !ok || string(got) != string(data) || mime != "video/mp4" {
@@ -465,7 +468,7 @@ func TestMessageBodyTooLargeSkipsEncoding(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
 	huge := make([]byte, maxRawBodyBytes+1)
-	svc.RecordFlowCompleted(newFlow("huge", withResponse(http.StatusOK, "application/octet-stream", huge)))
+	seedFlow(svc, newFlow("huge", withResponse(http.StatusOK, "application/octet-stream", huge)))
 
 	dto, ok := svc.MessageBody("huge", "response")
 	if !ok {
@@ -487,14 +490,14 @@ func TestWSAndStreamSessionLookup(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
 	end := time.Now()
-	svc.RecordWSSession(&flow.WSSession{
+	svc.ws.put(&flow.WSSession{
 		ID: "ws-1", URL: "wss://x/ws", Status: "closed", StartTime: time.Now(), EndTime: &end,
 		MessageCount: 2, TotalSize: 10,
-	}, nil)
-	svc.RecordStreamSession(&flow.StreamSession{
+	})
+	svc.stream.put(&flow.StreamSession{
 		ID: "st-1", URL: "https://x/sse", Kind: flow.StreamSSE, Status: "open",
 		StartTime: time.Now(), StatusCode: http.StatusOK,
-	}, nil)
+	})
 
 	if dto, ok := svc.WSSession("ws-1"); !ok || dto.URL != "wss://x/ws" || dto.EndTime == "" {
 		t.Fatalf("WebSocket 会话 = %+v ok=%v", dto, ok)

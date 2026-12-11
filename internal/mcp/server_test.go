@@ -58,6 +58,7 @@ func addFlow(svc *service.Service, id, rawURL string, opts ...flowOpt) *flow.Flo
 	for _, opt := range opts {
 		opt(f)
 	}
+	svc.RecordFlowStarted(f)
 	svc.RecordFlowCompleted(f)
 	return f
 }
@@ -325,6 +326,7 @@ func TestSearchClipsRowFields(t *testing.T) {
 			t.Errorf("%s 没有截短: %d 字节", name, len(v))
 		}
 	}
+	addFlow(svc, "s", "https://api.example.com/events")
 	svc.RecordStreamSession(&flow.StreamSession{ID: "s", URL: "https://api.example.com/events", Kind: "sse", Method: long, Status: "open", Process: &flow.ProcessInfo{Name: long}}, nil)
 	text, res = call(t, cs, "search_sessions", map[string]any{"kind": "stream"})
 	if err := json.Unmarshal([]byte(text), &out); err != nil || res.IsError || len(out.Connections) != 1 {

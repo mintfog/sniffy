@@ -17,7 +17,7 @@ func TestMessageBodySourceUsesFile(t *testing.T) {
 	svc, c := newSpillService(t)
 	data := []byte("视频字节视频字节")
 	f := spilledFlow(t, c, "flow-a", data)
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 
 	src, ok := svc.MessageBodySource("flow-a", "response")
 	if !ok {
@@ -42,7 +42,7 @@ func TestMessageBodySourceUsesFile(t *testing.T) {
 func TestMessageBodySourceFromMemory(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("mem",
+	seedFlow(svc, newFlow("mem",
 		withRequestHeader("Content-Type", "application/json"),
 		withRequestBody([]byte(`{"a":1}`)),
 		withResponse(http.StatusOK, "text/plain", []byte("hello")),
@@ -95,7 +95,7 @@ func TestSessionDTOSizeFromSpilledBody(t *testing.T) {
 	t.Parallel()
 	svc, c := newSpillService(t)
 	data := make([]byte, 1234)
-	svc.RecordFlowCompleted(spilledFlow(t, c, "flow-size", data))
+	seedFlow(svc, spilledFlow(t, c, "flow-size", data))
 
 	dto, ok := svc.Session("flow-size")
 	if !ok || dto.Response == nil {
@@ -112,7 +112,7 @@ func TestEvictionRemovesSpilledBody(t *testing.T) {
 	svc, c := newSpillService(t)
 	f := spilledFlow(t, c, "flow-evict", []byte("待回收"))
 	path, _ := f.Response.BodyFile()
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 
 	svc.DeleteSession("flow-evict")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -125,7 +125,7 @@ func TestEvictionRemovesSpilledBody(t *testing.T) {
 	// 清空会话同样要回收。
 	f2 := spilledFlow(t, c, "flow-clear", []byte("也待回收"))
 	path2, _ := f2.Response.BodyFile()
-	svc.RecordFlowCompleted(f2)
+	seedFlow(svc, f2)
 	svc.ClearSessions()
 	if _, err := os.Stat(path2); !os.IsNotExist(err) {
 		t.Fatalf("清空会话后副本应被回收: %v", err)
@@ -140,9 +140,9 @@ func TestCapEvictionRemovesSpilledBody(t *testing.T) {
 
 	oldest := spilledFlow(t, c, "flow-1", []byte("最旧"))
 	oldPath, _ := oldest.Response.BodyFile()
-	svc.RecordFlowCompleted(oldest)
-	svc.RecordFlowCompleted(spilledFlow(t, c, "flow-2", []byte("其次")))
-	svc.RecordFlowCompleted(spilledFlow(t, c, "flow-3", []byte("最新")))
+	seedFlow(svc, oldest)
+	seedFlow(svc, spilledFlow(t, c, "flow-2", []byte("其次")))
+	seedFlow(svc, spilledFlow(t, c, "flow-3", []byte("最新")))
 
 	if _, ok := svc.sessions.get("flow-1"); ok {
 		t.Fatal("最旧的会话应已被淘汰")
@@ -179,7 +179,7 @@ func TestMessageBodyFallsBackWhenSpillGone(t *testing.T) {
 	svc, c := newSpillService(t)
 	f := spilledFlow(t, c, "flow-gone", []byte("会消失"))
 	path, _ := f.Response.BodyFile()
-	svc.RecordFlowCompleted(f)
+	seedFlow(svc, f)
 	_ = os.Remove(path) // 模拟被容量上限淘汰
 
 	dto, ok := svc.MessageBody("flow-gone", "response")

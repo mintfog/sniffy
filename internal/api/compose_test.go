@@ -164,7 +164,7 @@ func TestSessionComposeSeed(t *testing.T) {
 	t.Parallel()
 	const body = "user=alice&token=abc"
 	s, mux := newTestServer(t)
-	s.svc.RecordFlowCompleted(newFlowFixture("Flow-A",
+	seedFlow(s.svc, newFlowFixture("Flow-A",
 		withRequest(http.MethodPost, "https://api.example.com/v1/login", "api.example.com"),
 		withRequestHeader("Authorization", "Bearer upstream-token"),
 		withRequestHeader("X-Trace", "t-1"),

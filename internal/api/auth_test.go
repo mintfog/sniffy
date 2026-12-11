@@ -240,7 +240,7 @@ func TestAuthRejectionLeaksNothing(t *testing.T) {
 	t.Parallel()
 	certs := &fakeCertificateManager{exportData: []byte("ca-pem"), exportMIME: "application/x-pem-file"}
 	s, mux := newTestServer(t, withToken("secret"), withCerts(certs))
-	s.svc.RecordFlowCompleted(newFlowFixture("Flow-A"))
+	seedFlow(s.svc, newFlowFixture("Flow-A"))
 	h := s.authMiddleware(mux)
 
 	for _, c := range []struct{ method, path string }{

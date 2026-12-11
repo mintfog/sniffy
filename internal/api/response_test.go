@@ -146,7 +146,7 @@ func TestPaginatedEnvelopeBoundaries(t *testing.T) {
 		t.Parallel()
 		s, mux := newTestServer(t)
 		for _, id := range []string{"Flow-A", "Flow-B", "Flow-C"} {
-			s.svc.RecordFlowCompleted(newFlowFixture(id))
+			seedFlow(s.svc, newFlowFixture(id))
 		}
 		got := decodePage(t, do(t, mux, http.MethodGet, "/api/sessions?page=2&pageSize=2", ""))
 		if got.Total != 3 || got.Page != 2 || got.PageSize != 2 || got.HasNext || !got.HasPrev {
@@ -177,7 +177,7 @@ func TestPageParamsFallbacks(t *testing.T) {
 		t.Run(c.query, func(t *testing.T) {
 			t.Parallel()
 			s, mux := newTestServer(t)
-			s.svc.RecordFlowCompleted(newFlowFixture("Flow-A"))
+			seedFlow(s.svc, newFlowFixture("Flow-A"))
 			got := decodePage(t, do(t, mux, http.MethodGet, "/api/sessions?"+c.query, ""))
 			if got.Page != c.wantPage || got.PageSize != c.wantSize {
 				t.Errorf("回显 page/pageSize = %d/%d,期望 %d/%d", got.Page, got.PageSize, c.wantPage, c.wantSize)

@@ -279,7 +279,7 @@ func TestReadOnlyEndpointsRejectMutatingMethods(t *testing.T) {
 			t.Run(m+" "+path, func(t *testing.T) {
 				t.Parallel()
 				s, mux := newTestServer(t)
-				s.svc.RecordFlowCompleted(newFlowFixture("Flow-A"))
+				seedFlow(s.svc, newFlowFixture("Flow-A"))
 
 				rec := do(t, mux, m, path, "{}")
 				if rec.Code != http.StatusMethodNotAllowed {
@@ -305,7 +305,7 @@ func TestSessionsClearOnlyPOST(t *testing.T) {
 			t.Parallel()
 			s, mux := newTestServer(t)
 			for _, id := range []string{"Flow-A", "Flow-B", "Flow-C"} {
-				s.svc.RecordFlowCompleted(newFlowFixture(id))
+				seedFlow(s.svc, newFlowFixture(id))
 			}
 
 			rec := do(t, mux, m, "/api/sessions/clear", "")
@@ -510,7 +510,7 @@ func TestPathVariantsRejected(t *testing.T) {
 			t.Parallel()
 			s, mux := newTestServer(t)
 			rule := s.svc.CreateRule(&service.InterceptRule{Name: "r1", Enabled: true})
-			s.svc.RecordFlowCompleted(newFlowFixture("abc"))
+			seedFlow(s.svc, newFlowFixture("abc"))
 			bpRule := s.pipe.Breakpoints().AddRuleWithEnabled("a.com", true, false, true)
 			// 使用真实 ID，确保父资源状态断言有效。
 			path := strings.ReplaceAll(c.path, "/rules/abc", "/rules/"+rule.ID)
@@ -542,7 +542,7 @@ func TestTrailingSlashNormalization(t *testing.T) {
 	t.Run("会话侧拒绝尾斜杠", func(t *testing.T) {
 		t.Parallel()
 		s, mux := newTestServer(t)
-		s.svc.RecordFlowCompleted(newFlowFixture("abc"))
+		seedFlow(s.svc, newFlowFixture("abc"))
 
 		rec := do(t, mux, http.MethodDelete, "/api/sessions/abc/", "")
 		if rec.Code != http.StatusNotFound {
@@ -702,7 +702,7 @@ func TestHeadMatchesGet(t *testing.T) {
 			t.Parallel()
 			s, mux := newTestServer(t)
 			// 为会话代表路径准备真实数据，验证端点分支。
-			s.svc.RecordFlowCompleted(newFlowFixture("abc",
+			seedFlow(s.svc, newFlowFixture("abc",
 				withResponse(http.StatusOK, "audio/mpeg", []byte("0123456789"))))
 
 			get := do(t, mux, http.MethodGet, path, "{}")
@@ -720,7 +720,7 @@ func TestHeadMatchesGet(t *testing.T) {
 	t.Run("HEAD 不写出响应体", func(t *testing.T) {
 		t.Parallel()
 		s, mux := newTestServer(t)
-		s.svc.RecordFlowCompleted(newFlowFixture("abc",
+		seedFlow(s.svc, newFlowFixture("abc",
 			withResponse(http.StatusOK, "audio/mpeg", []byte("0123456789"))))
 		srv := httptest.NewServer(mux)
 		t.Cleanup(srv.Close)

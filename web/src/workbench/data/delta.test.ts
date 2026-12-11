@@ -34,6 +34,12 @@ test('首次见到一条会话时直接建，首帧即时间线的开头', () =>
   assert.equal(gap, false)
 })
 
+test('本地没有、却不是第一条消息的会话报 gap，好整条重拉之前的消息', () => {
+  const { session, gap } = mergeDelta<Sess, Msg>(undefined, delta(3, 'c'))
+  assert.deepEqual(ids(session), ['c'])
+  assert.equal(gap, true)
+})
+
 test('元数据-only 的推送建出的是空时间线', () => {
   const { session } = mergeDelta<Sess, Msg>(undefined, delta(0))
   assert.deepEqual(ids(session), [])

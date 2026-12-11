@@ -69,8 +69,8 @@ func TestStatsCountsSpilledResponseBytes(t *testing.T) {
 	t.Parallel()
 	svc, c := newSpillService(t)
 	const size = 10 << 20
-	svc.RecordFlowCompleted(spilledFlow(t, c, "big", make([]byte, size)))
-	svc.RecordFlowCompleted(newFlow("small", withResponse(http.StatusOK, "text/plain", []byte("hello"))))
+	seedFlow(svc, spilledFlow(t, c, "big", make([]byte, size)))
+	seedFlow(svc, newFlow("small", withResponse(http.StatusOK, "text/plain", []byte("hello"))))
 
 	if got := svc.Statistics().TotalBytes; got != size+5 {
 		t.Fatalf("总字节 = %d, want %d(旁路响应必须按记账大小计入)", got, size+5)
@@ -227,7 +227,7 @@ func TestStatsCollectorConcurrent(t *testing.T) {
 func TestServiceStatisticsSnapshot(t *testing.T) {
 	t.Parallel()
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("a", withResponse(http.StatusOK, "", []byte("hello")), withDuration(20)))
+	seedFlow(svc, newFlow("a", withResponse(http.StatusOK, "", []byte("hello")), withDuration(20)))
 
 	got := svc.Statistics()
 	if got.TotalRequests != 1 || got.TotalBytes != 5 || got.AverageResponseTime != 20 {

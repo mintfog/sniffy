@@ -445,6 +445,12 @@ func newSelfSignedPEM(t *testing.T, cn string, dnsNames []string, ips []net.IP) 
 // fixtureTime 是会话 fixture 的固定基准时刻。
 var fixtureTime = time.Date(2026, time.August, 18, 10, 0, 0, 0, time.UTC)
 
+// seedFlow 按抓包时的顺序存入 f：完成只更新开始时已入库的会话。
+func seedFlow(svc *service.Service, f *flow.Flow) {
+	svc.RecordFlowStarted(f)
+	svc.RecordFlowCompleted(f)
+}
+
 // flowOpt 定制 newFlowFixture 生成的 Flow，按传入顺序生效。
 type flowOpt func(*flow.Flow)
 

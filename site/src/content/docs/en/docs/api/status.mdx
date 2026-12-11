@@ -93,7 +93,7 @@ To track metrics over time, poll this endpoint and diff consecutive snapshots.
 
 ## Recording switches
 
-Pausing recording stops new traffic records while the proxy continues listening and forwarding. Pause between debugging steps and resume when you need to capture traffic.
+Pausing recording stops new traffic records while the proxy continues listening and forwarding; requests and connections that started before the pause are still recorded until they finish. Pause between debugging steps and resume when you need to capture traffic.
 
 ### Start recording
 

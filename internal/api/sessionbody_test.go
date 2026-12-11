@@ -20,7 +20,7 @@ import (
 func newBodyServer(t *testing.T, opts ...flowOpt) (*Server, *http.ServeMux) {
 	t.Helper()
 	s, mux := newTestServer(t)
-	s.svc.RecordFlowCompleted(newFlowFixture("flow-body",
+	seedFlow(s.svc, newFlowFixture("flow-body",
 		append([]flowOpt{withResponse(http.StatusOK, "audio/mpeg", []byte("0123456789"))}, opts...)...))
 	return s, mux
 }

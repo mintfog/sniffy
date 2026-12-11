@@ -262,8 +262,8 @@ func TestValidateRuleAcceptsEngineDefaults(t *testing.T) {
 // TestAgentRuleFromFlowOverrides 覆盖项只适用于对应的规则类型；jsonSet 按 JSON Pointer 改正文。
 func TestAgentRuleFromFlowOverrides(t *testing.T) {
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("j", withResponse(200, "application/json", []byte(`{"a":{"b":[1,2]},"big":12345678901234567890}`))))
-	svc.RecordFlowCompleted(newFlow("t", withResponse(200, "text/plain", []byte("plain"))))
+	seedFlow(svc, newFlow("j", withResponse(200, "application/json", []byte(`{"a":{"b":[1,2]},"big":12345678901234567890}`))))
+	seedFlow(svc, newFlow("t", withResponse(200, "text/plain", []byte("plain"))))
 	body := "replaced"
 	cases := []struct {
 		id, kind string
@@ -315,7 +315,7 @@ func TestAgentRuleFromFlowOverrides(t *testing.T) {
 // TestPreviewAgentRule 预览只看已完成的会话，进行中的计入 Pending；规则不合法时报错。
 func TestPreviewAgentRule(t *testing.T) {
 	svc := newTestService(t)
-	svc.RecordFlowCompleted(newFlow("done"))
+	seedFlow(svc, newFlow("done"))
 	svc.RecordFlowStarted(newFlow("live"))
 	all := func(*InterceptRule, *flow.Flow) (bool, bool) { return true, false }
 	p, err := svc.PreviewAgentRule(agentRule("p"), all)

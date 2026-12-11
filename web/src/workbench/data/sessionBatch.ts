@@ -7,6 +7,7 @@
  *
  * 后端超出容量淘汰最旧的会话，这里记着每类会话见过的最大序号下限（见 SessionFloors），
  * 序号低于它的会话一律不写进、并从 store 删掉；推送丢失或乱序都不影响结果。
+ * 单条删除不动下限，另记删除时的序号，见 forgetSession。
  */
 import { useAppStore } from '@/store'
 import type { HttpSession, StreamSession, WebSocketSession } from '@/types'
@@ -35,18 +36,27 @@ const emptyQueues = (): Queues => ({
 
 const noFloors = (): Record<Kind, number> => ({ sessions: 0, webSocketSessions: 0, streamSessions: 0 })
 
+const noRemoved = (): Record<Kind, Map<string, number>> => ({
+  sessions: new Map(),
+  webSocketSessions: new Map(),
+  streamSessions: new Map(),
+})
+
 let queues = emptyQueues()
 let floors = noFloors()
+let removed = noRemoved()
 let timer: ReturnType<typeof setTimeout> | undefined
 
-function isEvicted(kind: Kind, session: { seq: number }): boolean {
-  return session.seq < floors[kind]
+function isEvicted(kind: Kind, session: { id: string; seq: number }): boolean {
+  const removedAt = removed[kind].get(session.id)
+  return session.seq < floors[kind] || (removedAt !== undefined && session.seq <= removedAt)
 }
 
 /** 抬高下限；比已知的低时忽略。 */
 export function raiseFloor(kind: Kind, floor: number) {
   if (floor <= floors[kind]) return
   floors[kind] = floor
+  for (const [id, seq] of removed[kind]) if (seq < floor) removed[kind].delete(id)
   queues[kind].floor = floor
   schedule()
 }
@@ -55,6 +65,16 @@ export function raiseFloor(kind: Kind, floor: number) {
 export function acceptPage<K extends Kind>(kind: K, page: { data: SessionOf[K][]; floor: number }): SessionOf[K][] {
   raiseFloor(kind, page.floor)
   return page.data.filter((s) => !isEvicted(kind, s))
+}
+
+/**
+ * 本地删掉一条会话（store 由调用方删）：队列里的推送一并丢掉，删除前发出、之后才到的推送序号不比删除时新，
+ * 也不再写回。后端重新存入的会话序号更大，照常写入。
+ */
+export function forgetSession(kind: Kind, id: string) {
+  const seq = peekSession(kind, id)?.seq
+  queues[kind].upserts.delete(id)
+  if (seq !== undefined) removed[kind].set(id, seq)
 }
 
 /** 同一会话一批内的多次推送按到达先后叠加；Map 保留首次到达的位置，新会话按到达顺序插入。 */
@@ -94,6 +114,7 @@ export function discardPendingSessions() {
   clearTimeout(timer)
   timer = undefined
   queues = emptyQueues()
+  removed = noRemoved()
 }
 
 /** 断开后端时连同已知的下限一起丢掉，重新连上时由回填结果重新给出。 */

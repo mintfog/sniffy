@@ -80,9 +80,6 @@ type Service struct {
 
 // SetBodyCache 把会话淘汰接到响应体落盘副本的回收上(装配层调用):会话离开存储后
 // 再没人能取到它的副本。
-//
-// 陷阱:超大响应可能在转发途中就被会话环淘汰,此时副本还没 Commit、回调读到的
-// BodyFile 为空,回收不掉;这类漏网副本由 bodycache 的容量上限兜底。
 func (s *Service) SetBodyCache(c *bodycache.Cache) {
 	s.bodyCache = c
 	s.sessions.setOnEvict(func(f *flow.Flow) {
@@ -214,21 +211,24 @@ func (s *Service) RecordFlowStarted(f *flow.Flow) {
 }
 
 // RecordFlowCompleted 在拿到响应/完成时更新会话、累加统计并广播。
+// 开始时没有入库（停录期间）的不记；进行中被删除、清空或淘汰的只计入统计，不写回。
 func (s *Service) RecordFlowCompleted(f *flow.Flow) {
-	// 停录期间新出现的会话直接丢弃，赶在构造摘要之前：摘要要扫一遍响应正文，而这里每个请求都会走。
-	// 开始时已入库的在途会话仍照常完成。
-	if !s.recording.Load() {
-		if _, ok := s.sessions.get(f.ID); !ok {
-			return
-		}
+	// 摘要要扫一遍响应正文，而这里每个请求都会走，只为仍在存储里的会话构造。
+	var dto HTTPSessionDTO
+	if _, ok := s.sessions.get(f.ID); ok {
+		f.Biz = s.biz.Load().extract(f)
+		dto = SessionDTO(f)
 	}
-	f.Biz = s.biz.Load().extract(f)
-	dto := SessionDTO(f)
 	s.flowUpdateMu.Lock()
 	defer s.flowUpdateMu.Unlock()
-	var floor uint64
-	dto.Seq, floor = s.sessions.put(f)
-	s.stats.record(f)
+	seq, floor, stored, removed := s.sessions.complete(f)
+	if stored || removed {
+		s.stats.record(f)
+	}
+	if !stored {
+		return
+	}
+	dto.Seq = seq
 	dto.setProcess(f.Process())
 	s.emitHTTP(core.EventFlowCompleted, dto, floor)
 }
@@ -482,12 +482,14 @@ func (s *Service) MessageBodyInfo(id, source string) (BodyInfoDTO, bool) {
 	return BodyInfoDTO{Mime: src.Mime, Size: src.Size}, true
 }
 
-// DeleteSession 删除一个会话。
+// DeleteSession 删除一个 HTTP 会话或 WebSocket 连接；流式会话与它所属的 HTTP 会话同 ID，一并删除。
 func (s *Service) DeleteSession(id string) {
 	if f, ok := s.sessions.get(id); ok {
 		s.agentTexts.drop(f)
 	}
 	s.sessions.delete(id)
+	s.ws.delete(id)
+	s.stream.delete(id)
 }
 
 // ClearSessions 清空 HTTP、WebSocket 和流式会话。
@@ -501,14 +503,12 @@ func (s *Service) ClearSessions() {
 
 // ---- WebSocket 会话 ----
 
-// RecordWSSession 存储/更新一条 WebSocket 会话并广播。
+// RecordWSSession 存储/更新一条 WebSocket 会话并广播。停录期间不新建，已在记录的连接照常更新到关闭。
 // added 是本次新增的消息(仅元数据变化时为 nil),只有它会被推给 UI —— 见 WSDeltaDTO。
 func (s *Service) RecordWSSession(ws *flow.WSSession, added *flow.WSMessage) {
-	if !s.recording.Load() {
-		return
+	if seq, floor, ok := s.ws.update(ws, s.recording.Load); ok {
+		s.emitWS(ws, added, seq, floor)
 	}
-	seq, floor := s.ws.put(ws)
-	s.emitWS(ws, added, seq, floor)
 }
 
 // WSSessions 返回分页 WebSocket 会话。
@@ -537,12 +537,11 @@ func (s *Service) WSSession(id string) (WSSessionDTOType, bool) {
 // ---- 流式会话(SSE / gRPC / 分块流) ----
 
 // RecordStreamSession 存储/更新一条流会话并广播。added 语义同 RecordWSSession。
+// 流会话与所属 HTTP 会话同 ID，只在 HTTP 会话仍在存储里时新建：停录期间开始、或等响应头时被删除的请求不留流会话。
 func (s *Service) RecordStreamSession(ss *flow.StreamSession, added *flow.StreamMessage) {
-	if !s.recording.Load() {
-		return
+	if seq, floor, ok := s.stream.update(ss, func() bool { return s.sessions.has(ss.ID) }); ok {
+		s.emitStream(ss, added, seq, floor)
 	}
-	seq, floor := s.stream.put(ss)
-	s.emitStream(ss, added, seq, floor)
 }
 
 // StreamSessions 返回分页流会话。
@@ -807,6 +806,8 @@ func (s *Service) ImportFlowStarted(f *flow.Flow) {
 }
 
 // ImportFlowCompleted 更新并广播一条完成的外部 flow,累加统计。
+// 构造器页签与 MCP 的 send_request 靠这些推送拿到终态，所以外部 flow 及其流式、WebSocket 会话
+// 在进行中被删除或清空后仍随进展写回。
 func (s *Service) ImportFlowCompleted(f *flow.Flow) {
 	f.Biz = s.biz.Load().extract(f)
 	s.stats.record(f)
@@ -829,8 +830,7 @@ func (s *Service) emitImported(t core.EventType, f *flow.Flow) {
 }
 
 // ImportStreamSession 存储/更新一条由 UI 主动发起(构造器)的流会话并广播。
-// 与 RecordStreamSession 只差一处:不看录制开关 —— 否则暂停录制时用构造器发 SSE,
-// 只会留下一条没有任何消息的空壳会话。
+// 不看录制开关 —— 否则暂停录制时用构造器发 SSE,只会留下一条没有任何消息的空壳会话。
 func (s *Service) ImportStreamSession(ss *flow.StreamSession, added *flow.StreamMessage) {
 	seq, floor := s.stream.put(ss)
 	s.emitStream(ss, added, seq, floor)
