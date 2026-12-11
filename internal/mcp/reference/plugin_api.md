@@ -150,7 +150,7 @@ function onRequest(f) {
 | `settings`                          | The read-only configuration object from the plugin manifest           |
 | `notify(title, msg)`                | Write a highlighted notice to the log panel                           |
 
-When persisting values, `store` skips paths containing `NaN`, `Infinity`, or circular references and logs an error. Other fields are saved.
+`store.set` skips paths containing `NaN`, `Infinity`, functions, or circular references and logs an error. Other fields are saved, and skipped array elements are stored as `null`. `store.get` returns a copy: after changing an object, call `store.set` again to save it. Each read and write copies the whole value, so split large data across several keys.
 
 Use `store` to retain state across requests. For example, extract a token from a login response and attach it to later requests:
 

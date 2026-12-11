@@ -253,3 +253,26 @@ func BenchmarkMergeHeadersEdited(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkOnRequestStore 测量每请求读改写一次 store 的开销：字符串值（文档示例的令牌）与 200 个键的计数对象。
+func BenchmarkOnRequestStore(b *testing.B) {
+	cases := []struct{ name, src string }{
+		{"string", `function onRequest(f){ var t = store.get('token') || 'x'; store.set('token', t); }`},
+		{"counter200", `var i = 0;
+		function onRequest(f){ var s = store.get('hosts') || {}; var k = 'h' + (i++ % 200); s[k] = (s[k]||0) + 1; store.set('hosts', s); }`},
+	}
+	for _, c := range cases {
+		b.Run(c.name, func(b *testing.B) {
+			p := benchPlugin(b, c.src)
+			ctx := context.Background()
+			for i := 0; i < 400; i++ {
+				p.OnRequest(ctx, newReqFlow())
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				p.OnRequest(ctx, newReqFlow())
+			}
+		})
+	}
+}

@@ -230,17 +230,8 @@ func (p *Plugin) initVM() error {
 			p.logger.Debug("[插件:%s] %s", p.cfg.ID, msg)
 		}
 	})
-	_ = vm.Set("__storeGet", func(k string) any {
-		p.storeMu.Lock()
-		defer p.storeMu.Unlock()
-		return p.store[k]
-	})
-	_ = vm.Set("__storeSet", func(k string, v any) {
-		p.storeMu.Lock()
-		p.store[k] = v
-		p.storeMu.Unlock()
-		p.storeDirty.Store(true)
-	})
+	_ = vm.Set("__storeGet", p.storeGet)
+	_ = vm.Set("__storeSet", p.storeSet)
 	// settings 使用深拷贝后注入 VM，与 manifest 状态隔离。
 	settings, _ := deepCopyJSON(p.cfg.Settings)
 	_ = vm.Set("settings", settings)

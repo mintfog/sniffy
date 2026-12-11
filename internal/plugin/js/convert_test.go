@@ -558,8 +558,8 @@ func TestConvertDeepCopyJSON(t *testing.T) {
 				}},
 			{"数组里的坏元素", map[string]any{"list": []any{1.0, math.NaN(), 3.0}}, []string{"list[1]"},
 				func(t *testing.T, got map[string]any) {
-					if l, ok := got["list"].([]any); !ok || len(l) != 2 || l[0] != 1.0 || l[1] != 3.0 {
-						t.Errorf("数组里的正常元素被连坐丢弃: %v", got["list"])
+					if l, ok := got["list"].([]any); !ok || len(l) != 3 || l[0] != 1.0 || l[1] != nil || l[2] != 3.0 {
+						t.Errorf("坏元素应以 null 占位、其余元素下标不变: %v", got["list"])
 					}
 				}},
 		}

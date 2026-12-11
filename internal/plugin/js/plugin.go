@@ -16,8 +16,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,11 +80,13 @@ type Plugin struct {
 
 	logger Logger
 
-	store       map[string]any
+	store       map[string]any // 值一律是 JSON 形态：set 时规范化，磁盘读回与热重载迁移来的本就如此
 	storeMu     sync.Mutex
 	storeDirty  atomic.Bool
 	flusherDone chan struct{} // storeFlusher 退出信号(StatePath 非空时启用)
 	tmpNonce    string        // 落盘临时文件名后缀,避免新旧实例并发写撞同一 .tmp
+	// droppedPaths 是各键上次 set 时被剔除的路径，同样的坏值反复存入只记一次日志。只在执行脚本的 goroutine 上访问。
+	droppedPaths map[string]string
 
 	logsMu sync.Mutex
 	logs   []LogEntry
@@ -98,12 +102,13 @@ func NewPlugin(cfg Config, logger Logger) (*Plugin, error) {
 		cfg.Timeout = 100 * time.Millisecond
 	}
 	p := &Plugin{
-		cfg:     cfg,
-		timeout: cfg.Timeout,
-		mailbox: make(chan *job),
-		quit:    make(chan struct{}),
-		logger:  logger,
-		store:   make(map[string]any),
+		cfg:          cfg,
+		timeout:      cfg.Timeout,
+		mailbox:      make(chan *job),
+		quit:         make(chan struct{}),
+		logger:       logger,
+		store:        make(map[string]any),
+		droppedPaths: make(map[string]string),
 	}
 	p.enabled.Store(cfg.Enabled)
 	// store 初值:热重载迁移优先,其次磁盘,最后空。
@@ -266,16 +271,11 @@ func (p *Plugin) ClearLogs() {
 	p.logsMu.Unlock()
 }
 
-// Snapshot 返回 store 的深拷贝（store 内容均为 JSON 形态），供热重载迁移到新实例。
-// 迁移结果记录被跳过的不可序列化路径。
+// Snapshot 返回 store 的深拷贝，供热重载迁移到新实例。
 func (p *Plugin) Snapshot() map[string]any {
 	p.storeMu.Lock()
-	out, dropped := deepCopyJSON(p.store)
-	p.storeMu.Unlock()
-	if len(dropped) > 0 {
-		p.appendLog("error", "store 快照跳过了不可序列化的键: "+strings.Join(dropped, ", "))
-	}
-	return out
+	defer p.storeMu.Unlock()
+	return cloneJSONValue(p.store).(map[string]any)
 }
 
 // Close 停止插件 goroutine，等待 store 刷写 goroutine 退出后完成最终落盘。
@@ -302,7 +302,44 @@ func (p *Plugin) appendLog(level, msg string) {
 	}
 }
 
-// ---- store 持久化 ----
+// ---- store ----
+
+// store 里的 map/slice 交给 VM 后是活引用，脚本改它时不持 storeMu，会与落盘、Snapshot 的遍历撞上
+// （Go map 并发读写是不可 recover 的 fatal error），所以存取两头都复制。
+
+func (p *Plugin) storeGet(k string) any {
+	p.storeMu.Lock()
+	defer p.storeMu.Unlock()
+	return cloneJSONValue(p.store[k])
+}
+
+func (p *Plugin) storeSet(k string, v any) {
+	var dropped []string
+	cv, ok := copyPlainJSON(v, 0)
+	if !ok {
+		cv, ok = copyValueJSON(v, k, make(map[uintptr]bool), 0, &dropped)
+	}
+	p.storeMu.Lock()
+	if ok {
+		p.store[k] = cv
+	} else {
+		delete(p.store, k)
+	}
+	p.storeMu.Unlock()
+	p.storeDirty.Store(true)
+
+	slices.Sort(dropped) // 路径按 map 遍历顺序产生，排序后才能与上次比较
+	paths := strings.Join(dropped, ", ")
+	if paths == p.droppedPaths[k] {
+		return
+	}
+	if paths == "" {
+		delete(p.droppedPaths, k)
+		return
+	}
+	p.droppedPaths[k] = paths
+	p.appendLog("error", "store.set 跳过了不可序列化的键: "+paths)
+}
 
 func (p *Plugin) storeFlusher() {
 	defer close(p.flusherDone)
@@ -326,20 +363,9 @@ func (p *Plugin) flushStore() {
 	}
 	p.storeMu.Lock()
 	data, err := json.Marshal(p.store)
-	var dropped []string
-	if err != nil {
-		// 按键递归复制可序列化数据，并更新 store。
-		var clean map[string]any
-		clean, dropped = deepCopyJSONPerKey(p.store)
-		if data, err = json.Marshal(clean); err == nil {
-			p.store = clean
-		}
-	}
 	p.storeMu.Unlock()
-	if len(dropped) > 0 {
-		p.appendLog("error", "store 落盘跳过了不可序列化的键: "+strings.Join(dropped, ", "))
-	}
 	if err != nil {
+		p.appendLog("error", "store 落盘失败: "+err.Error())
 		return
 	}
 	// 每个实例使用独立临时文件名，最终通过 rename 原子替换目标文件。
@@ -369,6 +395,64 @@ func loadStore(path string) map[string]any {
 		return nil
 	}
 	return m
+}
+
+// cloneJSONValue 深拷贝 JSON 形态的值：只有 map[string]any 与 []any 需要逐层复制，其余都是不可变标量。
+func cloneJSONValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[k] = cloneJSONValue(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = cloneJSONValue(e)
+		}
+		return out
+	}
+	return v
+}
+
+// copyPlainJSON 逐层复制 goja 导出的普通对象、数组与有限数值等标量，不经 JSON 往返。
+// 遇到其他类型、NaN/±Inf 或超过 64 层（多半是循环引用）时立即返回 false，由调用方改用 copyValueJSON
+// 处理整个值；立即返回保证循环引用的值只走一条路径，代价随深度线性增长。
+func copyPlainJSON(v any, depth int) (any, bool) {
+	switch t := v.(type) {
+	case nil, bool, string, int64:
+		return t, true
+	case float64:
+		return t, !math.IsNaN(t) && !math.IsInf(t, 0)
+	case map[string]any:
+		if depth >= 64 {
+			return nil, false
+		}
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			ce, ok := copyPlainJSON(e, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[k] = ce
+		}
+		return out, true
+	case []any:
+		if depth >= 64 {
+			return nil, false
+		}
+		out := make([]any, len(t))
+		for i, e := range t {
+			ce, ok := copyPlainJSON(e, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[i] = ce
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // deepCopyJSON 通过 JSON 深拷贝 map，并返回跳过的键路径。
@@ -428,11 +512,10 @@ func copyValueJSON(v any, path string, seen map[uintptr]bool, depth int, dropped
 				break
 			}
 			seen[ptr] = true
-			out := make([]any, 0, len(t))
+			// 坏元素以 null 占位（与 JSON.stringify 一致），后面元素的下标不变。
+			out := make([]any, len(t))
 			for i, sv := range t {
-				if cv, ok := copyValueJSON(sv, path+"["+strconv.Itoa(i)+"]", seen, depth+1, dropped); ok {
-					out = append(out, cv)
-				}
+				out[i], _ = copyValueJSON(sv, path+"["+strconv.Itoa(i)+"]", seen, depth+1, dropped)
 			}
 			delete(seen, ptr)
 			return out, true

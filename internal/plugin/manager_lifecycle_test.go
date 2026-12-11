@@ -96,9 +96,8 @@ func lcWritePluginDir(t *testing.T, root, name string, man Manifest, source stri
 	}
 }
 
-// 验证热重载通过 InitialStore 迁移 store，并按键处理不可序列化值。
+// 验证热重载通过 InitialStore 迁移 store。
 func TestHotReloadKeepsStoreAcrossRebuild(t *testing.T) {
-	// 测试脚本同时写入可序列化计数与 NaN，覆盖逐键迁移路径。
 	const counting = `function onRequest(f){
   var n = (store.get('n') || 0) + 1;
   store.set('n', n);
@@ -145,9 +144,8 @@ func TestHotReloadKeepsStoreAcrossRebuild(t *testing.T) {
 					t.Fatalf("重载前 X-Tag = %q, 期望 v1", got)
 				}
 			}
-			// 确认测试脚本已将 NaN 写入 store。
-			if got := lcHeader(lcRun(t, pipe, "http://lc.test/x"), "X-Bad"); got != "NaN" {
-				t.Fatalf("重载前 X-Bad = %q, 期望 NaN(不可序列化的值没进 store,本用例测不到降级)", got)
+			if got := lcHeader(lcRun(t, pipe, "http://lc.test/x"), "X-Bad"); got != "null" {
+				t.Fatalf("重载前 X-Bad = %q, 期望 null(NaN 应在 store.set 时被剔除)", got)
 			}
 
 			reload(t, m)

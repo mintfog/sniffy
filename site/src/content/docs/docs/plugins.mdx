@@ -157,7 +157,7 @@ function onRequest(f) {
 | `settings`                        | 插件清单里的只读配置对象                                              |
 | `notify(title, msg)`              | 在日志面板里写一条高亮显示的通知                                      |
 
-`store` 持久化时会跳过 `NaN`、`Infinity` 与循环引用所在的路径并记录错误，其余字段继续保存。
+`store.set` 会跳过 `NaN`、`Infinity`、函数与循环引用所在的路径并记录错误，其余字段照常保存，数组里跳过的元素存为 `null`。`store.get` 取到的是副本，改了对象要再 `store.set` 一次才会保存。每次读写都会复制整个值，数据量大时按多个键分开存。
 
 使用 `store` 可跨请求保存状态。例如，从登录响应中提取 token，并自动附加到后续请求：
 

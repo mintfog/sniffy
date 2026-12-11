@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -570,8 +571,8 @@ func TestRuntimeConcurrentCallsStayIsolated(t *testing.T) {
 	}
 }
 
-// 验证 store 落盘对不可序列化值按键降级并记录路径。
-func TestRuntimeFlushDropsOnlyUnserializableKey(t *testing.T) {
+// 验证 store.set 按键剔除不可序列化值并记录路径，落盘不受连累。
+func TestRuntimeStoreSetDropsOnlyUnserializableKey(t *testing.T) {
 	dir := t.TempDir()
 	sp := filepath.Join(dir, "state.json")
 
@@ -599,7 +600,7 @@ func TestRuntimeFlushDropsOnlyUnserializableKey(t *testing.T) {
 			if _, ok := m["bad"]; ok {
 				t.Fatalf("%s 被写进了磁盘: %v", bad, m["bad"])
 			}
-			if !rtHasErrLog(p, "store 落盘跳过了不可序列化的键", "bad") {
+			if !rtHasErrLog(p, "store.set 跳过了不可序列化的键", "bad") {
 				t.Fatalf("丢键未留下指名坏键的 error 级日志: %+v", p.Logs())
 			}
 		})
@@ -650,7 +651,7 @@ func TestRuntimeFlushKeepsWorkingAfterUnserializableKey(t *testing.T) {
 	}
 }
 
-// 验证 Snapshot 深拷贝并按键迁移可序列化 store 值。
+// 验证 Snapshot 只迁移可序列化的 store 值。
 func TestRuntimeSnapshotDropsOnlyUnserializableKey(t *testing.T) {
 	p := mustPlugin(t, Config{ID: "rt-snap-nan",
 		Source: "function onRequest(f){ store.set('keep', {a:1}); store.set('bad', 0/0); store.set('n', 7); }"})
@@ -667,7 +668,7 @@ func TestRuntimeSnapshotDropsOnlyUnserializableKey(t *testing.T) {
 	if !ok || fmt.Sprint(nested["a"]) != "1" {
 		t.Fatalf("坏键连坐丢掉了嵌套值,keep=%#v", snap["keep"])
 	}
-	if !rtHasErrLog(p, "store 快照跳过了不可序列化的键", "bad") {
+	if !rtHasErrLog(p, "store.set 跳过了不可序列化的键", "bad") {
 		t.Fatalf("丢键未留下指名坏键的 error 级日志: %+v", p.Logs())
 	}
 }
@@ -781,6 +782,164 @@ func TestRuntimeSnapshotIsDeepCopy(t *testing.T) {
 	}
 	if _, still := p.Snapshot()["m"]; !still {
 		t.Fatal("从 Snapshot 删键影响到了插件内部 store")
+	}
+}
+
+// 验证 store.get 取到的是副本：脚本原地改动（含 query.parse 产出的 Go map）不写回 store。
+func TestRuntimeStoreGetReturnsCopy(t *testing.T) {
+	src := `function onRequest(f){
+	  if (header.get(f.headers,'X-Op') === 'seed') {
+	    store.set('m', {a:1, list:[1], inner:{b:1}});
+	    store.set('q', query.parse('x=1'));
+	    return;
+	  }
+	  var m = store.get('m'); m.a = 2; m.list[0] = 9; m.inner.b = 2; m.added = true;
+	  var q = store.get('q'); q.x = 'changed';
+	}`
+	p := mustPlugin(t, Config{ID: "rt-store-get-copy", Source: src})
+	seed := newReqFlow()
+	seed.Request.Header["X-Op"] = []string{"seed"}
+	p.OnRequest(context.Background(), seed)
+	p.OnRequest(context.Background(), newReqFlow())
+
+	snap := p.Snapshot()
+	m, _ := snap["m"].(map[string]any)
+	inner, _ := m["inner"].(map[string]any)
+	list, _ := m["list"].([]any)
+	if fmt.Sprint(m["a"]) != "1" || fmt.Sprint(inner["b"]) != "1" || len(list) != 1 || fmt.Sprint(list[0]) != "1" || m["added"] != nil {
+		t.Fatalf("未 set 的原地改动写回了 store: %#v", snap["m"])
+	}
+	if q, _ := snap["q"].(map[string]any); q["x"] != "1" {
+		t.Fatalf("query.parse 结果的原地改动写回了 store: %#v", snap["q"])
+	}
+}
+
+// 验证 store.set 存的是副本：set 之后脚本继续改同一个对象（含跨调用保留的全局引用）不影响 store。
+func TestRuntimeStoreSetStoresCopy(t *testing.T) {
+	src := `var held, heldQ;
+	function onRequest(f){
+	  if (!held) {
+	    held = {a:1}; store.set('m', held); held.a = 2;
+	    heldQ = query.parse('x=1'); store.set('q', heldQ); heldQ.x = '2';
+	    return;
+	  }
+	  held.a = 3; held.extra = 1; heldQ.x = '3';
+	  store.set('fromGet', store.get('m'));
+	  var g = store.get('fromGet'); g.a = 4;
+	}`
+	p := mustPlugin(t, Config{ID: "rt-store-set-copy", Source: src})
+	p.OnRequest(context.Background(), newReqFlow())
+	p.OnRequest(context.Background(), newReqFlow())
+
+	snap := p.Snapshot()
+	if m, _ := snap["m"].(map[string]any); fmt.Sprint(m["a"]) != "1" || m["extra"] != nil {
+		t.Fatalf("set 之后对原对象的改动漏进了 store: %#v", snap["m"])
+	}
+	if q, _ := snap["q"].(map[string]any); q["x"] != "1" {
+		t.Fatalf("set 之后对 query.parse 结果的改动漏进了 store: %#v", snap["q"])
+	}
+	if g, _ := snap["fromGet"].(map[string]any); fmt.Sprint(g["a"]) != "1" {
+		t.Fatalf("把 get 结果 set 回去后再改，改动漏进了 store: %#v", snap["fromGet"])
+	}
+}
+
+// 验证超过逐层复制深度上限的合法嵌套值经 JSON 往返完整存入，Date 等非普通对象按 JSON 形态存入。
+func TestRuntimeStoreSetKeepsDeepAndNonPlainValues(t *testing.T) {
+	src := `function onRequest(f){
+	  var root = {}, cur = root;
+	  for (var i = 0; i < 100; i++) { cur.n = {}; cur = cur.n; }
+	  cur.leaf = 'end';
+	  store.set('deep', root);
+	  store.set('when', new Date(0));
+	  var g = store.get('deep'), d = 0;
+	  while (g.n) { g = g.n; d++; }
+	  header.set(f.headers, 'X-Depth', d + ':' + g.leaf);
+	}`
+	p := mustPlugin(t, Config{ID: "rt-store-deep", Source: src})
+	f := newReqFlow()
+	p.OnRequest(context.Background(), f)
+	if got := f.Request.Header["X-Depth"]; len(got) != 1 || got[0] != "100:end" {
+		t.Fatalf("深层嵌套值未完整存入,X-Depth=%v", got)
+	}
+	when, _ := p.Snapshot()["when"].(string)
+	if ts, err := time.Parse(time.RFC3339, when); err != nil || ts.Unix() != 0 {
+		t.Fatalf("Date 应按 JSON 形态存为时间字符串,得到 %#v", p.Snapshot()["when"])
+	}
+	if len(p.Logs()) != 0 {
+		t.Fatalf("合法值不应产生日志: %+v", p.Logs())
+	}
+}
+
+// 验证数组里的坏元素以 null 占位，按下标保存的数据不错位。
+func TestRuntimeStoreSetKeepsArrayIndexes(t *testing.T) {
+	src := `function onRequest(f){
+	  store.set('buckets', [1, 0/0, 3, function(){}, 5]);
+	  var b = store.get('buckets');
+	  header.set(f.headers, 'X-Buckets', JSON.stringify(b));
+	}`
+	p := mustPlugin(t, Config{ID: "rt-store-array", Source: src})
+	f := newReqFlow()
+	p.OnRequest(context.Background(), f)
+	if got := f.Request.Header["X-Buckets"]; len(got) != 1 || got[0] != "[1,null,3,null,5]" {
+		t.Fatalf("坏元素应以 null 占位,X-Buckets=%v", got)
+	}
+	if !rtHasErrLog(p, "store.set 跳过了不可序列化的键", "buckets[1]", "buckets[3]") {
+		t.Fatalf("剔除的元素应记录路径: %+v", p.Logs())
+	}
+}
+
+// 验证脚本按常见写法读改写对象值时，与后台落盘、Snapshot 并发不产生数据竞争（-race 下检测）。
+func TestRuntimeStoreObjectMutationConcurrentWithFlush(t *testing.T) {
+	sp := filepath.Join(t.TempDir(), "state.json")
+	src := `var heldQ;
+	function onRequest(f){
+	  var k = header.get(f.headers,'X-Key');
+	  var s = store.get('hosts') || {};
+	  s[k] = (s[k]||0) + 1;
+	  store.set('hosts', s);
+	  s[k + '-after'] = 1;
+	  if (!heldQ) { heldQ = query.parse('x=0'); store.set('q', heldQ); }
+	  heldQ['k' + k] = k;
+	}`
+	p := mustPlugin(t, Config{ID: "rt-store-race", StatePath: sp, Source: src})
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				p.flushStore()
+				_ = p.Snapshot()
+			}
+		}
+	}()
+	const n = 400
+	for i := 0; i < n; i++ {
+		f := newReqFlow()
+		f.Request.Header["X-Key"] = []string{fmt.Sprintf("h%d", i%20)}
+		if d := p.OnRequest(context.Background(), f); d.Kind != flow.Continue {
+			t.Fatalf("第 %d 次处置 = %v", i, d.Kind)
+		}
+	}
+	close(stop)
+	wg.Wait()
+
+	hosts, _ := p.Snapshot()["hosts"].(map[string]any)
+	total := 0
+	for k, v := range hosts {
+		if strings.HasSuffix(k, "-after") {
+			t.Fatalf("set 之后的改动漏进了 store: %s", k)
+		}
+		c, _ := strconv.Atoi(fmt.Sprint(v))
+		total += c
+	}
+	if total != n {
+		t.Fatalf("计数合计 = %d, 期望 %d: %v", total, n, hosts)
 	}
 }
 
@@ -943,37 +1102,52 @@ func TestRuntimeCyclicStoreValueStopsAtCycle(t *testing.T) {
 	if _, ok := cyc["self"]; ok {
 		t.Fatalf("环被展开落盘了,cyc=%#v", cyc)
 	}
-	if !rtHasErrLog(p, "store 落盘跳过了不可序列化的键", "cyc.self") {
+	if !rtHasErrLog(p, "store.set 跳过了不可序列化的键", "cyc.self") {
 		t.Fatalf("丢弃环未留下指名路径的 error 级日志: %+v", p.Logs())
 	}
 }
 
-// 验证坏值降级后仅记录一次告警，后续落盘使用正常路径。
-func TestRuntimeFlushDropWarningDoesNotRepeat(t *testing.T) {
+// 验证同一键反复存入同样的坏值只告警一次，坏的路径变了或恢复正常后再出现时重新告警；落盘不额外告警。
+func TestRuntimeStoreDropWarningDoesNotRepeat(t *testing.T) {
 	sp := filepath.Join(t.TempDir(), "state.json")
 	p := mustPlugin(t, Config{ID: "rt-store-warn-once", StatePath: sp,
-		Source: "function onRequest(f){ store.set('bad', 0/0); store.set('ok','v'); }"})
-	p.OnRequest(context.Background(), newReqFlow())
-
+		Source: `function onRequest(f){
+	  var v = header.get(f.headers,'X-Val');
+	  store.set('stats', v === 'ok' ? {avg: 1} : v === 'fn' ? {avg: 1, fn: function(){}} : v === 'many' ? {a: 0/0, b: 0/0, c: 0/0, d: 0/0, e: 1} : {avg: 0/0});
+	  store.set('ok', 'v');
+	}`})
 	count := func() int {
 		n := 0
 		for _, e := range p.Logs() {
-			if e.Level == "error" && strings.Contains(e.Msg, "store 落盘跳过了不可序列化的键") {
+			if e.Level == "error" && strings.Contains(e.Msg, "store.set 跳过了不可序列化的键") {
 				n++
 			}
 		}
 		return n
 	}
-	p.flushStore()
-	if got := count(); got != 1 {
-		t.Fatalf("首次落盘的告警数 = %d, 期望 1", got)
+	for i, step := range []struct {
+		val  string
+		want int
+	}{
+		{"nan", 1}, {"nan", 1}, {"nan", 1},
+		{"fn", 2}, {"fn", 2},
+		{"ok", 2},
+		{"nan", 3},
+		{"many", 4}, {"many", 4}, {"many", 4}, {"many", 4}, {"many", 4}, {"many", 4}, {"many", 4}, {"many", 4},
+	} {
+		f := newReqFlow()
+		f.Request.Header["X-Val"] = []string{step.val}
+		p.OnRequest(context.Background(), f)
+		if got := count(); got != step.want {
+			t.Fatalf("第 %d 步(%s)后的告警数 = %d, 期望 %d: %+v", i, step.val, got, step.want, p.Logs())
+		}
 	}
 	p.flushStore()
 	p.flushStore()
-	if got := count(); got != 1 {
-		t.Fatalf("重复落盘后的告警数 = %d, 期望仍是 1(坏值应已从内存 store 里消失)", got)
+	if got := count(); got != 4 {
+		t.Fatalf("落盘后的告警数 = %d, 期望仍是 4(坏值不应进入 store)", got)
 	}
 	if got := rtReadJSON(t, sp)["ok"]; got != "v" {
-		t.Fatalf("坏值收敛后正常键丢了,ok=%v", got)
+		t.Fatalf("坏值之外的键丢了,ok=%v", got)
 	}
 }
