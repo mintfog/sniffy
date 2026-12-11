@@ -468,6 +468,55 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
+// Socket.IO 的包在 JSON 前带数字前缀（连接包 40、事件包 42、命名空间、确认号），前缀保留，JSON 部分脱敏。
+func TestAgentMessagesRedactSocketIOPackets(t *testing.T) {
+	s := newTestService(t)
+	cut := `42["upload",{"token":"cut-secret","data":"`
+	ws := &flow.WSSession{ID: "w", URL: "wss://api.example.com/socket.io/?EIO=4&transport=websocket", Status: "open"}
+	for _, d := range []string{
+		`40{"token":"eyJhbGciOiJIUzI1NiJ9.jwt-secret"}`,
+		`42["auth",{"password":"hunter2"}]`,
+		`40/admin,{"token":"ns-secret"}`,
+		`421["reply",{"apiKey":"ack-secret"}]`,
+		cut,
+		`2`,
+		`2024[report] ready`,
+	} {
+		ws.Messages = append(ws.Messages, flow.WSMessage{Direction: flow.WSClientToServer, Type: "text", Data: []byte(d), Timestamp: time.Now()})
+	}
+	ws.Messages[4].Size = int64(len(cut)) + 100
+	// 二进制帧不认 Socket.IO 前缀：恰以 "0{" 开头的 protobuf 仍按二进制给出，而不是当成解析失败的 JSON 扣下。
+	ws.Messages = append(ws.Messages, flow.WSMessage{Direction: flow.WSServerToClient, Type: "binary", Data: []byte{'0', '{', 0x08, 0x96, 0x01}, Timestamp: time.Now()})
+	ws.MessageCount = len(ws.Messages)
+	s.ws.put(ws)
+	res, err := s.AgentMessages(MessagesQuery{ID: "w"})
+	if err != nil || len(res.Messages) != 8 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	got := res.Messages
+	for _, m := range got {
+		for _, secret := range []string{"jwt-secret", "hunter2", "ns-secret", "ack-secret", "cut-secret"} {
+			if strings.Contains(m.Data, secret) {
+				t.Errorf("凭据交给了 AI 助手: %+v", m)
+			}
+		}
+	}
+	for i, prefix := range []string{`40{"token":"`, `42["auth",{"password":"`, `40/admin,{"token":"`, `421["reply",{"apiKey":"`} {
+		if !strings.HasPrefix(got[i].Data, prefix) || !strings.Contains(got[i].Data, "REDACTED") {
+			t.Errorf("第 %d 条应保留前缀并脱敏: %q", i, got[i].Data)
+		}
+	}
+	if got[4].Withheld == "" || got[4].Data != "" {
+		t.Errorf("截断的 Socket.IO 包应扣下: %+v", got[4])
+	}
+	if got[5].Data != "2" || got[6].Data != "2024[report] ready" {
+		t.Errorf("不带 JSON 的包与普通文本应原样给出: %+v %+v", got[5], got[6])
+	}
+	if !got[7].Binary || got[7].Withheld != "" {
+		t.Errorf("二进制帧应按二进制给出: %+v", got[7])
+	}
+}
+
 // TestAgentMessagesNoHexOfJSON 截在半个字符处的文本、二进制帧里的 JSON 不按二进制给出十六进制，凭据不会原样出现。
 func TestAgentMessagesNoHexOfJSON(t *testing.T) {
 	s := newTestService(t)

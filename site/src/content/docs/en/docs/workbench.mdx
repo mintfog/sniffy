@@ -118,7 +118,7 @@ Before saving, you can choose how to sanitize the archive. Your choices are reme
 - **Omit client IP and process**.
 
 :::caution
-Redaction matches field names. Non-JSON text bodies, such as HTML or XML, and non-JSON WebSocket messages are exported as is; multipart form bodies, and bodies labeled as JSON that can't be parsed, are omitted entirely. Review the archive before sharing it, or omit bodies.
+Redaction matches field names, including JSON in WebSocket messages and the JSON in Socket.IO packets. Non-JSON text bodies, such as HTML or XML, and non-JSON WebSocket messages are exported as is; multipart form bodies, and bodies labeled as JSON that can't be parsed, are omitted entirely. Review the archive before sharing it, or omit bodies.
 :::
 
 In headless mode, use `POST /api/export`, which filters by ID, method, host, status code, and time range; see the [Management API reference](/en/docs/api/export/).

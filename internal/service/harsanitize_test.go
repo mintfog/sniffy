@@ -243,21 +243,60 @@ func TestSanitizeWebSocketJSONMessages(t *testing.T) {
 	messages := []HARWSMessage{
 		{Opcode: 1, Data: `{"type":"auth","token":"t-1"}`},
 		{Opcode: 1, Data: `{"token":`},
-		{Opcode: 1, Data: `42["event",{"token":"keep"}]`},
+		{Opcode: 1, Data: `42["event",{"token":"t-2"}]`},
+		{Opcode: 1, Data: `2024[report] token`},
 		{Opcode: 2, Data: "e3t9", Encoding: "base64"},
+		{Opcode: 1, Data: `42["event",{"token":`},
 	}
 	z.entry(&HAREntry{WebSocketMessages: messages})
 	if messages[0].Data != `{"type":"auth","token":"[REDACTED]"}` {
 		t.Errorf("JSON 消息 = %s", messages[0].Data)
 	}
-	if messages[1].Data != "" {
-		t.Errorf("无法解析的 JSON 消息应省略，实际 %q", messages[1].Data)
+	if messages[1].Data != "" || messages[5].Data != "" {
+		t.Errorf("无法解析的 JSON 消息应省略，实际 %q、%q", messages[1].Data, messages[5].Data)
 	}
-	if messages[2].Data != `42["event",{"token":"keep"}]` || messages[3].Data != "e3t9" {
+	if messages[2].Data != `42["event",{"token":"[REDACTED]"}]` {
+		t.Errorf("Socket.IO 消息应保留前缀并脱敏 JSON 部分，实际 %s", messages[2].Data)
+	}
+	if messages[3].Data != `2024[report] token` || messages[4].Data != "e3t9" {
 		t.Error("非 JSON 文本与二进制消息应原样保留")
 	}
-	if z.stats != (SanitizeStats{Redacted: 1, Unparsed: 1}) {
+	if z.stats != (SanitizeStats{Redacted: 2, Unparsed: 2}) {
 		t.Errorf("统计 = %+v", z.stats)
+	}
+}
+
+func TestSocketIOPrefixLen(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want int
+	}{
+		{`0{"sid":"x"}`, 1},
+		{`4{"raw":1}`, 1},
+		{`40{"token":"x"}`, 2},
+		{`42["auth",{"password":"x"}]`, 2},
+		{`44{"message":"x"}`, 2},
+		{`421["ack",1]`, 3},
+		{`40/admin,{"token":"x"}`, 9},
+		{`42/chat,17["msg"]`, 10},
+		{`451-["upload",{"_placeholder":true,"num":0}]`, 4},
+		{`4612-/ns,3[{"_placeholder":true}]`, 10},
+		{`{"token":"x"}`, 0},
+		{`2`, 0},
+		{`3probe`, 0},
+		{`40/admin,`, 0},
+		{`40/admin{"x":1}`, 0},
+		{`45["no-attachment-count"]`, 0},
+		{`47{"x":1}`, 0},
+		{`2024[report]`, 0},
+		{`12 {"x":1}`, 0},
+		{`4`, 0},
+	}
+	for _, tt := range tests {
+		if got := socketIOPrefixLen(tt.in); got != tt.want {
+			t.Errorf("socketIOPrefixLen(%q) = %d, 期望 %d", tt.in, got, tt.want)
+		}
 	}
 }
 

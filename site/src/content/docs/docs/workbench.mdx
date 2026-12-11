@@ -118,7 +118,7 @@ SSE、gRPC 与分块流的消息会在到达时追加到详情面板。此类响
 - **省略客户端 IP 和进程**。
 
 :::caution
-脱敏按字段名识别。HTML、XML 等非 JSON 的文本正文与 WebSocket 消息会原样导出；multipart 表单正文，以及标明是 JSON 却无法解析的正文会整段省略。分享前请检查导出结果，或选择省略正文。
+脱敏按字段名识别，WebSocket 消息里的 JSON 同样处理，包括 Socket.IO 消息里前缀之后的 JSON。HTML、XML 等非 JSON 的文本正文与 WebSocket 消息会原样导出；multipart 表单正文，以及标明是 JSON 却无法解析的正文会整段省略。分享前请检查导出结果，或选择省略正文。
 :::
 
 headless 下经 `POST /api/export` 导出，支持按 ID、方法、Host、状态码、时间范围过滤，见[管理 API 参考](/docs/api/export/)。

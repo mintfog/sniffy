@@ -525,13 +525,17 @@ func structuredBodyKind(mimeType string) string {
 	return ""
 }
 
-// wsMessage 只改写看起来是 JSON 的文本消息；其余文本与二进制消息无法按字段识别，原样保留。
+// wsMessage 只改写看起来是 JSON 的文本消息（含 Socket.IO 包里的 JSON）；其余文本与二进制消息无法按字段识别，原样保留。
 func (z *sanitizer) wsMessage(m *HARWSMessage) {
-	if m.Encoding != "" || m.Opcode != 1 || !looksLikeJSON(m.Data) {
+	if m.Encoding != "" || m.Opcode != 1 {
 		return
 	}
-	if out, ok := z.redactText("json", m.Data); ok {
-		m.Data = out
+	n := socketIOPrefixLen(m.Data)
+	if !looksLikeJSON(m.Data[n:]) {
+		return
+	}
+	if out, ok := z.redactText("json", m.Data[n:]); ok {
+		m.Data = m.Data[:n] + out
 		return
 	}
 	m.Data = ""
@@ -544,6 +548,45 @@ const byteOrderMark = "\uFEFF"
 func looksLikeJSON(s string) bool {
 	s = strings.TrimSpace(strings.TrimPrefix(s, byteOrderMark))
 	return s != "" && (s[0] == '{' || s[0] == '[')
+}
+
+// socketIOPrefixLen 返回 Socket.IO 文本包里 JSON 之前的前缀长度，不是带 JSON 的 Socket.IO（Engine.IO）包时返回 0。
+// 包的写法：Engine.IO 类型（0 握手、4 消息），消息里可再跟 Socket.IO 类型 0–6；二进制事件与确认（5、6）
+// 接附件数加 "-"，其后依次是可选的 "/命名空间," 与确认号，例如 40{…}、421[…]、451-[…]、42/chat,17[…]。
+func socketIOPrefixLen(s string) int {
+	if len(s) < 2 || s[0] != '0' && s[0] != '4' {
+		return 0
+	}
+	i := 1
+	if s[0] == '4' && '0' <= s[1] && s[1] <= '6' {
+		i = 2
+		if s[1] == '5' || s[1] == '6' {
+			i = skipASCIIDigits(s, i)
+			if i == 2 || i == len(s) || s[i] != '-' {
+				return 0
+			}
+			i++
+		}
+		if i < len(s) && s[i] == '/' {
+			comma := strings.IndexByte(s[i:], ',')
+			if comma < 0 {
+				return 0
+			}
+			i += comma + 1
+		}
+		i = skipASCIIDigits(s, i)
+	}
+	if i < len(s) && (s[i] == '{' || s[i] == '[') {
+		return i
+	}
+	return 0
+}
+
+func skipASCIIDigits(s string, i int) int {
+	for i < len(s) && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	return i
 }
 
 type jsonFrame struct {
