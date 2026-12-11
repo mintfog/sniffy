@@ -53,6 +53,9 @@ const (
 // AppArchiveSuffix 标识应用归档:内含唯一顶层条目 Sniffy.app 的 tar.gz,用于整包替换已安装的应用。
 const AppArchiveSuffix = ".app.tar.gz"
 
+// AppImageSuffix 标识 Linux 桌面版的 AppImage。
+const AppImageSuffix = ".AppImage"
+
 const archUniversal = "universal"
 
 const (
@@ -136,14 +139,25 @@ func (m Manifest) AppArchiveFor(goos, goarch, edition string) (Asset, bool) {
 	return m.assetFor(goos, goarch, edition, true)
 }
 
-func (m Manifest) assetFor(goos, goarch, edition string, appArchive bool) (Asset, bool) {
+// AppImageFor 挑出匹配指定系统/架构/形态的 AppImage。
+func (m Manifest) AppImageFor(goos, goarch, edition string) (Asset, bool) {
 	for _, a := range m.Assets {
-		if a.OS != goos || a.Edition != edition || a.IsAppArchive() != appArchive {
-			continue
-		}
-		if a.Arch == goarch || a.Arch == archUniversal {
+		if a.matches(goos, goarch, edition) && a.Kind == KindBinary && strings.HasSuffix(a.Name, AppImageSuffix) {
 			return a, true
 		}
 	}
 	return Asset{}, false
+}
+
+func (m Manifest) assetFor(goos, goarch, edition string, appArchive bool) (Asset, bool) {
+	for _, a := range m.Assets {
+		if a.matches(goos, goarch, edition) && a.IsAppArchive() == appArchive {
+			return a, true
+		}
+	}
+	return Asset{}, false
+}
+
+func (a Asset) matches(goos, goarch, edition string) bool {
+	return a.OS == goos && a.Edition == edition && (a.Arch == goarch || a.Arch == archUniversal)
 }

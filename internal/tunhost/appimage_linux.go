@@ -9,8 +9,9 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
+
+	"github.com/mintfog/sniffy/internal/platform"
 )
 
 // launchedAppImage 是运行着本进程的 AppImage 文件，不在 AppImage 里运行时为 nil。在包初始化时记下：
@@ -18,25 +19,11 @@ import (
 var launchedAppImage = currentAppImage()
 
 func currentAppImage() *appImage {
-	exe, err := os.Executable()
-	if err != nil {
+	path, info := platform.RunningAppImage()
+	if path == "" {
 		return nil
 	}
-	return detectAppImage(os.Getenv("APPIMAGE"), resolveMountDir(os.Getenv("APPDIR")), exe)
-}
-
-// resolveMountDir 解析挂载点 appDir 所在目录里的符号链接：挂载点在临时目录下，临时目录本身可能是
-// 符号链接，而可执行文件路径（os.Executable、/proc/<pid>/exe）是解析过的。只解析上级目录，因为别的
-// 用户（含 root）访问不了不带 allow_other 的 FUSE 挂载点本身。
-func resolveMountDir(appDir string) string {
-	if appDir == "" {
-		return ""
-	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(appDir))
-	if err != nil {
-		return appDir
-	}
-	return filepath.Join(parent, filepath.Base(appDir))
+	return &appImage{path: path, file: info}
 }
 
 // checkPeerAppImage 确认进程 pid 运行在 AppImage 文件 self 里，依据是它启动时的 APPIMAGE、APPDIR 与
@@ -63,11 +50,11 @@ func checkPeerAppImage(pid int, self *appImage) error {
 	if err != nil {
 		return fmt.Errorf("读取进程 %d 的可执行文件路径: %w", pid, err)
 	}
-	peer := detectAppImage(image, resolveMountDir(appDir), exe)
-	if peer == nil {
+	path, info := platform.AppImageOf(image, appDir, exe)
+	if path == "" {
 		return fmt.Errorf("进程 %d 不是从 AppImage 运行的", pid)
 	}
-	if !os.SameFile(peer.file, self.file) {
+	if !os.SameFile(info, self.file) {
 		return fmt.Errorf("进程 %d 运行的不是 %s", pid, self.path)
 	}
 	return nil

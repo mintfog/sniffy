@@ -461,3 +461,50 @@ func TestBackupInTheWay(t *testing.T) {
 		t.Error("悬空的 .bak 符号链接应视为占用")
 	}
 }
+
+// 修改包级 runningAppImage,不能并行。
+func TestCheckPrefersAppImageWhenRunningFromAppImage(t *testing.T) {
+	var srv *httptest.Server
+	srv, checker := newFeedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"version": "1.2.0", "assets": [
+		  {"os": %[1]q, "arch": %[2]q, "edition": %[3]q, "kind": "installer", "name": "sniffy-installer.deb", "url": "%[4]s/deb", "size": 5, "sha256": %[5]q},
+		  {"os": %[1]q, "arch": "other", "edition": %[3]q, "kind": "binary", "name": "sniffy-other.AppImage", "url": "%[4]s/other", "size": 5, "sha256": %[5]q},
+		  {"os": %[1]q, "arch": %[2]q, "edition": %[3]q, "kind": "binary", "name": "sniffy.AppImage", "url": "%[4]s/appimage", "size": 5, "sha256": %[5]q}
+		]}`, runtime.GOOS, runtime.GOARCH, Edition, srv.URL, testSHA256)
+	})
+	checker.Feeds = []string{srv.URL + "/release.json"}
+	original := runningAppImage
+	t.Cleanup(func() { runningAppImage = original })
+
+	for _, tc := range []struct {
+		fromAppImage bool
+		want         string
+	}{
+		{false, "sniffy-installer.deb"},
+		{true, "sniffy.AppImage"},
+	} {
+		runningAppImage = func() bool { return tc.fromAppImage }
+		res, err := checker.Check(t.Context())
+		if err != nil {
+			t.Fatalf("Check 失败: %v", err)
+		}
+		if !res.HasAsset || res.Asset.Name != tc.want {
+			t.Errorf("从 AppImage 运行=%v 时选中 %q,期望 %q", tc.fromAppImage, res.Asset.Name, tc.want)
+		}
+		if tc.fromAppImage && res.Asset.InstallAction() != ActionReveal {
+			t.Errorf("AppImage 的安装动作 = %q,期望 %q", res.Asset.InstallAction(), ActionReveal)
+		}
+	}
+
+	// 清单里没有同平台的 AppImage 时仍给安装包。
+	srv, checker = newFeedServer(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"version": "1.2.0", "assets": [
+		  {"os": %[1]q, "arch": %[2]q, "edition": %[3]q, "kind": "installer", "name": "sniffy-installer.deb", "url": "%[4]s/deb", "size": 5, "sha256": %[5]q}
+		]}`, runtime.GOOS, runtime.GOARCH, Edition, srv.URL, testSHA256)
+	})
+	checker.Feeds = []string{srv.URL + "/release.json"}
+	runningAppImage = func() bool { return true }
+	if res, err := checker.Check(t.Context()); err != nil || !res.HasAsset || res.Asset.Name != "sniffy-installer.deb" {
+		t.Errorf("没有 AppImage 时选中 %q (%v),期望安装包", res.Asset.Name, err)
+	}
+}

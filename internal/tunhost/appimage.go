@@ -8,7 +8,6 @@ package tunhost
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // appImage 是运行着某个进程的 AppImage 文件。
@@ -19,24 +18,6 @@ import (
 type appImage struct {
 	path string
 	file os.FileInfo
-}
-
-// detectAppImage 按 AppImage 运行时设下的 APPIMAGE（AppImage 文件）与 APPDIR（挂载点）判断可执行文件
-// exe 是否运行在 AppImage 里，不是时返回 nil。只看路径字面：exe 须在 appDir 之下，否则这两个环境变量是
-// 从别的 AppImage 程序继承来的。
-func detectAppImage(image, appDir, exe string) *appImage {
-	if image == "" || appDir == "" {
-		return nil
-	}
-	rel, err := filepath.Rel(appDir, exe)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil
-	}
-	info, err := os.Stat(image)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	return &appImage{path: image, file: info}
 }
 
 // checkUnchanged 确认 AppImage 文件此刻仍是记下的那个，同 checkRunningImage。

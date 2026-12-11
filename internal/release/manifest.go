@@ -178,7 +178,7 @@ func classify(name string) (update.Asset, bool) {
 		asset.Edition = "desktop"
 	}
 	suffix, installerExtension := parts[4], parts[5]
-	if suffix == ".AppImage" {
+	if suffix == update.AppImageSuffix {
 		return asset, asset.OS == "linux" && asset.Edition == "desktop"
 	}
 	if suffix == update.AppArchiveSuffix {

@@ -51,30 +51,6 @@ func replaceFile(t *testing.T, path string) {
 	}
 }
 
-func TestDetectAppImage(t *testing.T) {
-	t.Parallel()
-	image := fakeAppImage(t)
-	appDir := filepath.Join(t.TempDir(), ".mount_Sniffy")
-	for _, tc := range []struct {
-		name               string
-		image, appDir, exe string
-		want               bool
-	}{
-		{"在挂载点之下", image, appDir, filepath.Join(appDir, "usr", "bin", "sniffy"), true},
-		// 从别的 AppImage 程序（如终端）里启动时，这两个环境变量是继承来的。
-		{"不在挂载点之下", image, appDir, "/usr/bin/sniffy", false},
-		{"挂载点的同名前缀", image, appDir, appDir + "x/usr/bin/sniffy", false},
-		{"没有 APPIMAGE", "", appDir, filepath.Join(appDir, "sniffy"), false},
-		{"没有 APPDIR", image, "", filepath.Join(appDir, "sniffy"), false},
-		{"AppImage 文件不在", filepath.Join(t.TempDir(), "missing"), appDir, filepath.Join(appDir, "sniffy"), false},
-		{"AppImage 不是普通文件", t.TempDir(), appDir, filepath.Join(appDir, "sniffy"), false},
-	} {
-		if got := detectAppImage(tc.image, tc.appDir, tc.exe) != nil; got != tc.want {
-			t.Errorf("%s：detectAppImage = %v，期望 %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // TestHelperExecutableIsAppImage：在 AppImage 里运行时从 AppImage 文件拉起 helper，文件在启动后被替换时
 // 在提权之前报告。
 func TestHelperExecutableIsAppImage(t *testing.T) {

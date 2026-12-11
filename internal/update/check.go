@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mintfog/sniffy/internal/platform"
 	"github.com/mintfog/sniffy/internal/version"
 )
 
@@ -107,6 +108,12 @@ func IsDevBuild(v string) bool {
 	return v == "" || v == version.DevVersion
 }
 
+// runningAppImage 测试时可替换。
+var runningAppImage = func() bool {
+	path, _ := platform.RunningAppImage()
+	return path != ""
+}
+
 // Check 取回清单并与当前版本比较。所有源都失败时返回错误。
 func (c *Checker) Check(ctx context.Context) (Result, error) {
 	m, feed, err := c.fetch(ctx)
@@ -119,6 +126,12 @@ func (c *Checker) Check(ctx context.Context) (Result, error) {
 	// 没有登记应用归档的清单仍提供安装介质。
 	if !c.SkipAppArchive && appReplaceable() {
 		if a, ok := m.AppArchiveFor(runtime.GOOS, runtime.GOARCH, Edition); ok {
+			res.Asset, res.HasAsset = a, true
+		}
+	}
+	// 从 AppImage 运行的多是装不了 .deb 的非 Debian 系发行版，给它新的 AppImage。
+	if runningAppImage() {
+		if a, ok := m.AppImageFor(runtime.GOOS, runtime.GOARCH, Edition); ok {
 			res.Asset, res.HasAsset = a, true
 		}
 	}
