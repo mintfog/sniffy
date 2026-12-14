@@ -35,6 +35,13 @@ type Resolver struct {
 	cache map[string]cacheEntry
 	// owners 是已经知道所属进程的连接（见 noteOwner），键同 cache。
 	owners map[string]ownerHint
+	// pending 是正在查找的连接，键同 cache。HTTP/2 连接上首批几十个请求同时到达，共用一次查找。
+	pending map[string]*pendingLookup
+}
+
+type pendingLookup struct {
+	done chan struct{}
+	info *flow.ProcessInfo
 }
 
 type ownerHint struct {
@@ -114,9 +121,15 @@ func (r *Resolver) Resolve(clientAddr, proxyAddr net.Addr) *flow.ProcessInfo {
 	}
 
 	key := connKey(clientAddr, proxyAddr)
-	if info, ok := r.fromCache(key); ok {
+	info, pending, leader := r.beginLookup(key)
+	if pending == nil {
 		return info
 	}
+	if !leader {
+		<-pending.done
+		return pending.info
+	}
+	defer r.finishLookup(key, pending)
 
 	detect := func() (*process.ProcessInfo, error) {
 		return r.detector.GetProcessByConnection(clientAddr, proxyAddr)
@@ -124,30 +137,40 @@ func (r *Resolver) Resolve(clientAddr, proxyAddr net.Addr) *flow.ProcessInfo {
 	if pid, ok := r.takeOwner(key); ok {
 		detect = func() (*process.ProcessInfo, error) { return r.detector.GetProcessByPID(pid) }
 	}
-	info := r.lookup(detect)
-	r.store(key, info)
-	return info
+	pending.info = r.lookup(detect)
+	return pending.info
 }
 
-func (r *Resolver) fromCache(key string) (*flow.ProcessInfo, bool) {
+// beginLookup 取 key 的缓存结果，命中时 pending 为 nil。未命中时返回同一连接正在进行的查找，没有就登记
+// 一次新的，由调用方执行（leader 为 true）并以 finishLookup 收尾。
+func (r *Resolver) beginLookup(key string) (info *flow.ProcessInfo, pending *pendingLookup, leader bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if e, ok := r.cache[key]; ok && time.Since(e.at) < r.ttl {
-		return e.info, true
+		return e.info, nil, false
 	}
-	return nil, false
+	if p, ok := r.pending[key]; ok {
+		return nil, p, false
+	}
+	if r.pending == nil {
+		r.pending = make(map[string]*pendingLookup)
+	}
+	p := &pendingLookup{done: make(chan struct{})}
+	r.pending[key] = p
+	return nil, p, true
 }
 
-func (r *Resolver) store(key string, info *flow.ProcessInfo) {
+// finishLookup 缓存结果后才撤下登记，期间到达的查询要么等这次的结果，要么命中缓存，不会再查一次。
+func (r *Resolver) finishLookup(key string, p *pendingLookup) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.store(key, p.info)
+	delete(r.pending, key)
+	r.mu.Unlock()
+	close(p.done)
+}
 
-	// 同一连接的并发查询可能在成功后才失败，保留仍有效的进程信息。
-	if info == nil {
-		if cached, ok := r.cache[key]; ok && cached.info != nil && time.Since(cached.at) < r.ttl {
-			return
-		}
-	}
+// store 写入缓存，调用方须持有 r.mu。
+func (r *Resolver) store(key string, info *flow.ProcessInfo) {
 	// 客户端临时端口持续变化，容量上限用于约束缓存的内存占用。
 	if len(r.cache) >= maxCacheEntries {
 		r.cache = make(map[string]cacheEntry, maxCacheEntries)

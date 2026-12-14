@@ -61,10 +61,15 @@ func (f *ownerFinder) scan(apps *AppSet) (map[uint64]uint32, error) {
 // socketInode 取连接的 socket inode。sock_diag 出错时改读 /proc/net/tcp：内核没有 inet_diag 模块时
 // sock_diag 报的 ENOENT 与查不到连接分不开。
 func (f *ownerFinder) socketInode(local, remote netip.AddrPort) (uint64, error) {
-	if inode, err := sockDiagInode(local, remote); err == nil {
-		return inode, nil
+	inode, err := sockDiagInode(local, remote)
+	if err != nil {
+		return f.procfsInode(local, remote)
 	}
-	return f.procfsInode(local, remote)
+	// 客户端已关闭的连接（TIME_WAIT、孤儿 socket）inode 为 0，没有进程持有，不必再扫描。
+	if inode == 0 {
+		return 0, errors.New("连接已没有进程持有")
+	}
+	return inode, nil
 }
 
 func (f *ownerFinder) procfsInode(local, remote netip.AddrPort) (uint64, error) {

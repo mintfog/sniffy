@@ -264,9 +264,17 @@ func TestLinuxInodeLookupMisses(t *testing.T) {
 	if got, err := d.findConnectionInode(netip.MustParseAddrPort("127.0.0.1:1"), netip.MustParseAddrPort("127.0.0.1:2")); err == nil || got != "" {
 		t.Fatalf("未匹配连接的 inode = (%q, %v)", got, err)
 	}
+	conn := openLoopbackConnectionOn(t, "tcp4", "127.0.0.1:0")
+	owners, err := d.socketOwners()
+	if err != nil {
+		t.Fatalf("socketOwners(): %v", err)
+	}
+	if inode := socketInodeOf(t, conn); owners[inode] != uint32(os.Getpid()) {
+		t.Fatalf("本进程连接的 inode %d 属于进程 %d，期望 %d", inode, owners[inode], os.Getpid())
+	}
 	// 此用例假定宿主未分配该 inode。
-	if pid, err := d.findProcessByInode("999999999999999999"); err == nil || pid != 0 {
-		t.Fatalf("findProcessByInode(missing) = (%d, %v)，期望失败", pid, err)
+	if pid, ok := owners[999999999999]; ok {
+		t.Fatalf("未分配的 inode 属于进程 %d", pid)
 	}
 }
 
@@ -524,9 +532,9 @@ func TestLinuxConnectionTableMatching(t *testing.T) {
 	if err != nil || inode != "333" {
 		t.Fatalf("匹配连接 inode = (%q, %v)，期望 333", inode, err)
 	}
-	pid, err := d.findProcessByInode(inode)
-	if err != nil || pid != 20 {
-		t.Fatalf("socket 所属进程 = (%d, %v)，期望 20", pid, err)
+	owners, err := d.socketOwners()
+	if err != nil || len(owners) != 1 || owners[333] != 20 {
+		t.Fatalf("socket 所属进程 = (%v, %v)，期望 333 属于 20", owners, err)
 	}
 	connections, err := d.GetAllConnections()
 	if err != nil || len(connections) != 1 || connections[0].ProcessInfo.PID != 20 {

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Copy, Download, X } from 'lucide-react'
 import i18n from '@/i18n'
@@ -82,8 +82,10 @@ interface CodeLinesProps {
   wrap?: boolean
 }
 
-// 固定行号的 w-10 须与外层滚动容器的 scroll-pl-10 一致，供查找定位避开行号。
-function CodeLines({ text, highlight, wrap = true }: CodeLinesProps) {
+// 固定行号的 w-10 须与外层滚动容器的 scroll-pl-10 一致，供查找定位避开行号。行号只在不换行时 sticky：
+// 换行时不会横向滚动，而每行一个 sticky 层会让页面任何一处重绘都要遍历上万个层。
+// 详情面板随每批流量推送重渲染，memo 让文本没变的大正文不再逐行重建。
+const CodeLines = memo(function CodeLines({ text, highlight, wrap = true }: CodeLinesProps) {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   return (
     <div className={cx('min-w-full font-mono text-[12px] leading-[1.55]', !wrap && 'w-max')}>
@@ -91,7 +93,10 @@ function CodeLines({ text, highlight, wrap = true }: CodeLinesProps) {
         <div key={i} className="flex hover:bg-hover">
           <span
             data-find-skip
-            className="sticky left-0 w-10 shrink-0 select-none border-r border-line/60 bg-inset px-2 text-right text-fg-faint tabular-nums"
+            className={cx(
+              'left-0 w-10 shrink-0 select-none border-r border-line/60 bg-inset px-2 text-right text-fg-faint tabular-nums',
+              !wrap && 'sticky',
+            )}
           >
             {i + 1}
           </span>
@@ -104,7 +109,7 @@ function CodeLines({ text, highlight, wrap = true }: CodeLinesProps) {
       ))}
     </div>
   )
-}
+})
 
 /** 正文边收边发、会话里没有保存时的说明；size 为 0 表示大小未知。 */
 export function BodyNotKept({ size, banner }: { size: number; banner?: boolean }) {
@@ -473,7 +478,9 @@ function MediaBodyViewer({
 
 /* ───────────────────────── BodyViewer ───────────────────────── */
 
-export function BodyViewer({
+// 详情面板随每批流量推送重渲染，memo 让正文没变时跳过格式化、Hex 转换与 JSON 树的重建；props 须保持为
+// 原始值，否则 memo 失效。
+export const BodyViewer = memo(function BodyViewer({
   body,
   kind,
   rowId,
@@ -541,4 +548,4 @@ export function BodyViewer({
       </div>
     </div>
   )
-}
+})

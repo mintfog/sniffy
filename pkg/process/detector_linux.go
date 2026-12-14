@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // LinuxDetector 通过 procfs 查询连接及其所属进程。
@@ -26,6 +27,9 @@ type LinuxDetector struct {
 	mu        sync.Mutex
 	isRunning bool
 	procRoot  string
+	// scans 让同时到达的查找共用一轮扫描：一轮要查看全部进程打开的文件，桌面上常有上万个，打开网页时
+	// 成批新建的连接若各扫一轮，开销成倍增长。
+	scans ownerScans[uint64]
 }
 
 func newPlatformDetector() (Detector, error) {
@@ -56,6 +60,7 @@ func (d *LinuxDetector) Stop() error {
 // GetProcessByConnection 按客户端视角的两端 IP 和端口查询所属进程，包括仍持有 socket 的半关闭连接。
 // 传入代理接受的连接时，localAddr 应取 RemoteAddr，remoteAddr 应取 LocalAddr。
 func (d *LinuxDetector) GetProcessByConnection(localAddr, remoteAddr net.Addr) (*ProcessInfo, error) {
+	begin := time.Now()
 	local, err := connectionAddrPort(localAddr)
 	if err != nil {
 		return nil, err
@@ -64,15 +69,33 @@ func (d *LinuxDetector) GetProcessByConnection(localAddr, remoteAddr net.Addr) (
 	if err != nil {
 		return nil, err
 	}
-	inode, err := d.findConnectionInode(local, remote)
+	finder := ownerFinder{procRoot: d.procRoot}
+	inode, err := finder.socketInode(local, remote)
 	if err != nil {
 		return nil, err
 	}
-	pid, err := d.findProcessByInode(inode)
+	pid, ok, err := d.scans.find(begin, nil, func() (uint64, error) { return inode, nil }, d.socketOwners)
 	if err != nil {
 		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("未找到 socket inode %d 对应的进程", inode)
 	}
 	return d.GetProcessByPID(pid)
+}
+
+// socketOwners 记下全部进程所持的 socket 的 inode。
+func (d *LinuxDetector) socketOwners() (map[uint64]uint32, error) {
+	finder := ownerFinder{procRoot: d.procRoot}
+	pids, err := finder.listPIDs()
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[uint64]uint32)
+	for _, pid := range pids {
+		finder.collectSockets(pid, owners)
+	}
+	return owners, nil
 }
 
 func (d *LinuxDetector) findConnectionInode(local, remote netip.AddrPort) (string, error) {
@@ -302,17 +325,6 @@ func parseHexAddr(value string) (*net.TCPAddr, error) {
 		return nil, err
 	}
 	return &net.TCPAddr{IP: net.IP(ip), Port: int(port)}, nil
-}
-
-func (d *LinuxDetector) findProcessByInode(inode string) (uint32, error) {
-	owners := map[string]uint32{inode: 0}
-	if err := d.findSocketOwners(owners); err != nil {
-		return 0, err
-	}
-	if pid := owners[inode]; pid != 0 {
-		return pid, nil
-	}
-	return 0, fmt.Errorf("未找到 socket inode %s 对应的进程", inode)
 }
 
 // findSocketOwners 原地填充 owners，调用时所有值必须为零；未找到的项保持为零。

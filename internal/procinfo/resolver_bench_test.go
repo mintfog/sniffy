@@ -34,7 +34,9 @@ func BenchmarkResolve(b *testing.B) {
 					panic("缓存命中时不应调用检测器")
 				})
 				r.ttl = time.Hour
+				r.mu.Lock()
 				r.store(connKey(client, proxy), tc.info)
+				r.mu.Unlock()
 				b.ReportAllocs()
 				b.ResetTimer()
 				if parallel {

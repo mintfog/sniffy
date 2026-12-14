@@ -253,50 +253,49 @@ func TestResolveTimeout(t *testing.T) {
 	}
 }
 
-func TestResolveConcurrentFailurePreservesSuccess(t *testing.T) {
+// TestResolveSharesLookupPerConnection：HTTP/2 连接上首批请求同时到达，同一连接只查一次，全部请求拿到
+// 同一结果；查找超时时一起放弃，失败结果照常缓存。
+func TestResolveSharesLookupPerConnection(t *testing.T) {
 	t.Parallel()
 	for _, timeout := range []bool{false, true} {
 		t.Run(fmt.Sprintf("超时=%t", timeout), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
-				defer close(release)
 				var calls atomic.Int32
 				r := newTestResolver(func(net.Addr, net.Addr) (*process.ProcessInfo, error) {
-					if calls.Add(1) == 1 {
-						<-release
-						return nil, errors.New("连接已关闭")
-					}
+					calls.Add(1)
+					<-release
 					return &process.ProcessInfo{PID: 42}, nil
 				})
 				client := &net.TCPAddr{Port: 50000}
-				done := make(chan struct{})
-				go func() {
-					r.Resolve(client, nil)
-					close(done)
-				}()
+				const streams = 50
+				results := make(chan *flow.ProcessInfo, streams)
+				for range streams {
+					go func() { results <- r.Resolve(client, nil) }()
+				}
 				synctest.Wait()
-				if got := r.Resolve(client, nil); got == nil || got.PID != 42 {
-					t.Fatalf("并发成功结果 = %+v，期望 PID 42", got)
+				if got := calls.Load(); got != 1 {
+					t.Fatalf("同一连接并发解析时检测器调用 %d 次，期望 1 次", got)
 				}
 				if timeout {
 					time.Sleep(r.timeout)
-				} else {
-					release <- struct{}{}
 				}
-				<-done
-				if got := r.Resolve(client, nil); got == nil || got.PID != 42 || calls.Load() != 2 {
-					t.Fatalf("并发失败后的缓存 = %+v，调用 %d 次，期望 PID 42、2 次", got, calls.Load())
+				close(release)
+				var want *flow.ProcessInfo
+				if !timeout {
+					want = &flow.ProcessInfo{PID: 42}
 				}
-				// 正缓存过期后，失败仍应正常写入负缓存。
+				for range streams {
+					if got := <-results; !reflect.DeepEqual(got, want) {
+						t.Fatalf("并发解析结果 = %+v，期望 %+v", got, want)
+					}
+				}
+				if got := r.Resolve(client, nil); !reflect.DeepEqual(got, want) || calls.Load() != 1 {
+					t.Fatalf("之后的解析 = %+v，检测器调用 %d 次，期望缓存的 %+v、1 次", got, calls.Load(), want)
+				}
 				time.Sleep(r.ttl)
-				r.detector = detectorFunc{lookup: func(net.Addr, net.Addr) (*process.ProcessInfo, error) {
-					return nil, errors.New("进程已退出")
-				}}
-				if got := r.Resolve(client, nil); got != nil {
-					t.Fatalf("过期后解析失败 = %+v，期望 nil", got)
-				}
-				if got, ok := r.fromCache(client.String()); !ok || got != nil {
-					t.Fatalf("过期后的负缓存 = %+v，命中=%t", got, ok)
+				if r.Resolve(client, nil); calls.Load() != 2 {
+					t.Fatalf("缓存过期后检测器调用 %d 次，期望重新查找", calls.Load())
 				}
 			})
 		})
