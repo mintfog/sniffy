@@ -63,6 +63,8 @@ var composeWSHopHeaders = map[string]bool{
 type composeWSConn struct {
 	conn    *gws.Conn
 	writeMu sync.Mutex
+	// orderMu 让出站帧先于对端对它的回应入列：发送方从写出到记录全程持有，readLoop 记录入站帧前取得。
+	orderMu sync.Mutex
 
 	mu      sync.Mutex // 保护 session:readLoop 与 UI 调用并发写入
 	session *flow.WSSession
@@ -288,6 +290,8 @@ func (a *App) SendWSMessage(flowID, msgType, data string) error {
 	if !ok {
 		return nil
 	}
+	c.orderMu.Lock()
+	defer c.orderMu.Unlock()
 	if err := c.write(opcode, out); err != nil {
 		return err
 	}
@@ -417,7 +421,9 @@ func (c *composeWSConn) readLoop() {
 		if !ok {
 			continue
 		}
+		c.orderMu.Lock()
 		c.record(flow.WSServerToClient, typ, out)
+		c.orderMu.Unlock()
 	}
 }
 
