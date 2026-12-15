@@ -366,7 +366,11 @@ const widthOf = (c: ColDef) => liveWidths[c.key] ?? columnWidths[c.key] ?? c.wid
       sum += w
       return `${w}px`
     })
-    return { template: `${tracks.join(' ')} ${COL_PICKER_W}px`, tableMinW: sum }
+    // 弹性列都被隐藏时定宽列填不满可视区，由列选择器那一轨吃掉剩余宽度，按钮才能始终贴在最右
+    const pickerTrack = visibleCols.some((c) => c.flex)
+      ? `${COL_PICKER_W}px`
+      : `minmax(${COL_PICKER_W}px,1fr)`
+    return { template: `${tracks.join(' ')} ${pickerTrack}`, tableMinW: sum }
   }, [visibleCols, columnWidths, liveWidths])
 
   // 切换列显隐；至少保留一列，避免全部隐藏后表格空掉。
@@ -716,8 +720,8 @@ const endResize = (e: React.PointerEvent) => {
               )}
             </div>
           ))}
-          {/* 列选择器：切换各列显隐 */}
-          <div className="relative flex items-center justify-center">
+          {/* 列选择器：切换各列显隐。列宽之和超出可视区时横向粘在右缘，底色盖住滚过去的表头 */}
+          <div className="sticky right-0 z-20 flex h-full items-center justify-end bg-inset pr-1.5">
             <button
               type="button"
               onClick={() => setPickerOpen((o) => !o)}
