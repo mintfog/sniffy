@@ -136,7 +136,7 @@ func TestSOCKS5PlainHTTP(t *testing.T) {
 			if want := "origin saw " + tc.host; string(body) != want {
 				t.Fatalf("响应体 = %q，期望 %q", body, want)
 			}
-			f := sink.last()
+			f := sink.waitLast(func(f *flow.Flow) bool { return f.Request.Host == tc.host })
 			if f == nil || f.Request.Method != http.MethodDelete || f.Request.Host != tc.host {
 				t.Fatalf("没有记下这个请求：%+v", f)
 			}
@@ -167,7 +167,8 @@ func TestSOCKS5TLSDecrypts(t *testing.T) {
 		if body := getOver(t, tlsConn, "mitm.test:"+port); body != "TUNNELED" {
 			t.Fatalf("响应体 = %q", body)
 		}
-		if f := sink.last(); f == nil || f.Protocol != flow.ProtoHTTPS || f.Request.Host != "mitm.test:"+port {
+		f := sink.waitLast(func(f *flow.Flow) bool { return f.Protocol == flow.ProtoHTTPS })
+		if f == nil || f.Protocol != flow.ProtoHTTPS || f.Request.Host != "mitm.test:"+port {
 			t.Fatalf("没有记下解密后的请求：%+v", f)
 		}
 	})
@@ -260,7 +261,7 @@ func TestSOCKS5SniffWindowCoversRTT(t *testing.T) {
 	if body := getOver(t, conn, "slow.test"); body != "captured" {
 		t.Fatalf("响应体 = %q", body)
 	}
-	if sink.last() == nil {
+	if sink.waitLast(func(*flow.Flow) bool { return true }) == nil {
 		t.Fatal("请求没有进抓包管道")
 	}
 }

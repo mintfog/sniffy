@@ -43,6 +43,19 @@ func (s *collectingSink) last() *flow.Flow {
 	return s.completed[len(s.completed)-1]
 }
 
+// waitLast 等到最后记下的 flow 满足 match，超时返回当时最后一条。缓冲响应写回客户端之后才记录 flow，
+// 客户端读完响应时它可能还没到。
+func (s *collectingSink) waitLast(match func(*flow.Flow) bool) *flow.Flow {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f := s.last()
+		if (f != nil && match(f)) || time.Now().After(deadline) {
+			return f
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (s *collectingSink) findPath(path string) *flow.Flow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
