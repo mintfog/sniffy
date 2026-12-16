@@ -255,7 +255,9 @@ func TestEarlyResponseToUploadDeliveredBeforeClose(t *testing.T) {
 	}
 	defer c.Close()
 	target := up.Addr().String()
-	fmt.Fprintf(c, "POST http://%s/up HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n", target, target, uploadSize)
+	// 声明的长度大于实际发出的字节：上游照读正文，回环上整段上传可能在响应写完前就传完，
+	// 连接随之按长连接留下，测的就不再是上传途中的应答。
+	fmt.Fprintf(c, "POST http://%s/up HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n", target, target, 2*uploadSize)
 	go func() {
 		buf := make([]byte, 64<<10)
 		for sent := 0; sent < uploadSize; sent += len(buf) {

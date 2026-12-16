@@ -554,9 +554,12 @@ func (s *Service) RecordStreamSession(ss *flow.StreamSession, added *flow.Stream
 
 // RecordResentStreamSession 同 RecordStreamSession，供主窗口的重发使用，另返回所属 HTTP 会话是否仍在存储里：
 // 为假表示这条重发已被删除、清空或淘汰，调用方据此停止它。
+//
+// 先核对再写入：写入会发出推送，收到推送后才发生的删除、清空或淘汰由下一次写回发现。
 func (s *Service) RecordResentStreamSession(ss *flow.StreamSession, added *flow.StreamMessage) bool {
+	kept := s.sessions.has(ss.ID)
 	s.RecordStreamSession(ss, added)
-	return s.sessions.has(ss.ID)
+	return kept
 }
 
 // StreamSessions 返回分页流会话。
